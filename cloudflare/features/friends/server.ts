@@ -4,11 +4,12 @@ import { publicName } from "./public-name";
 import { asDate, dateSchema, offsetDate } from "@/shared/dates";
 import { anatomyVariant } from "@/features/body/profile";
 import type { MealEntry } from "@/features/library/model";
+import type { Plan } from "@/features/plans/model";
 import type { Session } from "@/features/training/model";
 import { activePair, validTimeZone } from "@/features/pair/server";
 import { completedMoves, publicMoveInfo } from "./public-training";
 import type { Checkin, Person } from "@/shared/state";
-import type { Friend, FriendDay, FriendFeed, FriendList, FriendMutation, SharedMeal, SharedWorkout, SharedWorkoutSummary, Sharing } from "./model";
+import type { Friend, FriendDay, FriendFeed, FriendList, FriendMutation, SharedMeal, SharedTrainingPlan, SharedWorkout, SharedWorkoutSummary, Sharing } from "./model";
 
 type Buddy = Person & { selfNutrition: number; peerNutrition: number };
 
@@ -120,7 +121,7 @@ export async function listFriends(db: D1Database, owner: string, day?: string, t
   return { friends, invite };
 }
 
-type Scope = "checkin" | "training" | "dietCheckin" | "nutrition";
+type Scope = "checkin" | "training" | "plans" | "dietCheckin" | "nutrition";
 
 // Verify the relationship and consent in the same query that reads the friend's data.
 function relationshipAccess(selection: string, scope: Scope) {
@@ -134,6 +135,7 @@ function relationshipAccess(selection: string, scope: Scope) {
   const allowed = {
     checkin: "1",
     training: "(" + paired + " OR " + flag("training") + " = 1)",
+    plans: paired,
     dietCheckin: dietStatus,
     nutrition: "(" + dietStatus + " AND (" + paired + " OR " + details + " = 1))",
   }[scope];
@@ -270,6 +272,13 @@ function publicMeal(id: string, entry: MealEntry): SharedMeal {
   return { id, meal, name, grams, calories, protein, carbs, fat };
 }
 
+function publicTrainingPlan(id: string, plan: Plan): SharedTrainingPlan {
+  return { id, title: plan.title, category: plan.category, minutes: plan.minutes,
+    exercises: (plan.exercises ?? []).map(({ name, sets, reps, repsMax, seconds, weight, unit }) => ({
+      name, sets, reps, repsMax, seconds, weight, unit,
+    })) };
+}
+
 export async function friendDay(db: D1Database, owner: string, id: string, date: string,
   today = friendCurrentDay()): Promise<FriendDay> {
   const friend = await getFriend(db, owner, id);
@@ -280,20 +289,25 @@ export async function friendDay(db: D1Database, owner: string, id: string, date:
   if (!visible) return { friend, date, restricted: true, workoutCheckin: false, dietCheckin: null, training: null, nutrition: null };
   const checkin = shareAccess(owner, id, "checkin");
   const training = shareAccess(owner, id, "training");
+  const plans = shareAccess(owner, id, "plans");
   const dietCheckin = shareAccess(owner, id, "dietCheckin");
   const nutrition = shareAccess(owner, id, "nutrition");
-  const logAccess = friendDateVisible(owner, "entries.owner", "json_extract(entries.payload, '$.date')", today);
+  const entryAccess = friendDateVisible(owner, "entries.owner", "json_extract(entries.payload, '$.date')", today);
   const nutritionAccess = friendDateVisible(owner, "personal_library.owner", "personal_library.day", today);
-  const workoutFilter = " FROM entries WHERE owner = ? AND kind = 'log' AND json_extract(payload, '$.date') = ? AND " + logAccess.condition + " AND ";
+  const entryFilter = " FROM entries WHERE owner = ? AND json_extract(payload, '$.date') = ? AND " + entryAccess.condition + " AND ";
+  const workoutFilter = entryFilter + "kind = 'log' AND ";
   const mealFilter = " FROM personal_library WHERE owner = ? AND kind = 'nutrition' AND day = ? " +
     "AND json_extract(payload, '$.entry.type') = 'meal' AND " + nutritionAccess.condition + " AND ";
   type Row = { id: string; payload: string };
-  const [workedOut, workouts, ate, meals] = await Promise.all([
-    db.prepare("SELECT 1" + workoutFilter + checkin.condition + " LIMIT 1").bind(id, date, ...logAccess.args, ...checkin.identifiers).first(),
+  const [workedOut, workouts, planned, ate, meals] = await Promise.all([
+    db.prepare("SELECT 1" + workoutFilter + checkin.condition + " LIMIT 1").bind(id, date, ...entryAccess.args, ...checkin.identifiers).first(),
     friend.shared.training ? db.prepare("SELECT id, payload, (SELECT json_extract(p.payload, '$.values.sex') " +
       "FROM personal_library p WHERE p.owner = entries.owner AND p.kind = 'body-profile') AS variant" +
       workoutFilter + training.condition + " ORDER BY updated DESC")
-      .bind(id, date, ...logAccess.args, ...training.identifiers).all<Row & { variant: unknown }>() : null,
+      .bind(id, date, ...entryAccess.args, ...training.identifiers).all<Row & { variant: unknown }>() : null,
+    friend.buddy ? db.prepare("SELECT id, payload" + entryFilter + "kind = 'plan' AND json_extract(payload, '$.shared') = 1 AND " +
+      plans.condition + " ORDER BY updated DESC, id ASC")
+      .bind(id, date, ...entryAccess.args, ...plans.identifiers).all<Row>() : null,
     friend.shared.nutrition ? db.prepare("SELECT 1" + mealFilter + dietCheckin.condition + " LIMIT 1")
       .bind(id, date, ...nutritionAccess.args, ...dietCheckin.identifiers).first() : null,
     friend.shared.nutritionDetails ? db.prepare("SELECT id, payload" + mealFilter + nutrition.condition + " ORDER BY updated DESC")
@@ -303,6 +317,7 @@ export async function friendDay(db: D1Database, owner: string, id: string, date:
     anatomyVariant: anatomyVariant(workouts?.results[0]?.variant),
     workoutCheckin: Boolean(workedOut), dietCheckin: friend.shared.nutrition ? Boolean(ate) : null,
     training: workouts?.results.map(({ id, payload }) => publicWorkout(id, JSON.parse(payload) as Session)) ?? null,
+    ...(planned ? { plannedTraining: planned.results.map(({ id, payload }) => publicTrainingPlan(id, JSON.parse(payload) as Plan)) } : {}),
     nutrition: meals?.results.map(({ id, payload }) => publicMeal(id, (JSON.parse(payload) as { entry: MealEntry }).entry)) ?? null,
   };
 }

@@ -2,19 +2,22 @@ import { requireAccount } from "@/server/account";
 import { api, HttpError, json, readJson } from "@/server/http";
 import { dateSchema } from "@/shared/dates";
 import { libraryMutation } from "@/features/library/model";
-import { readLibrary, readRecentMealFoods, removeLibrary, saveLibrary } from "@/features/library/server";
+import { readCarbTraining, readLibrary, readRecentMealFoods, removeLibrary, saveLibrary } from "@/features/library/server";
 
 export const dynamic = "force-dynamic";
 
 export const GET = api(async (request) => {
   const { id } = await requireAccount();
-  const day = new URL(request.url).searchParams.get("date");
+  const query = new URL(request.url).searchParams;
+  const day = query.get("date");
   if (day !== null && !dateSchema.safeParse(day).success) throw new HttpError(400, "日期无效。");
-  const body = new URL(request.url).searchParams.get("section") === "body";
+  const body = query.get("section") === "body";
   const [rows, recentMeals] = await Promise.all([
     readLibrary(id, day ?? undefined, body), day && !body ? readRecentMealFoods(id, day) : undefined,
   ]);
-  return json({ rows, ...(recentMeals ? { recentMeals } : {}) });
+  const carbTraining = day && !body && (query.get("carbWeek") === "1" ||
+    rows.some((row) => row.kind === "nutrition-plan" && row.carbCycle?.auto)) ? await readCarbTraining(id, day) : undefined;
+  return json({ rows, recentMeals, carbTraining });
 });
 
 export const POST = api(async (request) => {

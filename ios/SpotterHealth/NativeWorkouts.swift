@@ -116,6 +116,7 @@ final class NativeWorkoutStore: ObservableObject {
     private var watchHistory: (revision: Int, history: NativeExerciseHistory)?
 
     private(set) var plans: [NativeWorkoutEntry] = []
+    private(set) var nutritionScheduleMinutes: [String: Int] = [:]
     private(set) var logs: [NativeWorkoutEntry] = []
     private(set) var plansByKey: [NativeWorkoutEntry.Key: NativeWorkoutEntry] = [:]
     private(set) var catalogueProfiles: [NativeJSON] = []
@@ -216,8 +217,13 @@ final class NativeWorkoutStore: ObservableObject {
         savedDrafts = entries.filter { $0.kind == "draft" && $0.owner == owner && !discardedDrafts.contains($0.id) }
         savedLogs = entries.filter { $0.kind == "log" && $0.owner == owner }
         sharedLogsByOwner = Dictionary(grouping: entries.filter { $0.kind == "log" && $0.owner != owner }, by: \.owner)
-        plannedExerciseNames = plans.filter { $0.owner == owner }
-            .flatMap { $0.data["exercises"].array.map { $0["name"].string } }
+        let ownPlans = plans.filter { $0.owner == owner }
+        plannedExerciseNames = ownPlans.flatMap { $0.data["exercises"].array.map { $0["name"].string } }
+        nutritionScheduleMinutes = ownPlans.reduce(into: [:]) { minutes, plan in
+            let duration = plan.data["minutes"].number
+            let plannedMinutes = duration > 0 ? Int(min(360, duration).rounded()) : 45
+            minutes[plan.day] = min(360, minutes[plan.day, default: 0] + plannedMinutes)
+        }
         rebuildLogs()
     }
 
@@ -1810,8 +1816,11 @@ struct NativeWorkoutView: View {
                 Label("全部计划", systemImage: "chevron.right")
                     .labelStyle(.titleAndIcon).font(.subheadline.weight(.semibold))
                     .frame(minHeight: 44)
+                    .contentShape(Rectangle())
             }.buttonStyle(.spotterPress).foregroundStyle(accent.tint)
-        }.padding(.top, 4)
+        }
+        // The surrounding stack leaves room for the plan button's touch target.
+        .padding(.vertical, -6)
         if selectedDay == today {
             if let active = store.active { draftRow(active, current: true) }
             ForEach(store.drafts) { entry in draftRow(entry, current: false) }

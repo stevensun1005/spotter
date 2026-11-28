@@ -2,6 +2,8 @@ import { requireAccount } from "@/server/account";
 import { api, HttpError, json, readJson } from "@/server/http";
 import { backupLimit, backupSchema, dateBounds, scopeSchema } from "@/features/data/model";
 import { bodyCsv, trainingCsv } from "@/features/data/csv";
+import { offsetDate, weekdayIndex } from "@/shared/dates";
+import { readCarbTraining } from "@/features/library/server";
 import { exportBackup, importBackup } from "@/features/data/server";
 
 export const dynamic = "force-dynamic";
@@ -16,7 +18,10 @@ export const GET = api(async (request) => {
   if (format !== "json" && format !== "csv") throw new HttpError(400, "导出格式无效。");
   if (format === "csv" && scope.data !== "training" && scope.data !== "body") throw new HttpError(400, "CSV 支持训练和身体数据。");
   const file = await exportBackup(account.id, scope.data, dates.data, format === "json");
-  const body = format === "json" ? JSON.stringify(file) : scope.data === "training" ? trainingCsv(file.training) : bodyCsv(file.library);
+  const { from, to } = dates.data;
+  const carbTraining = scope.data === "nutrition" && from && weekdayIndex(from) === 0 && to === offsetDate(from, 6) &&
+    file.library.some((row) => row.kind === "nutrition-plan" && row.carbCycle?.auto) ? await readCarbTraining(account.id, from) : undefined;
+  const body = format === "json" ? JSON.stringify({ ...file, carbTraining }) : scope.data === "training" ? trainingCsv(file.training) : bodyCsv(file.library);
   return new Response(body, { headers: {
     "Content-Type": (format === "json" ? "application/json" : "text/csv") + "; charset=utf-8",
     "Cache-Control": "private, no-store",

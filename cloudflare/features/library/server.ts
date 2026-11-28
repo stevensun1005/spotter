@@ -5,6 +5,8 @@ import { libraryDay, libraryKey } from "@/features/data/model";
 import { nextRevision } from "@/features/plans/schedule";
 import { withoutTemplateLink } from "@/features/plans/template-link";
 import { freezeTemplatePlans, type TemplateWriteGuard } from "@/features/plans/template-server";
+import { offsetDate, weekdayIndex } from "@/shared/dates";
+import type { CarbTrainingWeek } from "@/features/nutrition/nutrition-planning-schema";
 import type { RecentMealFood } from "@/features/nutrition/recent-foods";
 
 function database() {
@@ -22,6 +24,22 @@ export async function readLibrary(owner: string, day?: string, body = false): Pr
     : db.prepare("SELECT payload, updated FROM personal_library WHERE owner = ? AND kind IN ('exercise', 'template', 'schedule', 'stats-pins', 'protein-preference', 'protein-warehouse', 'history-order') ORDER BY updated DESC").bind(owner);
   const { results } = await statement.all<{ payload: string; updated: string }>();
   return results.map(({ payload, updated }) => ({ ...JSON.parse(payload) as LibraryItem, updated }));
+}
+
+export async function readCarbTraining(owner: string, day: string): Promise<CarbTrainingWeek> {
+  const start = offsetDate(day, -weekdayIndex(day));
+  const { results } = await database().prepare(
+    "WITH calendar AS (SELECT json_extract(e.payload, '$.date') AS day, " +
+    "CASE WHEN t.id IS NULL THEN json_extract(e.payload, '$.minutes') ELSE json_extract(t.payload, '$.plan.minutes') END AS duration " +
+    "FROM entries e LEFT JOIN personal_library t ON t.owner = e.owner AND t.kind = 'template' " +
+    "AND t.id = json_extract(e.payload, '$.templateId') " +
+    "WHERE e.owner = ? AND e.kind = 'plan' AND json_extract(e.payload, '$.date') BETWEEN ? AND ?) " +
+    "SELECT day, MIN(360, SUM(CASE WHEN typeof(duration) IN ('integer', 'real') AND duration > 0 " +
+    "THEN MIN(360, ROUND(duration)) ELSE 45 END)) AS minutes FROM calendar GROUP BY day"
+  ).bind(owner, start, offsetDate(start, 6)).all<{ day: string; minutes: number }>();
+  const minutes = Array<number>(7).fill(0);
+  for (const result of results) minutes[weekdayIndex(result.day)] = result.minutes;
+  return { start, minutes };
 }
 
 export async function readRecentMealFoods(owner: string, day: string): Promise<RecentMealFood[]> {

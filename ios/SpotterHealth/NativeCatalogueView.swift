@@ -90,7 +90,7 @@ struct NativeCatalogueBrowser: View {
     @FocusState private var searchFocused: Bool
     @AccessibilityFocusState private var focusedSection: String?
     @ScaledMetric(relativeTo: .caption2) private var jumpRailWidth: CGFloat = 29
-    @ScaledMetric(relativeTo: .caption2) private var jumpRailMinimumRowHeight: CGFloat = 30
+    @ScaledMetric(relativeTo: .caption2) private var jumpRailRowHeight: CGFloat = 19
 
     init(store: NativeWorkoutStore, browsing: NativeCatalogueBrowsingState? = nil, floatingCoachClearance: CGFloat = 0,
          addToPlan: @escaping (NativeCatalogEntry) -> Void) {
@@ -400,38 +400,45 @@ struct NativeCatalogueBrowser: View {
     }
 
     private func jumpRail(_ sections: [NativeCatalogSection], jump: @escaping (NativeCatalogSection) -> Void) -> some View {
-        GeometryReader { bounds in
-            let verticalInset: CGFloat = 5
-            let bottomInset = verticalInset + floatingCoachClearance
-            let availableHeight = max(0, bounds.size.height - verticalInset - bottomInset)
-            let rowHeight = max(jumpRailMinimumRowHeight, availableHeight / CGFloat(sections.count))
-
-            ScrollView(showsIndicators: false) {
-                VStack(spacing: 0) {
-                    ForEach(sections) { section in
-                        Button { jump(section) } label: {
-                            Text(section.jumpLabel)
-                                .font(.caption2.weight(.bold))
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.8)
-                                .frame(maxWidth: .infinity)
-                                .frame(height: rowHeight)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.spotterPress)
-                        .foregroundStyle(SpotterPalette.accent)
-                        .accessibilityLabel("跳到 " + section.title)
+        ViewThatFits(in: .vertical) {
+            VStack(spacing: 0) {
+                ForEach(sections) { section in
+                    Button { jump(section) } label: {
+                        Text(section.jumpLabel)
+                            .font(.caption2.weight(.bold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: jumpRailRowHeight)
+                            .contentShape(Rectangle())
                     }
+                    .buttonStyle(.spotterPress)
+                    .accessibilityLabel("跳到 " + section.title)
                 }
-                .padding(.top, verticalInset)
-                .padding(.bottom, bottomInset)
             }
+            .padding(.vertical, 4)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("器械分区导航")
+
+            Menu {
+                ForEach(sections) { section in
+                    Button("跳到 " + section.title) { jump(section) }
+                }
+            } label: {
+                Image(systemName: "list.bullet")
+                    .font(.system(size: 14, weight: .semibold))
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("器械分区导航")
         }
+        .foregroundStyle(SpotterPalette.accent)
         .background(SpotterPalette.adaptive(0xf7faf5, 0x242e27), in: RoundedRectangle(cornerRadius: 10))
         .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(SpotterPalette.line).allowsHitTesting(false) }
         .frame(width: jumpRailWidth)
         .padding(.top, 10)
-        .accessibilityLabel("器械分区导航")
+        .padding(.bottom, floatingCoachClearance)
     }
 
     private func catalogueSection(

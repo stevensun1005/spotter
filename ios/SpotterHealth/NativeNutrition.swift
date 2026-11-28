@@ -94,6 +94,7 @@ struct NutritionPayload: Decodable {
 
     let rows: [Row]
     var recentMeals: [RecentMeal]? = nil
+    var carbTraining: NativeCarbTrainingWeek? = nil
 
     var savedFoodPortions: [String: [NativeFoodPortion]] {
         rows.reduce(into: [:]) { result, row in
@@ -122,6 +123,13 @@ struct NutritionPayload: Decodable {
         return servings
     }
 
+    func carbTier(on date: String, cycle: NativeNutritionCarbCycle) -> NativeNutritionCarbCycle.Day? {
+        let preference = rows.first { $0.kind == "targets" }?.preference
+        return cycle.tier(on: date, training: carbTraining,
+                          goal: preference.flatMap { NativeNutritionGoal(rawValue: $0["goal"].string) },
+                          activity: preference.flatMap { NativeNutritionActivity(rawValue: $0["activity"].string) })
+    }
+
     func plannedTargets(on date: String, carbCycle: NativeNutritionCarbCycle?) -> Values {
         let base = rows.first { $0.kind == "targets" }?.values ?? Values()
         let plan = rows.first { $0.kind == "nutrition-plan" }
@@ -135,15 +143,10 @@ struct NutritionPayload: Decodable {
             target.carbs = (stage.calories * carbShare / 400).rounded()
             target.fat = (stage.calories * (100 - proteinShare - carbShare) / 900).rounded()
         }
-        if let carbCycle, target.calories > 0,
-           let noon = ISO8601DateFormatter().date(from: date + "T12:00:00Z") {
-            var calendar = Calendar(identifier: .gregorian)
-            calendar.timeZone = TimeZone(secondsFromGMT: 0) ?? .current
-            let weekday = (calendar.component(.weekday, from: noon) + 5) % 7
-            if let carbs = carbCycle.effectiveGrams(weekday: weekday, targetCarbs: target.carbs) {
-                target.calories = max(0, target.calories + 4 * (carbs - target.carbs))
-                target.carbs = carbs
-            }
+        if let carbCycle, target.calories > 0, let tier = carbTier(on: date, cycle: carbCycle),
+           let carbs = carbCycle.effectiveGrams(tier: tier, targetCarbs: target.carbs, targetCalories: target.calories) {
+            target.calories = max(0, target.calories + 4 * (carbs - target.carbs))
+            target.carbs = carbs
         }
         return target
     }
@@ -176,6 +179,7 @@ struct NutritionPayload: Decodable {
 
 private struct NativeNutritionExport: Decodable {
     let library: [NutritionPayload.Row]
+    let carbTraining: NativeCarbTrainingWeek?
 }
 
 @MainActor
@@ -216,6 +220,12 @@ final class NativeNutritionWeek: ObservableObject {
 
     func payload(containing date: Date) -> NutritionPayload? {
         snapshot(containing: spotterDay(date))?.payload
+    }
+
+    var usesAutomaticCarbCycle: Bool {
+        weeks.values.contains { snapshot in
+            snapshot.payload?.rows.first { $0.kind == "nutrition-plan" }?.carbCycle?.auto != nil
+        }
     }
 
     func widgetProgress(on date: Date, logs: [NativeWorkoutEntry]) -> (fraction: Double?, recorded: Bool?) {
@@ -285,9 +295,10 @@ final class NativeNutritionWeek: ObservableObject {
         do {
             let path = "/api/data?scope=nutrition&from=\(bounds.start)&to=\(bounds.end)"
             let data = try await api.request(path, method: "GET", json: nil, for: owner)
-            let rows = try JSONDecoder().decode(NativeNutritionExport.self, from: data).library
+            let result = try JSONDecoder().decode(NativeNutritionExport.self, from: data)
             guard !Task.isCancelled, requests[bounds]?.id == id else { return }
-            cache(.init(payload: NutritionPayload(rows: rows), timestamp: .now, failed: false), for: bounds)
+            let payload = NutritionPayload(rows: result.library, carbTraining: result.carbTraining)
+            cache(.init(payload: payload, timestamp: .now, failed: false), for: bounds)
         } catch is CancellationError {
         } catch {
             guard !Task.isCancelled, requests[bounds]?.id == id else { return }
@@ -1273,7 +1284,8 @@ struct NativeNutritionDetail: View {
 
     private func load(_ day: String) async {
         do {
-            let next = try await api.spotterRead("/api/library?date=" + day, as: NutritionPayload.self)
+            let data = try await api.request("/api/library?date=" + day + "&carbWeek=1", method: "GET", json: nil, for: owner)
+            let next = try JSONDecoder().decode(NutritionPayload.self, from: data)
             guard day == self.day, !Task.isCancelled else { return }
             payload = next
             loadedDate = day

@@ -5035,6 +5035,7 @@ private struct SecondaryFriendDetail: View {
         let workoutCheckin: Bool
         let dietCheckin: Bool?
         let training: [NativeJSON]?
+        let plannedTraining: [NativeJSON]?
         let nutrition: [NativeJSON]?
     }
 
@@ -5056,6 +5057,7 @@ private struct SecondaryFriendDetail: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 profileCard
+                activityCard
                 if friend.buddy {
                     Button { showAppointments = true } label: {
                         SecondaryRow(title: "约下次训练", detail: "发邀约、确认时间和查看近期安排",
@@ -5063,7 +5065,6 @@ private struct SecondaryFriendDetail: View {
                             .secondaryCard(radius: 16)
                     }.buttonStyle(.spotterPress)
                 }
-                activityCard
                 if let sharing { sharingCard(sharing) }
                 if let actionError { SecondaryNotice(message: actionError, warning: true) }
             }.secondaryPage()
@@ -5251,6 +5252,9 @@ private struct SecondaryFriendDetail: View {
         VStack(alignment: .leading, spacing: 11) {
             activityHeader("训练", icon: "dumbbell", color: accent.selection,
                            status: record.workoutCheckin ? "已打卡" : "未打卡", complete: record.workoutCheckin)
+            if friend.buddy, let plans = record.plannedTraining, !plans.isEmpty {
+                plannedTraining(plans)
+            }
             if let training = record.training {
                 ForEach(Array(training.enumerated()), id: \.offset) { _, workout in
                     if workout["exercises"].array.isEmpty {
@@ -5292,6 +5296,65 @@ private struct SecondaryFriendDetail: View {
                 }
             } else { activityNote("饮食详情未共享", symbol: "lock") }
         }
+    }
+
+    private func plannedTraining(_ plans: [NativeJSON]) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Label(date == SecondaryDate.today ? "今日训练计划" : "当天训练计划", systemImage: "calendar")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(accent.tint)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("spotter-buddy-plans")
+            ForEach(plans.map { (id: $0["id"].string, plan: $0) }, id: \.id) { _, plan in
+                let exercises = plan["exercises"].array
+                if exercises.isEmpty {
+                    plannedWorkoutHeader(plan).padding(10)
+                        .background(SpotterPalette.background, in: RoundedRectangle(cornerRadius: 10))
+                } else {
+                    SpotterDisclosure {
+                        ForEach(Array(exercises.enumerated()), id: \.offset) { _, exercise in
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(exercise["name"].string).font(.subheadline.weight(.semibold))
+                                Text(planExercisePrescription(exercise))
+                                    .font(.caption).foregroundStyle(SpotterPalette.muted)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 10).padding(.vertical, 4)
+                        }
+                    } label: { plannedWorkoutHeader(plan).padding(.vertical, 6) }
+                }
+            }
+        }
+    }
+
+    private func plannedWorkoutHeader(_ plan: NativeJSON) -> some View {
+        let category = plan["category"].string
+        let minutes = Int(plan["minutes"].number)
+        let count = plan["exercises"].array.count
+        let details = [category, minutes > 0 ? "\(minutes) 分钟" : "", count > 0 ? "\(count) 个动作" : ""].filter { !$0.isEmpty }
+        return VStack(alignment: .leading, spacing: 4) {
+            Text(plan["title"].string).font(.subheadline.weight(.semibold)).foregroundStyle(SpotterPalette.ink)
+            if !details.isEmpty {
+                Text(details.joined(separator: " · ")).font(.caption).foregroundStyle(SpotterPalette.muted)
+            }
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func planExercisePrescription(_ exercise: NativeJSON) -> String {
+        let sets = Int(exercise["sets"].number)
+        let seconds = Int(exercise["seconds"].number)
+        let repetitions = Int(exercise["reps"].number)
+        let maximum = Int(exercise["repsMax"].number)
+        let weight = exercise["weight"].number
+        let unit = exercise["unit"].string
+        var prescription = "\(sets) 组"
+        if seconds > 0 {
+            prescription += " × \(seconds) 秒"
+        } else if repetitions > 0 {
+            prescription += maximum > repetitions ? " × \(repetitions)–\(maximum) 次" : " × \(repetitions) 次"
+        }
+        if weight > 0, !unit.isEmpty { prescription += " · \(statNumber(weight)) \(unit)" }
+        return prescription
     }
 
     private func activityHeader(_ title: String, icon: String, color: Color, status: String?, complete: Bool) -> some View {
@@ -5372,7 +5435,8 @@ private struct SecondaryFriendDetail: View {
         let day = spotterDay(date)
         do {
             let path = friendPath([URLQueryItem(name: "friend", value: friend.id), URLQueryItem(name: "date", value: day)])
-            let next = try await api.spotterRead(path, as: Record.self)
+            let data = try await api.request(path, method: "GET", json: nil, for: owner)
+            let next = try JSONDecoder().decode(Record.self, from: data)
             if !Task.isCancelled && day == spotterDay(date) { record = next }
         } catch is CancellationError { }
         catch let reason as URLError where reason.code == .cancelled { }

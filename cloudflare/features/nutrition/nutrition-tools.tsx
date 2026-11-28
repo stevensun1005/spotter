@@ -4,17 +4,24 @@ import { useState, type FormEvent, type ReactNode } from "react";
 import { Plus, Target, Trash2 } from "lucide-react";
 import { Dialog, displayNumber } from "@/shared/ui";
 import { errorText } from "@/shared/client";
-import { offsetDate, weekdayIndex, weekdays } from "@/shared/dates";
+import { offsetDate, weekdays } from "@/shared/dates";
 import type { TrainingEntry } from "@/shared/state";
 import { emptyNutrition, type LibraryItem, type LibraryRow } from "@/features/library/model";
-import { carbGramsFromTarget, carbTargetShares, macroRatios, plannedTargetForDate, splitCalories } from "./nutrition-planning";
-import { carbCycleSchema, carbDays, cutStagesSchema, type CarbCycle, type CarbDay, type NutritionPlanningItem } from "./nutrition-planning-schema";
+import {
+  automaticCarbGrams, carbGramsFromTarget, carbScheduleForWeek, carbTargetShares, carbWeekStart,
+  macroRatios, matchesCarbTraining, plannedTargetForDate, splitCalories,
+} from "./nutrition-planning";
+import {
+  carbCycleSchema, carbDays, cutStagesSchema, maxCarbCycleOverrides,
+  type CarbCycle, type CarbDay, type CarbTrainingWeek, type NutritionPlanningItem,
+} from "./nutrition-planning-schema";
 
 const toolNames = { carbCycle: "碳循环设置", cut: "减脂规划", calories: "按热量规划", exercise: "计入运动消耗" };
 export type NutritionTool = keyof typeof toolNames;
 
 type Props = {
-  tool: NutritionTool; date: string; owner?: string; rows: readonly LibraryRow[]; logs?: readonly TrainingEntry[];
+  tool: NutritionTool; date: string; owner?: string; rows: readonly LibraryRow[];
+  logs?: readonly TrainingEntry[]; carbTraining?: CarbTrainingWeek;
   save: (item: LibraryItem) => Promise<void>; openGoals: () => void; close: () => void;
 };
 type Work = (job: () => Promise<void>) => void;
@@ -54,13 +61,15 @@ function PlanningForm({ children, busy, enabled, onSubmit, clear, saveLabel = "�
   </form>;
 }
 
-function CarbCycleSettings({ rows, date, busy, accept, openGoals }: Props & { busy: boolean; accept: (item: LibraryItem) => void }) {
+function CarbCycleSettings({ rows, date, carbTraining, busy, accept, openGoals }: Props & { busy: boolean; accept: (item: LibraryItem) => void }) {
   const plan: NutritionPlanningItem = rows.find((row) => row.kind === "nutrition-plan") ?? { kind: "nutrition-plan" };
   const saved = plan.carbCycle;
   const base = plannedTargetForDate(rows, date, null);
   const linked = carbGramsFromTarget(base.carbs);
   const [followsTarget, setFollowsTarget] = useState(!saved || saved.basis === "target");
   const [days, setDays] = useState<CarbDay[]>(() => saved?.days ?? Array<CarbDay>(7).fill("中碳"));
+  const [automatic, setAutomatic] = useState(!saved || Boolean(saved.auto));
+  const [overrides, setOverrides] = useState<Record<string, CarbDay>>(() => saved?.auto?.overrides ?? {});
   const [fixed, setFixed] = useState(() => {
     const values = !saved || saved.basis === "target" ? linked : saved.grams;
     return { 低碳: String(values.低碳), 中碳: String(values.中碳), 高碳: String(values.高碳) };
@@ -68,11 +77,35 @@ function CarbCycleSettings({ rows, date, busy, accept, openGoals }: Props & { bu
   const grams = (kind: CarbDay) => fixed[kind].trim() ? Number(fixed[kind]) : NaN;
   const draft: CarbCycle = { days, basis: followsTarget ? "target" : undefined,
     grams: followsTarget ? linked : { 低碳: grams("低碳"), 中碳: grams("中碳"), 高碳: grams("高碳") } };
-  const parsed = carbCycleSchema.safeParse(draft);
-  const monday = offsetDate(date, -weekdayIndex(date));
+  const monday = carbWeekStart(date);
+  const hasTraining = matchesCarbTraining(carbTraining, monday);
+  const suggested = automatic ? carbScheduleForWeek(rows, { ...draft, auto: { overrides: {} } }, monday, carbTraining) : days;
+  const parsed = carbCycleSchema.safeParse(automatic ? { ...draft, days: suggested, auto: { overrides } } : draft);
+  const previews = weekdays.map((_, index) => parsed.success
+    ? plannedTargetForDate(rows, offsetDate(monday, index), parsed.data, carbTraining) : undefined);
+  const weekCalories = previews.reduce((total, day) => total + (day?.calories ?? 0), 0);
+  const displayedGrams = automatic ? automaticCarbGrams(base) : linked;
 
-  return <PlanningForm busy={busy} enabled={parsed.success} saveLabel="保存碳循环" clearLabel="停用碳循环"
-    onSubmit={() => { if (parsed.success) accept({ ...plan, carbCycle: parsed.data }); }}
+  function setTier(index: number, day: string, next: CarbDay | "") {
+    if (!automatic) {
+      setDays((current) => current.map((value, position) => position === index && next ? next : value));
+      return;
+    }
+    setOverrides((current) => {
+      const updated = { ...current };
+      if (!next) delete updated[day];
+      else {
+        const oldest = Object.keys(current).sort().find((value) => value !== day);
+        if (!current[day] && oldest && Object.keys(current).length >= maxCarbCycleOverrides) delete updated[oldest];
+        updated[day] = next;
+      }
+      return updated;
+    });
+  }
+
+  const canSave = parsed.success && (!automatic || hasTraining);
+  return <PlanningForm busy={busy} enabled={canSave} saveLabel="保存碳循环" clearLabel="停用碳循环"
+    onSubmit={() => { if (canSave) accept({ ...plan, carbCycle: parsed.data }); }}
     clear={saved ? () => accept({ ...plan, carbCycle: undefined }) : undefined}>
     <section className="card nutrition-cycle-base" aria-label="当日营养目标">
       <Target size={20} aria-hidden="true" />
@@ -92,8 +125,8 @@ function CarbCycleSettings({ rows, date, busy, accept, openGoals }: Props & { bu
     <section className="feature-stack" aria-labelledby="nutrition-cycle-level-heading">
       <h3 id="nutrition-cycle-level-heading">碳水档位</h3>
       <div className="nutrition-cycle-levels">{carbDays.map((kind) => <div key={kind} className="nutrition-cycle-level" data-tier={kind}>
-        {followsTarget ? <div><span>{kind} · {Math.round(carbTargetShares[kind] * 100)}%</span>
-          <strong>{base.calories > 0 ? `${displayNumber(linked[kind])} g` : "—"}</strong></div>
+        {followsTarget ? <div><span>{kind}{automatic ? "" : ` · ${Math.round(carbTargetShares[kind] * 100)}%`}</span>
+          <strong>{base.calories > 0 ? `${displayNumber(displayedGrams[kind])} g` : "—"}</strong></div>
           : <label>{kind}（g）<input type="number" min={0} max={1500} step="any" required value={fixed[kind]}
             onChange={(event) => setFixed({ ...fixed, [kind]: event.target.value })} /></label>}
       </div>)}</div>
@@ -102,21 +135,37 @@ function CarbCycleSettings({ rows, date, busy, accept, openGoals }: Props & { bu
     </section>
     <section className="feature-stack" aria-labelledby="nutrition-cycle-week-heading">
       <h3 id="nutrition-cycle-week-heading">每周安排与预览</h3>
+      <fieldset className="nutrition-cycle-modes">
+        <legend className="field-title">排档方式</legend>
+        <label><input type="radio" name="nutrition-cycle-schedule" checked={automatic}
+          onChange={() => setAutomatic(true)} /> 自动安排</label>
+        <label><input type="radio" name="nutrition-cycle-schedule" checked={!automatic}
+          onChange={() => setAutomatic(false)} /> 手动安排</label>
+      </fieldset>
+      {automatic && <p className="muted">{hasTraining
+        ? "按已保存的营养目标、活动量和本人训练日历排档。手动改档只影响对应日期。"
+        : "暂时无法读取本周训练日历。可查看预设档位，或改用手动安排。"}</p>}
       <div className="nutrition-cycle-week">{weekdays.map((name, index) => {
-        const preview = parsed.success ? plannedTargetForDate(rows, offsetDate(monday, index), parsed.data) : undefined;
-        const kind = days[index];
+        const day = offsetDate(monday, index);
+        const preview = previews[index];
+        const override = automatic ? overrides[day] : undefined;
+        const kind = override ?? suggested[index];
         const summary = preview && preview.calories > 0
           ? `碳水 ${displayNumber(preview.carbs)} g · ${displayNumber(preview.calories)} 千卡`
           : !followsTarget && parsed.success ? `碳水 ${displayNumber(parsed.data.grams[kind])} g` : undefined;
-        return <label className="nutrition-cycle-day" key={name} data-tier={kind}>
-          <span>周{name}{summary && <small>{summary}</small>}</span>
-          <select aria-label={`周${name}碳水档位`} value={kind} onChange={(event) => {
-            const next = event.target.value as CarbDay;
-            setDays(days.map((value, position) => position === index ? next : value));
-          }}>{carbDays.map((value) => <option key={value}>{value}</option>)}</select>
+        return <label className="nutrition-cycle-day" key={day} data-tier={kind}>
+          <span>周{name}{summary && <small>{summary}</small>}
+            {automatic && hasTraining && <small>{carbTraining.minutes[index] > 0
+              ? `安排训练 ${carbTraining.minutes[index]} 分钟` : "未安排训练"}</small>}</span>
+          <select aria-label={`周${name}碳水档位`} value={automatic ? override ?? "" : kind}
+            onChange={(event) => setTier(index, day, event.target.value as CarbDay | "")}>
+            {automatic && <option value="">自动 · {suggested[index]}</option>}
+            {carbDays.map((value) => <option key={value}>{value}</option>)}
+          </select>
         </label>;
       })}</div>
-      <p className="muted">按周重复。预览为所选日期所在的一周，不含单独计入的运动消耗。</p>
+      {weekCalories > 0 && <p className="muted" aria-live="polite">全周 {displayNumber(weekCalories)} 千卡 · 日均 {displayNumber(weekCalories / 7)} 千卡</p>}
+      <p className="muted">{automatic ? "显示所选周的安排。" : "手动选择的档位每周重复。"}预览不含单独计入的运动消耗。</p>
     </section>
   </PlanningForm>;
 }

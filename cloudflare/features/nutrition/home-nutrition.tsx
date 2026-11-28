@@ -30,7 +30,7 @@ export function HomeNutrition({ owner, today, shortcuts, cacheEnabled, logs, ope
       </button>
     </div>
     <div className="card home-nutrition-panel">
-      <NutritionSummary totals={nutritionTotals(rows, today)} targets={targetForDate(rows, today, logs)} onOpen={() => open()} />
+      <NutritionSummary totals={nutritionTotals(rows, today)} targets={targetForDate(rows, today, logs, library.carbTraining)} onOpen={() => open()} />
       {shortcuts.length > 0 && <NutritionShortcuts onSelect={open} actions={shortcuts} disabled={!owner} />}
       {library.loading && <p className="muted" role="status">正在读取今日饮食…</p>}
       {cached && <p className="muted" role="status">显示今日本机缓存</p>}

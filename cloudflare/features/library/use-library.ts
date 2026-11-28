@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { send } from "@/shared/client";
 import { libraryItem, type LibraryItem, type LibraryRow } from "./model";
+import type { CarbTrainingWeek } from "@/features/nutrition/nutrition-planning-schema";
 import type { RecentMealFood } from "@/features/nutrition/recent-foods";
 
 function matches(a: LibraryItem, b: LibraryItem) {
@@ -13,9 +14,9 @@ function matches(a: LibraryItem, b: LibraryItem) {
   return "id" in a && "id" in b && a.id === b.id;
 }
 
-export function useLibrary(enabled: boolean, date?: string, body = false) {
-  const url = "/api/library" + (body ? "?section=body" : date ? "?date=" + encodeURIComponent(date) : "");
-  const [state, setState] = useState<{ url: string; rows: LibraryRow[]; recentMeals?: RecentMealFood[]; error: string }>();
+export function useLibrary(enabled: boolean, date?: string, body = false, carbWeek = false) {
+  const url = "/api/library" + (body ? "?section=body" : date ? "?date=" + encodeURIComponent(date) + (carbWeek ? "&carbWeek=1" : "") : "");
+  const [state, setState] = useState<{ url: string; rows: LibraryRow[]; recentMeals?: RecentMealFood[]; carbTraining?: CarbTrainingWeek; error: string }>();
   const revision = useRef(0);
   const load = useCallback(async (signal?: AbortSignal) => {
     const generation = ++revision.current;
@@ -23,12 +24,15 @@ export function useLibrary(enabled: boolean, date?: string, body = false) {
     try {
       const response = await fetch(url, { cache: "no-store", signal });
       if (!response.ok) throw new Error();
-      const { rows, recentMeals } = await response.json() as { rows: LibraryRow[]; recentMeals?: RecentMealFood[] };
-      if (!signal?.aborted && generation === revision.current) setState({ url, rows, recentMeals, error: "" });
+      const { rows, recentMeals, carbTraining } = await response.json() as {
+        rows: LibraryRow[]; recentMeals?: RecentMealFood[]; carbTraining?: CarbTrainingWeek;
+      };
+      if (!signal?.aborted && generation === revision.current) setState({ url, rows, recentMeals, carbTraining, error: "" });
     } catch {
       if (!signal?.aborted && generation === revision.current) {
         setState((prev) => ({ url, rows: prev?.url === url ? prev.rows : [],
-          recentMeals: prev?.url === url ? prev.recentMeals : undefined, error: "云端记录读取失败，请重试。" }));
+          recentMeals: prev?.url === url ? prev.recentMeals : undefined,
+          carbTraining: prev?.url === url ? prev.carbTraining : undefined, error: "云端记录读取失败，请重试。" }));
       }
     }
   }, [enabled, url]);
@@ -46,7 +50,8 @@ export function useLibrary(enabled: boolean, date?: string, body = false) {
     const response = await send("/api/library", { action: "save", data: valid.data, revision: expected, expectedOwner });
     const { updated } = await response.json() as { updated: string };
     revision.current++;
-    setState((prev) => ({ url, error: "", recentMeals: prev?.url === url ? prev.recentMeals : undefined, rows: [
+    setState((prev) => ({ url, error: "", recentMeals: prev?.url === url ? prev.recentMeals : undefined,
+      carbTraining: prev?.url === url ? prev.carbTraining : undefined, rows: [
       { ...valid.data, updated: updated ?? new Date().toISOString() },
       ...(prev?.url === url ? prev.rows : []).filter((row) => !matches(row, valid.data)),
     ] }));
@@ -61,5 +66,6 @@ export function useLibrary(enabled: boolean, date?: string, body = false) {
   }
 
   return { rows: state?.url === url ? state.rows : [], recentMeals: state?.url === url ? state.recentMeals ?? [] : [], error: state?.url === url ? state.error : "",
+    carbTraining: state?.url === url ? state.carbTraining : undefined,
     loading: enabled && state?.url !== url, load, save, remove };
 }

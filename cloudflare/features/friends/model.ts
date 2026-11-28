@@ -47,6 +47,13 @@ export type SharedWorkout = {
     sets: Pick<SetLine, "weight" | "reps" | "seconds" | "right" | "kind">[];
   }[];
 };
+export type SharedTrainingPlan = {
+  id: string;
+  title: string;
+  category: Plan["category"];
+  minutes: number;
+  exercises: Pick<Move, "name" | "sets" | "reps" | "repsMax" | "seconds" | "weight" | "unit">[];
+};
 export type FriendDay = {
   friend: Friend;
   date: string;
@@ -55,6 +62,7 @@ export type FriendDay = {
   workoutCheckin: boolean;
   dietCheckin: boolean | null;
   training: SharedWorkout[] | null;
+  plannedTraining?: SharedTrainingPlan[];
   nutrition: SharedMeal[] | null;
 };
 

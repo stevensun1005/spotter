@@ -1092,6 +1092,11 @@ private struct NativeSpotterTabs: View {
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
             if scenePhase == .active { refreshHomeDate() }
         }
+        .onChange(of: workouts.nutritionScheduleMinutes) { _ in
+            if nutritionWeek.usesAutomaticCarbCycle {
+                NotificationCenter.default.post(name: .spotterNativeNutritionUpdated, object: nil)
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .spotterNativeNutritionUpdated)) { _ in
             let date = showNutrition ? nutritionDetailDate : homeDate
             Task {
@@ -1338,7 +1343,12 @@ private struct NativeSpotterTabs: View {
     }
 
     private func openFriends() {
-        if workouts.room["partner"]["id"].string.isEmpty { buddySearchRequest += 1 }
+        let partner = workouts.partnerID
+        if partner.isEmpty {
+            buddySearchRequest += 1
+        } else {
+            widgetBuddyRequest = .init(partner: partner, day: spotterDay(homeDate))
+        }
         selected = .friends
     }
 

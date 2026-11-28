@@ -15,10 +15,15 @@ struct NativeNutritionCarbCycle: Decodable {
 
     enum Basis: String, Decodable { case target }
 
+    struct Automatic: Decodable {
+        let overrides: [String: String]
+    }
+
     static let maximumGrams = 1_500.0
     let days: [String]
     let grams: [String: Double]
     var basis: Basis? = nil
+    var auto: Automatic? = nil
 
     static func grams(from target: Double) -> [String: Double] {
         Dictionary(uniqueKeysWithValues: Day.allCases.map { day in
@@ -26,10 +31,71 @@ struct NativeNutritionCarbCycle: Decodable {
         })
     }
 
-    func effectiveGrams(weekday: Int, targetCarbs: Double) -> Double? {
-        guard days.count == 7, days.indices.contains(weekday) else { return nil }
-        let amounts = basis == .target ? Self.grams(from: targetCarbs) : grams
-        return amounts[days[weekday]]
+    func tier(on date: String, training: NativeCarbTrainingWeek?,
+              goal: NativeNutritionGoal?, activity: NativeNutritionActivity?) -> Day? {
+        guard let weekday = NativeCarbTrainingWeek.weekday(on: date) else { return nil }
+        if let auto {
+            if let override = auto.overrides[date].flatMap(Day.init(rawValue:)) { return override }
+            if let training, training.index(of: date) == weekday,
+               let tiers = training.tiers(goal: goal, activity: activity) { return tiers[weekday] }
+        }
+        guard days.count == 7 else { return nil }
+        return Day(rawValue: days[weekday])
+    }
+
+    func effectiveGrams(tier: Day, targetCarbs: Double, targetCalories: Double) -> Double? {
+        guard basis == .target else { return grams[tier.rawValue] }
+        guard auto != nil else { return Self.grams(from: targetCarbs)[tier.rawValue] }
+        guard tier != .medium, (0...Self.maximumGrams).contains(targetCarbs) else { return targetCarbs }
+        let change = min((targetCarbs * 0.10).rounded(), floor(max(0, targetCalories) * 0.05 / 4))
+        let adjusted = targetCarbs + (tier == .high ? change : -change)
+        return min(Self.maximumGrams, max(0, adjusted))
+    }
+}
+
+/// Planned minutes for one civil week. Keep the ranking aligned with Cloudflare nutrition planning.
+struct NativeCarbTrainingWeek: Decodable, Equatable {
+    let start: String
+    let minutes: [Int]
+
+    static func weekday(on date: String) -> Int? {
+        guard let day = NativeEnergyCalibration.dayNumber(date) else { return nil }
+        // 1970-01-01 was Thursday. Normalize negative remainders for earlier dates.
+        return ((day + 3) % 7 + 7) % 7
+    }
+
+    func index(of date: String) -> Int? {
+        guard minutes.count == 7, Self.weekday(on: start) == 0,
+              let first = NativeEnergyCalibration.dayNumber(start),
+              let day = NativeEnergyCalibration.dayNumber(date), minutes.indices.contains(day - first) else { return nil }
+        return day - first
+    }
+
+    func tiers(goal: NativeNutritionGoal?, activity: NativeNutritionActivity?) -> [NativeNutritionCarbCycle.Day]? {
+        guard minutes.count == 7, minutes.allSatisfy({ (0...360).contains($0) }) else { return nil }
+        let threshold: Int
+        switch goal {
+        case .gain: threshold = 40
+        case .lose: threshold = 60
+        default: threshold = 50
+        }
+        let adjustment: Int
+        let lightMaximum: Int
+        switch activity ?? .light {
+        case .sedentary: (adjustment, lightMaximum) = (0, 15)
+        case .light: (adjustment, lightMaximum) = (0, 10)
+        case .moderate: (adjustment, lightMaximum) = (5, 5)
+        case .high: (adjustment, lightMaximum) = (10, 0)
+        }
+        let heavier = minutes.indices.filter { minutes[$0] >= threshold - adjustment }
+            .sorted { minutes[$0] == minutes[$1] ? $0 < $1 : minutes[$0] > minutes[$1] }
+        let lighter = minutes.indices.filter { minutes[$0] <= lightMaximum }
+            .sorted { minutes[$0] == minutes[$1] ? $0 < $1 : minutes[$0] < minutes[$1] }
+        let pairCount = min(3, heavier.count, lighter.count)
+        var result = [NativeNutritionCarbCycle.Day](repeating: .medium, count: 7)
+        for index in heavier.prefix(pairCount) { result[index] = .high }
+        for index in lighter.prefix(pairCount) { result[index] = .low }
+        return result
     }
 }
 

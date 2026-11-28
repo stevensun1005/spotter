@@ -13,7 +13,7 @@ registerHooks({ resolve(specifier, context, next) {
   return next(specifier, context);
 } });
 
-const { carbGramsFromTarget, macroRatios, plannedTargetForDate, splitCalories, targetForDate, recordedExerciseEnergy } = await import("../features/nutrition/nutrition-planning.ts");
+const { automaticCarbGrams, carbGramsFromTarget, carbScheduleForWeek, macroRatios, plannedTargetForDate, splitCalories, targetForDate, recordedExerciseEnergy } = await import("../features/nutrition/nutrition-planning.ts");
 const { libraryDay, libraryScope, scopeBackup, emptyBackup } = await import("../features/data/model.ts");
 const { libraryItem } = await import("../features/library/model.ts");
 
@@ -60,4 +60,43 @@ test("linked carb cycle follows current goals and cut phases without changing ex
   assert.equal(targetForDate([changed, linked], monday).carbs, 360);
   assert.equal(targetForDate([changed, planning], monday).carbs, 300);
   assert.equal(targetForDate([linked], "2026-11-22").calories, 0);
+});
+
+test("automatic cycle balances training and lower-load days using the saved goal and activity", () => {
+  const cycle = { ...planning.carbCycle, auto: { overrides: {} } };
+  const start = "2026-11-23";
+  const week = { start, minutes: [52, 0, 43, 8, 70, 12, 0] };
+  const tiers = (goal, activity) => carbScheduleForWeek([{ ...target, preference: { goal, activity } }], cycle, start, week);
+  assert.deepEqual(tiers("maintain", "light"), ["高碳", "低碳", "中碳", "中碳", "高碳", "中碳", "低碳"]);
+  assert.deepEqual(tiers("lose", "light"), ["中碳", "低碳", "中碳", "中碳", "高碳", "中碳", "中碳"]);
+  assert.deepEqual(tiers("gain", "light"), ["高碳", "低碳", "高碳", "低碳", "高碳", "中碳", "低碳"]);
+  assert.deepEqual(tiers("gain", "high"), ["高碳", "低碳", "中碳", "中碳", "高碳", "中碳", "低碳"]);
+  assert.deepEqual(carbScheduleForWeek([target], cycle, start, { start, minutes: Array(7).fill(0) }), Array(7).fill("中碳"));
+  assert.deepEqual(carbScheduleForWeek([target], cycle, start, { start, minutes: Array(7).fill(70) }), Array(7).fill("中碳"));
+  assert.deepEqual(carbScheduleForWeek([target], cycle, start, { start, minutes: [361, 0, 0, 0, 80, 0, 0] }), cycle.days);
+});
+
+test("automatic carb overrides affect only one date and directly recalculate planned and final energy", () => {
+  const start = "2026-11-23";
+  const current = { start, minutes: [50, 30, 0, 0, 0, 0, 0] };
+  const saved = { kind: "nutrition-plan", carbCycle: {
+    days: Array(7).fill("中碳"), grams: carbGramsFromTarget(315), basis: "target",
+    auto: { overrides: { [start]: "低碳" } },
+  } };
+  assert.deepEqual(libraryItem.parse(saved).carbCycle.auto, saved.carbCycle.auto);
+  assert.equal(libraryItem.safeParse({ ...saved, carbCycle: { ...saved.carbCycle, auto: { overrides: { "2026-02-29": "低碳" } } } }).success, false);
+  assert.deepEqual(automaticCarbGrams(target.values), { 低碳: 288, 中碳: 315, 高碳: 342 });
+  assert.deepEqual(automaticCarbGrams({ ...target.values, carbs: 315.3 }), { 低碳: 288.3, 中碳: 315.3, 高碳: 342.3 });
+  const shifted = { ...target.values, calories: 2092, carbs: 288 };
+  const rows = [target, saved, energy];
+  assert.deepEqual(plannedTargetForDate(rows, start, undefined, current), shifted);
+  assert.deepEqual(targetForDate(rows, start, undefined, current), { ...shifted, calories: 2367 });
+  assert.deepEqual(plannedTargetForDate(rows, start), shifted);
+  assert.deepEqual(plannedTargetForDate(rows, "2026-11-30", undefined, current), target.values);
+  assert.deepEqual(plannedTargetForDate([{ ...target, values: { ...target.values, carbs: 1600 } }, saved], start, undefined, current),
+    { ...target.values, carbs: 1600 });
+  const moved = { ...current, minutes: [0, 75, 30, 0, 0, 0, 0] };
+  assert.equal(plannedTargetForDate(rows, "2026-11-24", undefined, current).calories, 2200);
+  assert.equal(plannedTargetForDate(rows, "2026-11-24", undefined, moved).calories, 2308);
+  assert.equal(plannedTargetForDate([target, { ...saved, carbCycle: { ...saved.carbCycle, basis: undefined } }], start, undefined, current).carbs, 252);
 });

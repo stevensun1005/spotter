@@ -13,12 +13,28 @@ struct NativeNutritionGoalSmoke {
           {"days":["高碳","低碳","中碳","中碳","高碳","低碳","中碳"],"grams":{"低碳":180,"中碳":230,"高碳":300}}
           """.utf8)
         let fixedCycle = try JSONDecoder().decode(NativeNutritionCarbCycle.self, from: plan)
-        expect(fixedCycle.effectiveGrams(weekday: 0, targetCarbs: 285) == 300, "Legacy cycle preserves saved grams")
+        let monday = "2026-11-23"
+        let tuesday = "2026-11-24"
+        expect(fixedCycle.tier(on: monday, training: nil, goal: nil, activity: nil) == .high, "Legacy weekday selection")
+        expect(fixedCycle.effectiveGrams(tier: .high, targetCarbs: 285, targetCalories: 2000) == 300, "Legacy cycle preserves saved grams")
         let linkedCycle = NativeNutritionCarbCycle(days: fixedCycle.days, grams: fixedCycle.grams, basis: .target)
-        expect(linkedCycle.effectiveGrams(weekday: 0, targetCarbs: 285) == 342, "Linked cycle uses 120% of Monday's current target")
-        expect(linkedCycle.effectiveGrams(weekday: 1, targetCarbs: 300) == 240, "Linked cycle follows Tuesday's revised target")
-        expect(linkedCycle.effectiveGrams(weekday: 0, targetCarbs: 1_499) == 1_500, "Linked cycle respects the persisted gram range")
-        expect(linkedCycle.effectiveGrams(weekday: 7, targetCarbs: 300) == nil, "Unavailable weekday does not overwrite the target")
+        expect(linkedCycle.effectiveGrams(tier: .high, targetCarbs: 285, targetCalories: 2000) == 342, "Linked cycle uses 120% of the current target")
+        expect(linkedCycle.effectiveGrams(tier: .low, targetCarbs: 300, targetCalories: 2000) == 240, "Linked cycle follows a revised target")
+        expect(linkedCycle.effectiveGrams(tier: .high, targetCarbs: 1_499, targetCalories: 2000) == 1_500, "Linked cycle respects persisted gram range")
+        expect(linkedCycle.tier(on: "invalid-date", training: nil, goal: nil, activity: nil) == nil, "Invalid dates have no tier")
+
+        let automatic = NativeNutritionCarbCycle(days: Array(repeating: "中碳", count: 7), grams: fixedCycle.grams,
+                                                 basis: .target, auto: .init(overrides: [tuesday: "低碳"]))
+        let carbTraining = NativeCarbTrainingWeek(start: monday, minutes: [55, 0, 10, 45, 0, 75, 0])
+        expect(carbTraining.tiers(goal: .maintain, activity: .light) == [.high, .low, .medium, .medium, .low, .high, .medium], "Automatic week pairs the heaviest and lightest days")
+        expect(carbTraining.tiers(goal: .gain, activity: .moderate) == [.high, .low, .medium, .high, .low, .high, .low], "Goal and usual activity both affect the number of paired days")
+        expect(carbTraining.tiers(goal: .lose, activity: .light) == [.medium, .low, .medium, .medium, .medium, .high, .medium], "Weight-loss mode uses the higher training threshold")
+        expect(automatic.tier(on: tuesday, training: nil, goal: nil, activity: nil) == .low, "An exact-date override survives missing calendar input")
+        expect(automatic.tier(on: "2026-12-01", training: carbTraining, goal: nil, activity: nil) == .medium, "Overrides and calendar inputs never carry into another week")
+        let autoGrams = automatic.effectiveGrams(tier: .low, targetCarbs: 250.5, targetCalories: 1_600)
+        expect(autoGrams == 230.5, "The calorie cap bounds how far an automatic low day may fall")
+        expect(automatic.effectiveGrams(tier: .medium, targetCarbs: 250.5, targetCalories: 1_600) == 250.5, "Middle preserves fractional targets")
+        expect(automatic.effectiveGrams(tier: .high, targetCarbs: 1_501, targetCalories: 2_000) == 1_501, "Automatic mode leaves an out-of-range baseline intact")
 
         let data = try Data(contentsOf: URL(fileURLWithPath: "cloudflare/tests/nutrition-goal-cases.json"))
         guard let cases = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {

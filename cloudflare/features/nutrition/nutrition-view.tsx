@@ -82,12 +82,12 @@ export function NutritionView({ enabled, today, owner = "", records = [], initia
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [confirm, setConfirm] = useState("");
-  const store = useLibrary(enabled, date);
+  const store = useLibrary(enabled, date, false, true);
   const canEditPlanning = enabled && !store.loading && !store.error;
   const { preferences } = useNutritionPreferences(owner);
   const { rows: displayedRows, cached } = useNutritionCache(owner, date, enabled && preferences.cacheEnabled, store);
   const targetRecord = store.rows.find((row) => row.kind === "targets");
-  const targets = targetForDate(displayedRows, date, records);
+  const targets = targetForDate(displayedRows, date, records, store.carbTraining);
   const personal = store.rows.filter((row) => row.kind === "food");
   const portions = store.rows.filter((row) => row.kind === "food-portions");
   const rows = displayedRows.flatMap((row) => row.kind === "nutrition" && row.date === date && row.entry.type !== "measurement"
@@ -248,7 +248,7 @@ export function NutritionView({ enabled, today, owner = "", records = [], initia
       onSaveTargets={persist} onReload={refresh} onClose={close} onBody={onBody}
       onWeight={() => open("体重")} onDevices={onDevices}
       onPlanning={canEditPlanning ? openTool : undefined} />}
-    {sheet?.kind === "tool" && <NutritionTools tool={sheet.tool} date={date} owner={owner} rows={store.rows} logs={records}
+    {sheet?.kind === "tool" && <NutritionTools tool={sheet.tool} date={date} owner={owner} rows={store.rows} logs={records} carbTraining={store.carbTraining}
       save={persist} openGoals={() => openSettings("goals")} close={close} />}
     {sheet?.kind === "stats" && <NutritionStats date={date} close={close} />}
     {sheet?.kind === "voice" && <NutritionVoice close={close} initialMeal={mealForNow()} openSearch={(meal, query) => open(meal, { query })} />}

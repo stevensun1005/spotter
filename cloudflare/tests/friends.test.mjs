@@ -335,6 +335,50 @@ function copyLog(db, owner, id, day) {
     .run(id, day, day, owner);
 }
 
+test("a buddy can read shared plans for the selected day before checking in", async (t) => {
+  const db = fixture(t);
+  const connection = pair(db);
+  const older = "2026-11-20";
+  const exercise = { name: "卧推", sets: 3, reps: 8, repsMax: 10, weight: 40, unit: "kg", seconds: 0 };
+  const plan = { title: "共享计划", date, category: "力量训练", minutes: 45, shared: true,
+    video: "https://youtu.be/private-video", templateId: "private-template", durationNote: "private-duration",
+    exercises: [{ ...exercise, cue: "private-cue", station: "private-station" }] };
+  const insert = db.sqlite.prepare("INSERT INTO entries (owner, id, kind, payload, updated) VALUES (?, ?, ?, ?, ?)");
+  insert.run(sam.id, "shared-plan", "plan", JSON.stringify(plan), date);
+  insert.run(sam.id, "private-plan", "plan", JSON.stringify({ ...plan, shared: false }), date);
+  insert.run(sam.id, "other-day", "plan", JSON.stringify({ ...plan, date: older }), older);
+  insert.run(sam.id, "draft-only", "draft", JSON.stringify(plan), date);
+  insert.run(alex.id, "own-plan", "plan", JSON.stringify(plan), date);
+
+  runtime.owner = alex.id;
+  runtime.env.DB = db;
+  t.after(() => { runtime.owner = alex.id; runtime.env.DB = undefined; });
+  const endpoint = new Request("https://example.invalid/api/friends?friend=" + sam.id + "&date=" + date);
+  const response = await loadFriends(endpoint);
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.equal(result.workoutCheckin, false);
+  assert.deepEqual(result.training, []);
+  assert.deepEqual(result.plannedTraining, [
+    { id: "shared-plan", title: "共享计划", category: "力量训练", minutes: 45, exercises: [exercise] },
+  ]);
+  assert.doesNotMatch(JSON.stringify(result.plannedTraining), /private|draft-only|other-day|own-plan/);
+
+  await setPrivacy(db, sam, { recentOnly: true });
+  const restricted = await friendDay(db, alex.id, sam.id, older, date);
+  assert.equal(restricted.restricted, true);
+  assert.equal(restricted.plannedTraining, undefined);
+
+  db.sqlite.prepare("INSERT INTO friend_links (first_id, second_id, first_name, second_name, linked, second_training) VALUES (?, ?, ?, ?, 1, 1)")
+    .run(alex.id, sam.id, alex.name, sam.name);
+  await disconnectPair(db, alex.id, sam.id, connection);
+  const ordinary = await friendDay(db, alex.id, sam.id, date, date);
+  assert.equal(ordinary.friend.buddy, false);
+  assert.deepEqual(ordinary.training, []);
+  assert.equal(ordinary.plannedTraining, undefined);
+  await assert.rejects(friendDay(db, lee.id, sam.id, date, date), { status: 404 });
+});
+
 test("friends feed limits dates and omits unshared workout metadata", async (t) => {
   const db = fixture(t);
   const outsider = { id: "outsider", name: "Outsider" };

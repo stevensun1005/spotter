@@ -514,3 +514,64 @@ test("private body profile and precise composition records round-trip in their o
   assert.deepEqual(scopeBackup(file, "body").library, [profile, weight, composition]);
   assert.deepEqual(scopeBackup(file, "nutrition").library, [targets]);
 });
+
+test("nutrition week context uses current owned planned minutes and only travels through dated nutrition reads", async (t) => {
+  const { GET: getLibrary, POST: saveLibrary } = await import("../app/api/library/route.ts");
+  const { GET: exportData } = await import("../app/api/data/route.ts");
+  const sql = database(t);
+  sql.exec("CREATE TABLE personal_library (owner TEXT, kind TEXT, id TEXT, day TEXT, payload TEXT, updated TEXT, PRIMARY KEY(owner, kind, id))");
+  worker.owner = owner;
+  t.after(() => { worker.owner = owner; });
+
+  const monday = "2026-11-23";
+  const sunday = "2026-11-29";
+  const otherPlan = "next-week";
+  const addEntry = sql.prepare("INSERT INTO entries VALUES (?, ?, ?, ?, ?)");
+  const addPlan = (id, date, minutes, planOwner = owner, kind = "plan", templateId) =>
+    addEntry.run(planOwner, id, kind, JSON.stringify({ ...plan, date, minutes, templateId, shared: planOwner === another }), monday);
+  const templateId = "template-matches-only-the-same-owner";
+  const addTemplate = sql.prepare("INSERT INTO personal_library VALUES (?, 'template', ?, NULL, ?, ?)");
+  const template = (minutes) => JSON.stringify({ kind: "template", id: templateId, plan: { ...plan, minutes } });
+  addTemplate.run(owner, templateId, template(72), monday);
+  addTemplate.run(another, templateId, template(210), monday);
+  addPlan("training", monday, 52.5);
+  addPlan("no-duration", monday, 0);
+  addPlan("earliest-next-day", "2026-11-24", 340);
+  addPlan("independent-next-day", "2026-11-24", 45);
+  addPlan("linked", "2026-11-25", 20, owner, "plan", templateId);
+  addPlan("draft", "2026-11-26", 80, owner, "draft");
+  addPlan("log", "2026-11-27", 90, owner, "log");
+  addPlan("shared-buddy", "2026-11-28", 120, another);
+  addPlan(otherPlan, "2026-11-30", 60);
+  const libraryURL = "https://spotter.example/api/library";
+  const read = (query) => getLibrary(new Request(libraryURL + query)).then((response) => response.json());
+  const backup = (query) => exportData(new Request("https://spotter.example/api/data?" + query)).then((response) => response.json());
+  const weekScope = `scope=nutrition&from=${monday}&to=${sunday}`;
+  const preview = "?date=2026-11-24&carbWeek=1";
+
+  assert.equal((await read("?date=" + monday)).carbTraining, undefined);
+  assert.equal((await backup(weekScope)).carbTraining, undefined);
+  const first = { start: monday, minutes: [98, 360, 72, 0, 0, 0, 0] };
+  assert.deepEqual((await read(preview)).carbTraining, first);
+  assert.equal((await read(preview + "&section=body")).carbTraining, undefined);
+
+  const carbCycle = { days: Array(7).fill("中碳"), grams: { 低碳: 180, 中碳: 200, 高碳: 220 }, basis: "target",
+    auto: { overrides: { [monday]: "低碳" } } };
+  const saved = await saveLibrary(new Request(libraryURL, { method: "POST",
+    headers: { "Content-Type": "application/json", Origin: new URL(libraryURL).origin },
+    body: JSON.stringify({ action: "save", data: { kind: "nutrition-plan", carbCycle } }) }));
+  assert.equal(saved.status, 200);
+  const savedDay = await read("?date=" + monday);
+  assert.deepEqual(savedDay.rows.find(({ kind }) => kind === "nutrition-plan").carbCycle, carbCycle);
+  assert.deepEqual(savedDay.carbTraining, first);
+  assert.deepEqual((await backup(weekScope)).carbTraining, first);
+  assert.equal((await backup("scope=nutrition&from=2026-11-23&to=2026-11-27")).carbTraining, undefined);
+  assert.equal((await backup("scope=body&from=2026-11-23&to=2026-11-29")).carbTraining, undefined);
+
+  sql.prepare("UPDATE entries SET payload = json_set(payload, '$.date', '2026-11-26') WHERE owner = ? AND id = 'training'").run(owner);
+  sql.prepare("UPDATE personal_library SET payload = ? WHERE owner = ? AND kind = 'template' AND id = ?").run(template(86), owner, templateId);
+  assert.deepEqual((await read("?date=" + monday)).carbTraining.minutes, [45, 360, 86, 53, 0, 0, 0]);
+  worker.owner = another;
+  assert.equal((await read("?date=" + monday)).carbTraining, undefined);
+  assert.deepEqual((await read(preview)).carbTraining.minutes, [0, 0, 0, 0, 0, 120, 0]);
+});
