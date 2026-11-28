@@ -335,3 +335,5 @@ AI 教练是右下方的 48 点圆角方形按钮，外圈是四种强调色组�
 2026-11-28 TestFlight 发布记录。1.0.1 Build 69 从 GitHub `main` 提交 `d9a86f9926399180707f2df26d5418b199958c77` 归档，使用 Cloudflare 99。源码基线、模拟器打包、原生冒烟、签名和离线资源检查通过。iPhone SE 合成账号确认中央开练入口、AI 邀请忽略和拒绝后的行为、半屏输入框、统计跨周、记录饮食标题居中以及两个鸡蛋和饮料的数量。独立 Swift 份量检查覆盖混合规格。多人 Widget 跳转与灵动岛设备体验待真机验证。Apple 于多伦多时间 10:01 收到归档，Build 69 已加入「训练搭子内测」和「训练搭子公开外测」，两组均显示 `Testing`。App 内「关于与更新」和 TestFlight 测试说明均邀请用户尝试「用自己的 AI」。
 
 2026-11-28 TestFlight 内测发布记录。1.0.1 Build 70 从 GitHub `main` 提交 `dd29de40e8f065ebdecbe0f3c7723adba1296ef2` 归档，包含 AI 教练保留原样式的遮罩关闭修复，以及动作库和右侧器械索引完整滚动的修复。源码基线、模拟器打包、原生冒烟、410 项仓库测试及签名归档检查通过。归档包含 Apple Watch、两个小组件、灵动岛、生产推送及 5,685 段离线演示，使用 Cloudflare 99。Apple 于多伦多时间 10:48 收到内测专用构建。已保存测试说明并加入「训练搭子内测」，App Store Connect 显示 `Internal` 与 `Testing`。
+
+2026-11-28 Cloudflare 发布记录。主 Worker 100 和 TestFlight 社交 Worker 从 GitHub `main` 提交 `bf770560713633555a098032c3dccdd05cc74766` 构建，分别由 `2813d077-aa90-4916-9f12-d25a047cb105` 和 `81ba5922-bcb1-4cb2-8a0b-a585c0f72fcf` 承载 100% 流量。自动碳循环和已共享的搭子训练计划随主 Worker 上线，TestFlight 的搭子计划通过 Beta Worker 读取。D1 没有待执行的迁移。类型检查、构建、两套 Wrangler dry run 和 414 项仓库测试通过。线上首页返回 200，当周训练排档与两套好友 API 对匿名访问返回 401。
