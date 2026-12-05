@@ -248,18 +248,11 @@ struct NativeWorkoutShareView: View {
         saving = true
         message = nil
         defer { saving = false }
-        guard let data = renderImage()?.pngData() else { message = "生成图片失败，请再试一次。"; return }
-        let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
-        guard status == .authorized || status == .limited else {
-            message = "请在系统设置允许训练搭子添加照片，或用分享图片保存。"
+        guard let image = renderImage() else {
+            message = "生成图片失败，请再试一次。"
             return
         }
-        do {
-            try await PHPhotoLibrary.shared().performChanges {
-                PHAssetCreationRequest.forAsset().addResource(with: .photo, data: data, options: nil)
-            }
-            message = "已保存到照片。"
-        } catch { message = "保存图片失败，请再试一次。" }
+        message = await saveSpotterShareImage(image)
     }
 }
 
@@ -274,7 +267,22 @@ private struct ShareHeart: Decodable, Sendable {
     let samples: [HeartPoint]
 }
 
-private struct ShareActivity: UIViewControllerRepresentable {
+@MainActor
+func saveSpotterShareImage(_ image: UIImage) async -> String {
+    guard let data = image.pngData() else { return "生成图片失败，请再试一次。" }
+    let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+    guard status == .authorized || status == .limited else {
+        return "请在系统设置允许训练搭子添加照片，或用分享图片保存。"
+    }
+    do {
+        try await PHPhotoLibrary.shared().performChanges {
+            PHAssetCreationRequest.forAsset().addResource(with: .photo, data: data, options: nil)
+        }
+        return "已保存到照片。"
+    } catch { return "保存图片失败，请再试一次。" }
+}
+
+struct ShareActivity: UIViewControllerRepresentable {
     let image: UIImage
     func makeUIViewController(context: Context) -> UIActivityViewController {
         UIActivityViewController(activityItems: [image], applicationActivities: nil)
@@ -282,7 +290,7 @@ private struct ShareActivity: UIViewControllerRepresentable {
     func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }
 
-private enum ShareTheme: String, CaseIterable {
+enum ShareTheme: String, CaseIterable {
     case sketch = "手绘方格", lilac = "雾紫", forest = "松林"
 
     private func choice(_ sketch: UInt32, _ lilac: UInt32, _ forest: UInt32) -> Color {
@@ -297,7 +305,7 @@ private enum ShareTheme: String, CaseIterable {
     var highlight: Color { choice(0xfff0a0, 0xe6dcf4, 0xd4e7c9) }
 }
 
-private struct ShareControlStyle: ButtonStyle {
+struct ShareControlStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
     @Environment(\.spotterInteractionMotion) private var motion
     @Environment(\.dynamicTypeSize) private var textSize
@@ -314,6 +322,34 @@ private struct ShareControlStyle: ButtonStyle {
             .background(highlighted ? theme.highlight : theme.light, in: RoundedRectangle(cornerRadius: 12))
             .contentShape(RoundedRectangle(cornerRadius: 12))
             .spotterPressFeedback(configuration.isPressed)
+    }
+}
+
+struct SharePosterPaper: View {
+    let theme: ShareTheme
+
+    var body: some View {
+        ZStack {
+            theme.paper
+            if theme == .sketch {
+                Canvas { context, size in
+                    let color = SpotterPalette.color(0x466eaa)
+                    for x in stride(from: 0, through: Int(size.width), by: 14) {
+                        var path = Path()
+                        path.move(to: CGPoint(x: CGFloat(x), y: 0))
+                        path.addLine(to: CGPoint(x: CGFloat(x), y: size.height))
+                        context.stroke(path, with: .color(color.opacity(x.isMultiple(of: 70) ? 0.16 : 0.07)), lineWidth: 0.6)
+                    }
+                    for y in stride(from: 0, through: Int(size.height), by: 14) {
+                        var path = Path()
+                        path.move(to: CGPoint(x: 0, y: CGFloat(y)))
+                        path.addLine(to: CGPoint(x: size.width, y: CGFloat(y)))
+                        context.stroke(path, with: .color(color.opacity(y.isMultiple(of: 70) ? 0.16 : 0.07)), lineWidth: 0.6)
+                    }
+                }
+                .accessibilityHidden(true)
+            }
+        }
     }
 }
 
@@ -340,22 +376,7 @@ private struct WorkoutSharePoster: View {
         .padding(15).padding(.bottom, 4)
         .foregroundStyle(theme.ink)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background {
-            theme.paper
-            if theme == .sketch {
-                Canvas { context, size in
-                    let color = SpotterPalette.color(0x466eaa)
-                    for x in stride(from: 0, through: Int(size.width), by: 14) {
-                        var path = Path(); path.move(to: CGPoint(x: CGFloat(x), y: 0)); path.addLine(to: CGPoint(x: CGFloat(x), y: size.height))
-                        context.stroke(path, with: .color(color.opacity(x.isMultiple(of: 70) ? 0.16 : 0.07)), lineWidth: 0.6)
-                    }
-                    for y in stride(from: 0, through: Int(size.height), by: 14) {
-                        var path = Path(); path.move(to: CGPoint(x: 0, y: CGFloat(y))); path.addLine(to: CGPoint(x: size.width, y: CGFloat(y)))
-                        context.stroke(path, with: .color(color.opacity(y.isMultiple(of: 70) ? 0.16 : 0.07)), lineWidth: 0.6)
-                    }
-                }.accessibilityHidden(true)
-            }
-        }
+        .background { SharePosterPaper(theme: theme) }
     }
 
     private var header: some View {

@@ -35,6 +35,82 @@ struct NativeHealthPreferences {
 }
 
 @MainActor
+enum NativeAppleBodyHistoryImport {
+    private static let metrics: [NativeHealthMetric] = [.bodyMass, .bodyFat]
+    private static let batchSize = 100
+
+    struct Preview: Sendable {
+        let samples: [NativeHealthBodySample]
+        let failed: Set<NativeHealthMetric>
+        let excluded: Int
+    }
+
+    struct Receipt: Decodable {
+        var saved: Int
+        var skipped: Int
+    }
+
+    private struct Sample: Encodable {
+        let id: String
+        let date: String
+        let measuredAt: String
+        let metric: String
+        let value: Double
+    }
+
+    private struct Batch: Encodable {
+        let expectedOwner: String
+        let samples: [Sample]
+    }
+
+    static func read() async throws -> Preview {
+        let reader = HealthKitReader()
+        try await reader.authorizeNativeBodyHistory()
+        let readings = try await reader.readNativeMetrics(Set(metrics), from: .distantPast, to: .now, calendar: .current)
+        try Task.checkCancellation()
+        let readable = metrics.flatMap { metric -> [NativeHealthBodySample] in
+            if case let .body(records)? = readings.values[metric] { return records }
+            return []
+        }
+        let samples = readable.filter { $0.metric.accountMeasurement?.range.contains($0.value) == true }
+            .sorted { left, right in left.date == right.date ? left.id < right.id : left.date < right.date }
+        return Preview(samples: samples, failed: readings.failed, excluded: readable.count - samples.count)
+    }
+
+    static func save(_ samples: [NativeHealthBodySample], api: NativeAPI, owner: String,
+                     progress: (Int, Int) -> Void = { _, _ in }) async throws -> Receipt {
+        var receipt = Receipt(saved: 0, skipped: 0)
+        defer {
+            if receipt.saved > 0 { NotificationCenter.default.post(name: .spotterNativeNutritionUpdated, object: nil) }
+        }
+        let dayFormatter = DateFormatter()
+        dayFormatter.calendar = Calendar(identifier: .gregorian)
+        dayFormatter.locale = Locale(identifier: "en_US_POSIX")
+        dayFormatter.timeZone = .current
+        dayFormatter.dateFormat = "yyyy-MM-dd"
+        let timestampFormatter = ISO8601DateFormatter()
+        timestampFormatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+
+        for start in stride(from: 0, to: samples.count, by: batchSize) {
+            try Task.checkCancellation()
+            let end = min(start + batchSize, samples.count)
+            let items = samples[start..<end].map { sample in
+                let metric = sample.metric == .bodyMass ? "weight" : sample.metric.accountMeasurement?.key ?? sample.metric.rawValue
+                return Sample(id: sample.id, date: dayFormatter.string(from: sample.date),
+                              measuredAt: timestampFormatter.string(from: sample.date), metric: metric, value: sample.value)
+            }
+            let body = try JSONEncoder().encode(Batch(expectedOwner: owner, samples: items))
+            let data = try await api.request("/api/health/body-history", method: "POST", json: body, for: owner)
+            let batch = try JSONDecoder().decode(Receipt.self, from: data)
+            receipt.saved += batch.saved
+            receipt.skipped += batch.skipped
+            progress(end, samples.count)
+        }
+        return receipt
+    }
+}
+
+@MainActor
 final class NativeAutomaticHeartSync {
     static let shared = NativeAutomaticHeartSync()
     private var activeScopes: Set<String> = []

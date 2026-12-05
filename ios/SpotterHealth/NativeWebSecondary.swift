@@ -389,7 +389,7 @@ struct NativeSpotterStats: View {
     let owner: String
     var widgetStatsRequest: Binding<NativeWidgetStatsRequest?>? = nil
 
-    private enum Page: String, CaseIterable { case overview = "训练统计", history = "打卡历史" }
+    private enum Page: String, CaseIterable { case overview = "训练统计", history = "打卡历史", body = "体重体脂" }
     private enum Period: String, CaseIterable { case week = "周", month = "月", quarter = "季", year = "年", recent = "最近", custom = "自定义" }
     private enum Compare: String, CaseIterable { case previous = "上一周期", year = "上年同期", off = "关闭对比" }
 
@@ -533,12 +533,15 @@ struct NativeSpotterStats: View {
                     await loadStatsHistory(force: true)
                     await loadPartner()
                 }
-            } else {
+            } else if page == .history {
                 SecondaryHistory(store: store, historyCache: historyCache, partnerID: sharedPartnerID,
                                  month: $historyMonth, scope: $historyScope)
                     .frame(maxWidth: 680)
                     .padding(.horizontal, 14).padding(.bottom, 5)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                NativeBodyTrendScreen(api: api, owner: owner, embedded: true)
+                    .id(api.origin + "\n" + owner)
             }
         }
         .padding(.top, 4)

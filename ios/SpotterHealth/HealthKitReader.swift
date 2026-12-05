@@ -168,6 +168,13 @@ final class HealthKitReader {
         try await store.requestAuthorization(toShare: [], read: nativeReadTypes())
     }
 
+    func authorizeNativeBodyHistory() async throws {
+        guard Self.nativeDataAvailable else { throw HealthError.unavailable }
+        let types: Set<HKObjectType> = Set([NativeHealthMetric.bodyMass, .bodyFat].compactMap(\.sampleType))
+        guard !types.isEmpty else { throw HealthError.unavailable }
+        try await store.requestAuthorization(toShare: [], read: types)
+    }
+
     func authorizeNutritionActivity() async throws {
         let steps = try sampleType(.steps)
         try await store.requestAuthorization(toShare: [], read: [steps, HKObjectType.workoutType()])

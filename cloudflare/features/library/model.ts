@@ -57,7 +57,8 @@ export const uuid = z.string().uuid();
 const saveProfile = z.object({ kind: z.literal("exercise"), item: exerciseProfile });
 const template = z.object({ kind: z.literal("template"), id: uuid, plan: planSchema });
 export const nutrition = z.object({ kind: z.literal("nutrition"), id: uuid, date: dateSchema, entry: nutritionEntry,
-  sourceWorkoutId: uuid.optional(), proteinProductId: uuid.optional() });
+  sourceWorkoutId: uuid.optional(), proteinProductId: uuid.optional(),
+  appleHealth: z.object({ measuredAt: z.string().datetime() }).optional() });
 const targetWeightKg = z.number().finite().min(10).max(700);
 export const nutritionGoalPreference = z.object({
   goal: nutritionGoal,

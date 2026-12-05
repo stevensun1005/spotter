@@ -129,13 +129,14 @@ struct NativeRestSchedule: View {
     }
 }
 
-private struct NativeBodyLibrary: Decodable, Sendable {
+struct NativeBodyLibrary: Decodable, Sendable {
     struct Record: Identifiable, Sendable {
         let id: String
         let day: String
         let date: Date
         let value: Double
         let updated: String
+        let measuredAt: String
     }
 
     var profile: NativeJSON?
@@ -171,10 +172,15 @@ private struct NativeBodyLibrary: Decodable, Sendable {
             default: continue
             }
             guard !key.isEmpty, case .number(let reading) = value, reading.isFinite, ids.insert(id).inserted else { continue }
-            measurements[key, default: []].append(Record(id: id, day: day, date: date, value: reading, updated: row["updated"].string))
+            measurements[key, default: []].append(Record(id: id, day: day, date: date, value: reading,
+                updated: row["updated"].string, measuredAt: row["appleHealth"]["measuredAt"].string))
         }
         for key in Array(measurements.keys) {
-            measurements[key]?.sort { ($0.day, $0.updated, $0.id) < ($1.day, $1.updated, $1.id) }
+            measurements[key]?.sort {
+                let left = $0.measuredAt.isEmpty ? $0.updated : $0.measuredAt
+                let right = $1.measuredAt.isEmpty ? $1.updated : $1.measuredAt
+                return ($0.day, left, $0.id) < ($1.day, right, $1.id)
+            }
         }
     }
 }
@@ -237,6 +243,24 @@ struct NativeBodyData: View {
                     Text("保存身体档案和体重后，会回到热量估算。")
                         .font(.footnote).foregroundStyle(SpotterPalette.muted)
                 }
+                if !returnsToNutritionEstimate {
+                    NavigationLink {
+                        NativeBodyTrendScreen(api: api, owner: owner)
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "chart.xyaxis.line").font(.title3.weight(.semibold))
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("体重与体脂趋势").font(.headline)
+                                Text("查看历年记录、导入和分享图表")
+                                    .font(.caption).foregroundStyle(SpotterPalette.muted)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+                        }
+                        .padding(14).spotterCard()
+                    }
+                    .buttonStyle(.spotterPress)
+                }
                 profileCard
                 if returnsToNutritionEstimate { measurementCard }
                 NativeAppleBodyTrends(origin: api.origin, owner: owner)
@@ -266,6 +290,9 @@ struct NativeBodyData: View {
             }
         }
         .task { await load(updateProfile: true) }
+        .onReceive(NotificationCenter.default.publisher(for: .spotterNativeNutritionUpdated)) { _ in
+            Task { await load(updateProfile: false) }
+        }
     }
 
     private var profileCard: some View {
