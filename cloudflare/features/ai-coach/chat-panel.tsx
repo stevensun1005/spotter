@@ -20,7 +20,7 @@ import type { ActivitySummary } from "./activity-summary";
 import { ChatTrainingDraft } from "./chat-draft";
 import { CoachReplyCard, type CoachReplyKind } from "./reply-card";
 import { asksForTrainingPlan, asksToAddReportedMeal, asksToLogMeal, cancelsMealLogging,
-  continuesMealLogging, reportsEatenMeal } from "./chat-intent";
+  continuesMealLogging, reportedMealSupplement, reportsEatenMeal, statedMealType } from "./chat-intent";
 import { asksToReviseDraft, draftWindowFor, type DraftWindow } from "./plan-conversation";
 import { productHelpReply } from "./product-help";
 import { weightDialogue, type PendingWeight } from "./weight-dialogue";
@@ -64,7 +64,10 @@ type Turn = {
   unsavedMeal?: CoachMealSubmission;
   mealEstimate?: string;
   mealDateAnchor?: string;
+  mealReceiptAnchor?: string;
   savedMealDate?: string;
+  savedMealId?: string;
+  savedMealType?: MealEntry["meal"];
   acknowledgedTextMeal?: boolean;
   proteinFollowup?: "scoop" | "nutrition";
   openWarehouse?: boolean;
@@ -102,7 +105,18 @@ function coachLimitMessage(quota: CoachQuota | undefined) {
   return undefined;
 }
 
-function recentMessages(turns: Turn[], question: string) {
+function recentSavedMeal(turns: Turn[], meal: MealEntry["meal"] | undefined): Turn | undefined {
+  for (const turn of turns.toReversed()) {
+    if (turn.response?.mealAction?.kind === "cancelled") return;
+    const turnMeal = turn.savedMealType ?? statedMealType(turn.question);
+    if (meal && turnMeal && turnMeal !== meal) continue;
+    if (turn.savedMealId) return turn;
+    if (!asksToAddReportedMeal(turn.question) && !reportedMealSupplement(turn.question) &&
+        (reportsEatenMeal(turn.question) || asksToLogMeal(turn.question))) return;
+  }
+}
+
+function recentMessages(turns: Turn[], question: string, forMeal: boolean) {
   const messages: CoachRequest["messages"] = [{ role: "user", content: question }];
   let size = question.length;
   let mealContextLength: number | undefined;
@@ -113,8 +127,10 @@ function recentMessages(turns: Turn[], question: string) {
       mealContextLength ??= messages.length;
     }
     if (kind === "local" || !response) continue;
-    const reply = mealAction ? localReply ?? response.reply : response.reply;
-    if (reply.length > maxCoachMessageLength || size + previous.length + reply.length > maxCoachConversationLength) break;
+    const answer = mealAction ? localReply ?? response.reply : response.reply;
+    const room = Math.min(maxCoachMessageLength, maxCoachConversationLength - size - previous.length);
+    if (room < 1 || (!forMeal && answer.length > room)) break;
+    const reply = forMeal ? answer.slice(0, Math.min(room, 500)) : answer;
     messages.unshift({ role: "user", content: previous }, { role: "assistant", content: reply });
     size += previous.length + reply.length;
   }
@@ -626,7 +642,7 @@ export function AiCoachPanel({ active, compact, onExpand, owner, today, selected
     updateTurn(turnId, { error: undefined, unsavedMeal: undefined, mealEstimate: estimate, replyKind: "loading", localReply: "正在添加到饮食记录…" });
     try {
       const entry = await actions.photoMeal.save(submission);
-      updateTurn(turnId, { replyKind: "saved", savedMealDate: submission.date,
+      updateTurn(turnId, { replyKind: "saved", savedMealDate: submission.date, savedMealId: submission.id, savedMealType: entry.meal,
         localReply: `已记入 ${submission.date} 的${entry.meal}「${entry.name}」 · ${entry.calories} 千卡 · 蛋白质 ${entry.protein} 克${estimate ? `\n估算依据 ${estimate}` : ""}` });
     } catch (reason) {
       updateTurn(turnId, { replyKind: "meal", localReply: undefined, unsavedMeal: submission,
@@ -662,7 +678,7 @@ export function AiCoachPanel({ active, compact, onExpand, owner, today, selected
       setPhoto(undefined);
       request.current = null;
       await saveMeal(turnId, {
-        owner: expectedOwner, id: attachment.id, date: attachment.date, meal: attachment.meal, draft: result.draft,
+        owner: expectedOwner, id: attachment.id, date: attachment.date, meal: result.meal ?? attachment.meal, draft: result.draft,
       }, result.estimate);
     } catch (reason) {
       if (!controller.signal.aborted) {
@@ -731,17 +747,22 @@ export function AiCoachPanel({ active, compact, onExpand, owner, today, selected
     const clearInput = () => { if (!fromSuggestion) setInput(""); };
     const localDate = asDate();
     const addsReportedMeal = asksToAddReportedMeal(question);
-    if (lastTurn?.response?.mealAction?.kind === "ready" || lastTurn?.acknowledgedTextMeal) {
-      const confirmsMeal = addsReportedMeal || /^(?:就这(?:些|两样)|只有这些|没(?:有)?别的(?:了)?|that['’]s (?:all|it))[。！.!\s]*$/iu.test(question);
+    const supplement = reportedMealSupplement(question);
+    const requestedMealType = statedMealType(question);
+    const savedMeal = addsReportedMeal || supplement ? recentSavedMeal(turns, requestedMealType) : undefined;
+    if (lastTurn?.response?.mealAction?.kind === "ready" || lastTurn?.acknowledgedTextMeal || lastTurn?.savedMealId) {
+      const confirmsMeal = !supplement && (addsReportedMeal || /^(?:就这(?:些|两样)|只有这些|没(?:有)?别的(?:了)?|that['’]s (?:all|it))[。！.!\s]*$/iu.test(question));
       if (lastTurn.unsavedMeal && (confirmsMeal || question === lastTurn.question ||
         /^(?:重试(?:保存)?|再试(?:一次)?|再保存(?:一次)?|保存|确认(?:保存)?|retry|try again)[。！.!\s]*$/iu.test(question))) {
         clearInput();
         void saveMeal(lastTurn.id, lastTurn.unsavedMeal, lastTurn.mealEstimate);
         return;
       }
-      if (lastTurn.savedMealDate && confirmsMeal) {
+      if (lastTurn.savedMealDate && (!requestedMealType || !lastTurn.savedMealType || requestedMealType === lastTurn.savedMealType) &&
+          (confirmsMeal || (supplement && question === lastTurn.question))) {
         clearInput();
         addTurn("local", question, { replyKind: "meal", savedMealDate: lastTurn.savedMealDate,
+          savedMealId: lastTurn.savedMealId, savedMealType: lastTurn.savedMealType,
           acknowledgedTextMeal: true, localReply: "刚才这顿已记入饮食。" });
         return;
       }
@@ -818,10 +839,8 @@ export function AiCoachPanel({ active, compact, onExpand, owner, today, selected
       return;
     }
     const freshPlan = asksForTrainingPlan(question);
-    const followsReportedMeal = addsReportedMeal && lastTurn?.kind === "chat" &&
-      (lastTurn.response?.mealAction?.kind === "needs" || reportsEatenMeal(lastTurn.question) || asksToLogMeal(lastTurn.question));
     const mealRequest = textMealEnabled && !freshPlan &&
-      (asksToLogMeal(question) || reportsEatenMeal(question) || followsReportedMeal ||
+      (asksToLogMeal(question) || reportsEatenMeal(question) || addsReportedMeal || Boolean(supplement && savedMeal) ||
         pendingMeal && (cancelsMealLogging(question) || continuesMealLogging(question)));
     const target = mealRequest ? undefined : revisionTarget ? turns.find((turn) => turn.id === revisionTarget)
       : !freshPlan && (asksToReviseDraft(question) || pending && latestModelTurn?.kind === "revision") ? latestDraft : undefined;
@@ -830,10 +849,12 @@ export function AiCoachPanel({ active, compact, onExpand, owner, today, selected
       ? draftWindowFor(question, localDate, target?.window ?? pending, priorDraft?.plans) : undefined;
     const date = draftWindow?.date ?? (fromSuggestion ? selectedDate : chatDate);
     if (!date) { setError("请选择要附上的训练日期。"); return; }
-    const { messages, mealHistoryStart } = recentMessages(turns, question);
-    const mealLogging = !draftWindow && textMealEnabled && (!addsReportedMeal || lastTurn?.kind !== "local") ? {
+    const { messages, mealHistoryStart } = recentMessages(turns, question, Boolean(mealRequest));
+    const mealLogging = !draftWindow && textMealEnabled ? {
       pending: pendingMeal, historyStart: mealHistoryStart,
       date: pendingMeal ? lastMealTurn?.mealDateAnchor ?? localDate : localDate,
+      savedMealId: availability && "enabled" in availability && availability.mealReceiptContextEnabled
+        ? savedMeal?.savedMealId ?? (pendingMeal ? lastMealTurn?.mealReceiptAnchor : undefined) : undefined,
     } : undefined;
     askCoach({
       expectedOwner: owner, messages, model: coachModel,
@@ -848,7 +869,7 @@ export function AiCoachPanel({ active, compact, onExpand, owner, today, selected
           if (mealLogging && response.mealAction) {
             const mealAction = response.mealAction;
             updateTurn(id, { response, replyKind: "meal", ...(mealAction.kind === "needs"
-              ? { localReply: mealAction.question, mealDateAnchor: mealLogging.date } : {}) });
+              ? { localReply: mealAction.question, mealDateAnchor: mealLogging.date, mealReceiptAnchor: mealLogging.savedMealId } : {}) });
             if (mealAction.kind === "ready") {
               const { date, meal, draft, estimate } = mealAction;
               await saveMeal(id, { owner, id: crypto.randomUUID(), date, meal, draft }, estimate);

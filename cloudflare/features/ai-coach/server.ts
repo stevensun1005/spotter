@@ -1,5 +1,5 @@
 import { env } from "cloudflare:workers";
-import { estimateCoachMeal, mealLoggingTurn } from "@/features/nutrition/coach-meal-inference";
+import { estimateCoachMeal, mealLoggingTurn, readSavedCoachMeal } from "@/features/nutrition/coach-meal-inference";
 import { planSchema, type Plan } from "@/features/plans/model";
 import { resolvePlanTemplate } from "@/features/plans/template-link";
 import { ownTemplateJoin } from "@/features/plans/template-server";
@@ -22,7 +22,7 @@ function credentials() {
 
 export async function aiCoachConfig(owner?: string): Promise<CoachConfig> {
   const available = credentials();
-  return available ? { enabled: true, models: [coachModel], mealLoggingEnabled: true,
+  return available ? { enabled: true, models: [coachModel], mealLoggingEnabled: true, mealReceiptContextEnabled: true,
     quota: owner ? await readCoachQuota(available.db, owner) : undefined }
     : { enabled: false, models: [] };
 }
@@ -79,7 +79,11 @@ async function trainingPreferenceContext(db: D1Database, owner: string) {
 export async function coachReply(owner: string, request: CoachRequest, signal: AbortSignal): Promise<CoachResponse> {
   if (request.expectedOwner !== owner) throw new HttpError(403, "登录账号已切换，请刷新后重开对话。");
   const mealTurn = mealLoggingTurn(request);
-  if (mealTurn?.kind === "already-recorded") return { reply: "刚才这餐已经记入饮食。", model: coachModel };
+  const alreadyRecorded = { reply: "刚才这餐已经记入饮食。", model: coachModel };
+  const clarifyMeal = (question: string): CoachResponse =>
+    ({ reply: question, model: coachModel, mealAction: { kind: "needs", question } });
+  if (mealTurn?.kind === "already-recorded") return alreadyRecorded;
+  if (mealTurn?.kind === "missing-context") return clarifyMeal("你想补记的是哪一餐？请告诉我这餐吃了什么，或正在补充哪一条。");
   const question = request.messages.at(-1)?.content;
   if (request.intent === "chat" && question && !mealTurn) {
     const reply = productHelpReply(question);
@@ -91,8 +95,18 @@ export async function coachReply(owner: string, request: CoachRequest, signal: A
   let quota: CoachQuota | undefined;
   const send = anthropicRequester(db, owner, key, (value) => { quota = value; });
   if (mealTurn?.kind === "cancelled") return { reply: "已取消这次记餐。", model: coachModel, mealAction: { kind: "cancelled" } };
-  if (mealTurn?.kind === "estimate") {
-    const mealAction = await estimateCoachMeal(send, mealTurn, signal);
+  let estimateInput = mealTurn?.kind === "estimate" ? mealTurn : undefined;
+  if (mealTurn?.kind === "saved-reference") {
+    const target = await readSavedCoachMeal(db, owner, mealTurn.id);
+    if (!target || (mealTurn.requestedMeal && mealTurn.requestedMeal !== target.meal) ||
+      (mealTurn.requestedDate && mealTurn.requestedDate !== target.date)) {
+      return clarifyMeal("我暂时无法核对你指的是哪条饮食记录。请告诉我餐次和日期。");
+    }
+    if (!mealTurn.additions) return alreadyRecorded;
+    estimateInput = { kind: "estimate", date: mealTurn.date, messages: mealTurn.additions, target };
+  }
+  if (estimateInput) {
+    const mealAction = await estimateCoachMeal(send, estimateInput, signal);
     const reply = mealAction.kind === "needs" ? mealAction.question : "这顿饮食的估算已整理好。";
     return { reply, model: coachModel, mealAction, quota };
   }

@@ -38,7 +38,7 @@ export const coachRequestSchema = z.object({
   includePlans: z.boolean(),
   contextRange: z.enum(["day", "week"]).optional(),
   mealLogging: z.object({ pending: z.boolean().optional(), historyStart: z.number().int().min(0).optional(),
-    date: coachDateSchema.optional() }).strict().optional(),
+    date: coachDateSchema.optional(), savedMealId: z.string().uuid().optional() }).strict().optional(),
   draftDays: z.number().int().min(1).max(28).optional(),
   priorDraft: priorDraftSchema.optional(),
   guided: guidedSchema.optional(),
@@ -59,7 +59,7 @@ export type CoachQuota = {
   dailyResetsAt: string;
   monthlyResetsAt: string;
 };
-export type CoachConfig = { enabled: boolean; models: CoachModel[]; quota?: CoachQuota; mealLoggingEnabled?: boolean };
+export type CoachConfig = { enabled: boolean; models: CoachModel[]; quota?: CoachQuota; mealLoggingEnabled?: boolean; mealReceiptContextEnabled?: boolean };
 export type CoachResponse = { reply: string; draft?: { plans: Plan[] }; mealAction?: MealLoggingAction; model: CoachModel; quota?: CoachQuota };
 
 export function coachCalendarRange(date: string, range: CoachRequest["contextRange"]) {

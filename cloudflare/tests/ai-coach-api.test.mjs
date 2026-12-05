@@ -18,6 +18,7 @@ registerHooks({ resolve(specifier, context, next) {
 } });
 const route = await import("../app/api/ai-coach/route.ts");
 const photoRoute = await import("../app/api/food-photo/route.ts");
+const libraryRoute = await import("../app/api/library/route.ts");
 const { guidedMessage } = await import("../features/ai-coach/guided.ts");
 const origin = "https://ai-coach.synthetic.invalid";
 const owner = { userId: "synthetic-owner", email: "owner@example.invalid" };
@@ -198,6 +199,87 @@ test("a completed meal report prepares an automatic record on the first turn", a
     "The app saves only the structured ready action and owns the receipt.");
 });
 
+test("plain lunch reports and compound follow-ups save only new food once the meal was logged", async (t) => {
+  const { calls, respond, sqlite } = setup(t);
+  const today = "2026-11-26";
+  const baseId = "0a7171ab-e7c0-4254-b738-ded9c299ee00";
+  const supplementId = "0a7171ab-e7c0-4254-b738-ded9c299ee01";
+  const firstReport = { role: "user", content: "午饭是辛拉面加包菜和牛肉片和一片午餐肉" };
+  const followUp = { role: "user", content: "这个午饭也写进去 已经吃了 再加一杯牛奶" };
+  const base = { name: "辛拉面、包菜、牛肉片、午餐肉", grams: 439, calories: 651, protein: 28, carbs: 68, fat: 29 };
+  const milk = { name: "牛奶 × 1 杯", grams: 250, calories: 132, protein: 8, carbs: 12, fat: 6 };
+  const modelEstimate = "按一杯牛奶约 250 mL 估算。";
+  async function save(id, action) {
+    return checked(libraryRoute.POST(new Request(origin + "/api/library", {
+      method: "POST", headers: { "Content-Type": "application/json", Origin: origin },
+      body: JSON.stringify({ action: "save", expectedOwner: owner.userId, revision: null,
+        data: { kind: "nutrition", id, date: action.date, entry: { type: "meal", meal: action.meal, ...action.draft } } }),
+    })));
+  }
+
+  respond(photoTool("prepare_meal_log", { meal: "加餐", ...base }));
+  const first = await checked(post(owner, { ...chat, messages: [firstReport], mealLogging: { date } }));
+  assert.deepEqual(first.mealAction, { kind: "ready", date, meal: "午餐", draft: base });
+
+  const unsaved = [firstReport, { role: "assistant", content: "你想把这顿记下来吗？" }, followUp];
+  const full = { ...base, name: "辛拉面、包菜、牛肉片、午餐肉和牛奶", grams: 689, calories: 783, protein: 36, carbs: 80, fat: 35 };
+  respond(photoTool("prepare_meal_log", { meal: "加餐", ...full }));
+  const unsavedReply = await checked(post(owner, { ...chat, messages: unsaved, mealLogging: { date } }));
+  assert.deepEqual(unsavedReply.mealAction, { kind: "ready", date, meal: "午餐", draft: full });
+  assert.ok(calls.at(-1).messages[0].content.endsWith(JSON.stringify(unsaved)));
+
+  await save(baseId, first.mealAction);
+  const savedMessages = [firstReport, { role: "assistant", content: "已把刚才这餐记入饮食日记。" }, followUp];
+  const savedContext = { savedMealId: baseId, date: today, historyStart: 2 };
+  respond(photoTool("prepare_meal_log", { meal: "加餐", ...milk, estimate: modelEstimate }));
+  const supplement = await checked(post(owner, { ...chat, date: today, messages: savedMessages, mealLogging: savedContext }));
+  assert.deepEqual(supplement.mealAction, { kind: "ready", date, meal: "午餐", draft: milk, estimate: modelEstimate });
+  assert.match(calls.at(-1).system, /只估算本次新补充的食物/u);
+  assert.doesNotMatch(calls.at(-1).messages[0].content, /辛拉面|包菜|牛肉片|午餐肉/u);
+  assert.match(calls.at(-1).messages[0].content, /再加一杯牛奶/u);
+
+  const question = "这杯牛奶大约是多少毫升？";
+  respond(photoTool("ask_meal_log_details", { question }));
+  const needs = await checked(post(owner, { ...chat, date: today, messages: savedMessages, mealLogging: savedContext }));
+  assert.deepEqual(needs.mealAction, { kind: "needs", question });
+  respond(photoTool("prepare_meal_log", { meal: "加餐", ...milk, estimate: modelEstimate }));
+  const continued = await checked(post(owner, { ...chat, date: today,
+    messages: [...savedMessages, { role: "assistant", content: question }, { role: "user", content: "250 毫升" }],
+    mealLogging: { ...savedContext, pending: true } }));
+  assert.deepEqual(continued.mealAction, supplement.mealAction);
+  assert.doesNotMatch(calls.at(-1).messages[0].content, /辛拉面|包菜|牛肉片|午餐肉/u);
+  assert.match(calls.at(-1).messages[0].content, /250 毫升/u);
+
+  await save(supplementId, supplement.mealAction);
+  await save(supplementId, supplement.mealAction);
+  const rows = sqlite.prepare("SELECT id, payload FROM personal_library ORDER BY id").all();
+  assert.equal(rows.length, 2);
+  assert.deepEqual(rows.map(({ payload }) => [JSON.parse(payload).date, JSON.parse(payload).entry.name]),
+    [[date, base.name], [date, milk.name]]);
+  const callsBeforeReference = calls.length;
+  const repeat = await checked(post(owner, { ...chat, messages: [{ role: "user", content: "这个午饭也写进去" }],
+    mealLogging: { date: today, savedMealId: baseId } }));
+  assert.deepEqual(repeat, { reply: "刚才这餐已经记入饮食。", model: "haiku" });
+  const otherAccount = await checked(post(second, { ...chat, messages: [followUp], mealLogging: { date: today, savedMealId: baseId } }));
+  assert.equal(otherAccount.mealAction.kind, "needs");
+  const conflicting = await checked(post(owner, { ...chat, messages: [{ role: "user", content: "这个晚饭也写进去，再加一杯牛奶" }],
+    mealLogging: { date: today, savedMealId: baseId } }));
+  assert.equal(conflicting.mealAction.kind, "needs");
+  assert.equal(calls.length, callsBeforeReference);
+});
+
+test("coach photo carries the latest user meal name without taking it from assistant history", async (t) => {
+  const { respond } = setup(t);
+  const notes = "这是晚饭，辛拉面加包菜和一片午餐肉。";
+  const draft = { name: "辛拉面和午餐肉", grams: 300, calories: 412, protein: 17, carbs: 48, fat: 17 };
+  respond(photoTool("prepare_food_photo", draft));
+  const mealHistory = [{ role: "user", content: "先标这餐为午饭" }, { role: "assistant", content: "请补充这顿是什么" }];
+  assert.equal((await checked(photoPost(owner, { ...photo, inCoach: true, notes, mealHistory }))).meal, "晚餐");
+  assert.equal((await checked(photoPost(owner, { ...photo, inCoach: true, notes: "半包辛拉面", mealHistory }))).meal, "午餐");
+  assert.equal((await checked(photoPost(owner, { ...photo, inCoach: true, notes: "半包辛拉面",
+    mealHistory: [{ role: "assistant", content: "这是早餐吗？" }] }))).meal, undefined);
+});
+
 test("a short request to add it uses the latest unsaved meal in context", async (t) => {
   const { calls, respond } = setup(t);
   const localDate = "2026-11-26";
@@ -226,6 +308,9 @@ test("auto-logging leaves nutrition questions and other people's meals in chat",
     [{ role: "user", content: "如果我吃一个蛋挞作加餐" }, advice, command],
     [{ role: "user", content: "我朋友吃了一个蛋挞作加餐" }, advice, command],
     [{ role: "user", content: "我没吃蛋挞" }],
+    [{ role: "user", content: "午饭是辛拉面，这样吃可以吗？" }],
+    [{ role: "user", content: "明天的午饭是辛拉面加包菜" }],
+    [{ role: "user", content: "我女朋友的午饭是辛拉面加包菜" }],
     [{ role: "user", content: "吃了一个蛋挞作加餐，别记" }],
     [{ role: "user", content: "吃了一个蛋挞作加餐" }, advice,
       { role: "user", content: "我的训练计划还有哪几天？" }, advice, command],
@@ -400,14 +485,14 @@ test("AI coach enables every signed-in account when configured and validates ide
   const { calls } = setup(t);
   await checked(get(null), 401);
   await checked(post(null, chat), 401);
-  assert.deepEqual(await checked(get(outsider)), { enabled: true, models: ["haiku"], mealLoggingEnabled: true, quota: blankQuota });
+  assert.deepEqual(await checked(get(outsider)), { enabled: true, models: ["haiku"], mealLoggingEnabled: true, mealReceiptContextEnabled: true, quota: blankQuota });
   runtime.env.AI_COACH_ENABLED = "false";
   assert.deepEqual(await checked(get(owner)), { enabled: false, models: [] });
   runtime.env.AI_COACH_ENABLED = "true";
   delete runtime.env.ANTHROPIC_API_KEY;
   assert.deepEqual(await checked(get(owner)), { enabled: false, models: [] });
   runtime.env.ANTHROPIC_API_KEY = key;
-  assert.deepEqual(await checked(get(owner)), { enabled: true, models: ["haiku"], mealLoggingEnabled: true, quota: blankQuota });
+  assert.deepEqual(await checked(get(owner)), { enabled: true, models: ["haiku"], mealLoggingEnabled: true, mealReceiptContextEnabled: true, quota: blankQuota });
   await checked(post(owner, chat, "https://not-my-site.invalid"), 403);
   await checked(post(owner, chat, null), 403);
   await checked(post(owner, { ...chat, owner: second.userId }), 400);
@@ -419,7 +504,7 @@ test("AI coach enables every signed-in account when configured and validates ide
   await checked(post(owner, { ...draftRequest, model: "unknown" }), 400);
   assert.equal(calls.length, 0);
   runtime.env.AI_COACH_SONNET_ENABLED = "true";
-  assert.deepEqual(await checked(get(owner)), { enabled: true, models: ["haiku"], mealLoggingEnabled: true, quota: blankQuota });
+  assert.deepEqual(await checked(get(owner)), { enabled: true, models: ["haiku"], mealLoggingEnabled: true, mealReceiptContextEnabled: true, quota: blankQuota });
   await checked(post(outsider, chat));
 });
 
@@ -642,7 +727,7 @@ test("conversation photos share the 2000-message UTC monthly cap and unrelated p
   const draft = { name: "米饭和煎蛋", grams: 215, calories: 346.25, protein: 14, carbs: 49, fat: 10 };
   respond(photoTool("prepare_food_photo", draft));
   const quota = { ...blankQuota, dailyRemaining: 199, monthlyRemaining: 0, dailyResetsAt: "2026-12-01T00:00:00.000Z" };
-  assert.deepEqual(await checked(photoPost(owner, { ...photo, inCoach: true })), { draft, quota });
+  assert.deepEqual(await checked(photoPost(owner, { ...photo, inCoach: true })), { draft, meal: "午餐", quota });
   for (const denied of [post(owner, chat), photoPost(owner, { ...photo, inCoach: true })]) {
     const blocked = await checked(denied, 429);
     assert.equal(blocked.code, "coach_monthly_limit");

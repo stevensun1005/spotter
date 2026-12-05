@@ -1,10 +1,15 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { test } from "node:test";
 
 registerHooks({ resolve(specifier, context, next) {
-  if (["./food-photo-model", "./food-photo-request", "./foods"].includes(specifier)) {
-    return next(specifier + ".ts", context);
+  if (specifier.startsWith("@/")) {
+    return next(new URL(`../${specifier.slice(2)}${specifier.endsWith(".json") ? "" : ".ts"}`, import.meta.url).href, context);
+  }
+  if (specifier.startsWith(".") && context.parentURL?.endsWith(".ts")) {
+    const file = new URL(specifier + ".ts", context.parentURL);
+    if (existsSync(file)) return next(file.href, context);
   }
   return next(specifier, context);
 } });
@@ -72,12 +77,12 @@ test("coach photo follow-up keeps the prior exchange and returns the estimate wi
     assert.equal(body.notes, "各一份，粥是一碗，牛奶是一杯");
     if (body.inCoach) assert.deepEqual(body.mealHistory, mealHistory);
     else assert.equal("mealHistory" in body, false);
-    return Response.json({ draft, estimate });
+    return Response.json({ draft, estimate, meal: body.inCoach ? "晚餐" : "unrecognized" });
   });
   const request = (inCoach) => recognizeMealPhoto(imageFile, "各一份，粥是一碗，牛奶是一杯", "coach-account",
     new AbortController().signal, inCoach, undefined, mealHistory);
-  assert.deepEqual(await request(true), { kind: "draft", draft, estimate });
-  await request(false);
+  assert.deepEqual(await request(true), { kind: "draft", draft, estimate, meal: "晚餐" });
+  assert.deepEqual(await request(false), { kind: "draft", draft, estimate });
 });
 
 test("aborting an attachment during decoding releases it without an upload", async (t) => {

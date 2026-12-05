@@ -2,6 +2,7 @@ import { foodPhotoDraftSchema, mealPhotoDraftSchema, photoNeedsSchema, proteinPh
   type FoodPhotoDraft, type MealPhotoDraft, type ProteinPhotoProduct } from "./food-photo-model";
 import { maxPhotoBase64Length, type FoodPhotoRequest } from "./food-photo-request";
 import type { CoachQuota } from "@/features/ai-coach/model";
+import { mealTypes, type MealEntry } from "@/features/library/model";
 
 const photoEndpoint = "/api/food-photo";
 const unreadablePhoto = "照片无法读取，请重新拍摄或选择一张 JPG 或 PNG。";
@@ -11,7 +12,7 @@ type PhotoSource = File | HTMLImageElement;
 type EncodedPhoto = FoodPhotoRequest["image"];
 type PhotoNeeds = { kind: "needs"; needs: string[] };
 type PhotoDraft<T> = { kind: "draft"; draft: T };
-type MealPhotoDraftResult = PhotoDraft<MealPhotoDraft & { grams: number }> & { estimate?: string };
+type MealPhotoDraftResult = PhotoDraft<MealPhotoDraft & { grams: number }> & { estimate?: string; meal?: MealEntry["meal"] };
 
 export function validatePhotoFile(file: File) {
   if (!file.size || file.size > 24 * 1024 * 1024 || (file.type && !file.type.startsWith("image/"))) {
@@ -93,7 +94,7 @@ async function postPhoto(source: PhotoSource, notes: string, owner: string, mode
       mealHistory: inCoach && mode === "meal" && mealHistory?.length ? mealHistory : undefined }),
   });
   const result = await response.json().catch(() => null) as {
-    draft?: unknown; product?: unknown; needs?: string[]; estimate?: unknown; error?: string; quota?: CoachQuota;
+    draft?: unknown; product?: unknown; needs?: string[]; estimate?: unknown; meal?: unknown; error?: string; quota?: CoachQuota;
   } | null;
   signal.throwIfAborted();
   if (result?.quota) onQuota?.(result.quota);
@@ -109,7 +110,8 @@ export async function recognizeMealPhoto(source: PhotoSource, notes: string, own
   const parsed = mealPhotoDraftSchema.safeParse(result?.draft);
   if (!parsed.success || parsed.data.grams === undefined) throw new Error("缺少可用的份量或营养估算，请补充份量后重试。");
   const estimate = typeof result?.estimate === "string" ? result.estimate.trim() : "";
-  return { kind: "draft", draft: { ...parsed.data, grams: parsed.data.grams }, ...(estimate ? { estimate } : {}) };
+  const meal = mealTypes.find((item) => item === result?.meal);
+  return { kind: "draft", draft: { ...parsed.data, grams: parsed.data.grams }, ...(estimate ? { estimate } : {}), ...(meal ? { meal } : {}) };
 }
 
 export async function recognizeLabelPhoto(source: PhotoSource, notes: string, owner: string, signal: AbortSignal): Promise<PhotoNeeds | PhotoDraft<FoodPhotoDraft>> {

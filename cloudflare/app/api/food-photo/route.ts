@@ -1,4 +1,5 @@
 import { getChatGPTUser } from "@/app/chatgpt-auth";
+import { statedMealType } from "@/features/ai-coach/chat-intent";
 import { aiCoachConfig, coachAiRequester } from "@/features/ai-coach/server";
 import type { CoachQuota } from "@/features/ai-coach/model";
 import { CoachQuotaError } from "@/features/ai-coach/quota";
@@ -30,5 +31,8 @@ export const POST = photoApi(async (owner, request) => {
   let quota: CoachQuota | undefined;
   const receiveQuota = input.inCoach ? (value: CoachQuota) => { quota = value; } : undefined;
   const result = await recognizeFoodPhoto(coachAiRequester(owner, receiveQuota), input, request.signal);
-  return json({ ...result, quota });
+  const priorNotes = input.mealHistory?.filter(({ role }) => role === "user").map(({ content }) => content).toReversed() ?? [];
+  const meal = input.inCoach && input.mode === "meal" && "draft" in result
+    ? [input.notes ?? "", ...priorNotes].map(statedMealType).find(Boolean) : undefined;
+  return json({ ...result, meal, quota });
 });

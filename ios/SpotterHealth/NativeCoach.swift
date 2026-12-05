@@ -128,6 +128,7 @@ struct NativeCoachView: View {
     private struct QuotaResponse: Decodable {
         let quota: Quota?
         let mealLoggingEnabled: Bool?
+        let mealReceiptContextEnabled: Bool?
     }
 
     private struct ChatResponse: Decodable {
@@ -275,7 +276,8 @@ struct NativeCoachView: View {
         @Published var lines: [Line] = []
         @Published var busy = false
         @Published var quota: Quota?
-        @Published var textMealLoggingEnabled = false
+        @Published var textMealLoggingEnabled: Bool?
+        var mealReceiptContextEnabled = false
         @Published var planDrafts: [PlanDraft] = []
         @Published var mealDraft: NativeMealDraft?
         var mealID = UUID().uuidString.lowercased()
@@ -283,11 +285,13 @@ struct NativeCoachView: View {
         var mealEstimate: String?
         @Published var meal: String?
         var textMealPendingDate: String?
+        var textMealPendingReceiptID: String?
         var textMealHistoryStart = 0
         var isTextMealDraft = false
         @Published var picture: Data?
         var picturePreview: UIImage?
         var photoDay: String?
+        var photoMealSelectedByUser = false
         @Published var photoMealHistory: [[String: String]] = []
         @Published var photoNeedsReply = false
         @Published var weightPrompt = false
@@ -317,6 +321,7 @@ struct NativeCoachView: View {
         var error: String?
         var quota: Quota?
         var estimate: String?
+        var meal: String?
     }
     private enum RequestKind {
         case chat
@@ -362,7 +367,7 @@ struct NativeCoachView: View {
     @State private var camera = false
     @State private var showGuide = false
     @State private var planMode = false
-    @State private var entryMeal = "加餐"
+    private let entryMeal: String
     @State private var mode: Mode = .coach
     @State private var lastScrolledLayout: ConversationLayout?
     @State private var showOptions = false
@@ -412,14 +417,14 @@ struct NativeCoachView: View {
         self.workoutStore = workoutStore
         _sharingAllowed = AppStorage(wrappedValue: false, NativeCoachConsent.key(owner))
         _session = ObservedObject(wrappedValue: session)
-        _entryMeal = State(initialValue: initialMeal ?? "加餐")
+        entryMeal = initialMeal ?? "加餐"
     }
 
     private var meal: String { session.meal ?? entryMeal }
     private var mealSelection: Binding<String> {
         Binding(get: { meal }, set: { value in
-            entryMeal = value
             session.meal = value
+            session.photoMealSelectedByUser = true
         })
     }
 
@@ -778,7 +783,7 @@ struct NativeCoachView: View {
             Text("今天想怎么练？")
                 .font(compact ? .title2.weight(.semibold) : .largeTitle.weight(.semibold))
                 .accessibilityAddTraits(.isHeader)
-            Text(session.textMealLoggingEnabled
+            Text(session.textMealLoggingEnabled == true
                  ? "告诉我目标、器械和可用时间。可以挑动作、排计划，也可以说「帮我记午餐」。"
                  : "告诉我目标、器械和可用时间。可以挑动作、复盘最近训练，或一起排个计划。")
                 .font(.body).lineSpacing(4).foregroundStyle(CoachColors.muted)
@@ -789,7 +794,8 @@ struct NativeCoachView: View {
     private func resetConversation() {
         session.lines = []; session.planDrafts = []; session.mealDraft = nil; session.mealEstimate = nil; error = nil; text = ""
         session.recommendationQuery = nil
-        session.textMealPendingDate = nil; session.textMealHistoryStart = 0; session.isTextMealDraft = false
+        session.textMealPendingDate = nil; session.textMealPendingReceiptID = nil
+        session.textMealHistoryStart = 0; session.isTextMealDraft = false
         clearMealPhoto(); planMode = false; session.weightPrompt = false; session.pendingWeight = nil; guidedDraft = nil
         includePlans = false; showOptions = false; copiedReply = nil; editingMessage = false
         session.pendingDrink = nil; session.duplicateDrink = nil; session.drinkOptions = []; session.lastDrink = nil
@@ -1329,7 +1335,7 @@ struct NativeCoachView: View {
                     }
                     suggestion("生成训练计划", icon: "calendar") { openGuide() }
                     suggestion("看本周训练统计", icon: "chart.bar") { Task { await trainingStats() } }
-                    if session.textMealLoggingEnabled {
+                    if session.textMealLoggingEnabled == true {
                         suggestion("记一餐", icon: "fork.knife") { text = "帮我记"; editingMessage = true }
                     }
                     suggestion("记体重", icon: "scalemass") { askWeight() }
@@ -1426,8 +1432,8 @@ struct NativeCoachView: View {
             return
         }
         if session.picture == nil, !session.weightPrompt,
-           let receipt = latestTextMealReceipt,
-           addsReportedMeal || ["就这些", "没有了", "没别的"].contains(shortReply) {
+           let receipt = latestMealReceipt,
+           addsReportedMeal || repeatedMealSupplement(input) || ["就这些", "没有了", "没别的"].contains(shortReply) {
             text = ""
             session.lines += [Line(role: "local-user", content: input),
                               Line(role: "local", content: "这餐已记入\(receipt.date)的\(receipt.meal)。", acknowledgedTextMealID: receipt.id)]
@@ -1493,7 +1499,7 @@ struct NativeCoachView: View {
             } else { Task { await recordWeight() } }
         } else if ["看本周训练统计", "看训练统计", "本周训练统计", "查看本周训练统计"].contains(input) {
             text = ""; Task { await trainingStats() }
-        } else if input == "拍照记饮食" || (!session.textMealLoggingEnabled && ["记饮食", "记录饮食"].contains(input)) {
+        } else if input == "拍照记饮食" || (session.textMealLoggingEnabled == false && ["记饮食", "记录饮食"].contains(input)) {
             text = ""; showPhotoHelp()
         } else if !planMode, session.mealDraft == nil, session.textMealPendingDate == nil,
                   let workoutStore, workoutStore.owner == owner,
@@ -1507,11 +1513,17 @@ struct NativeCoachView: View {
         } else { submit(planMode || !session.planDrafts.isEmpty && asksToRevisePlan(input) ? .plan : .chat) }
     }
 
-    private var latestTextMealReceipt: MealReceipt? {
+    private var latestMealReceipt: MealReceipt? {
         guard let last = session.lines.last else { return nil }
-        if last.mealConversationReply != nil, let receipt = last.receipt { return receipt }
+        if let receipt = last.receipt { return receipt }
         guard let id = last.acknowledgedTextMealID else { return nil }
         return session.lines.last(where: { $0.receipt?.id == id })?.receipt
+    }
+
+    private func repeatedMealSupplement(_ input: String) -> Bool {
+        let supplement = #"再(?:加|补记|补上)|另外(?:再)?(?:加|补记|吃了|喝了)|顺便(?:加|补记)|还(?:吃了|喝了)|\balso (?:add|log|record|had|ate|drank)\b"#
+        return input.range(of: supplement, options: [.regularExpression, .caseInsensitive]) != nil &&
+            session.lines.last(where: { $0.role == "user" })?.content == input
     }
 
     private static func asksToAddReportedMeal(_ input: String) -> Bool {
@@ -1953,6 +1965,7 @@ struct NativeCoachView: View {
     private func refreshQuota(ifUnknown: Bool = false) async {
         guard let result = try? await api.spotterRead("/api/ai-coach", as: QuotaResponse.self), !Task.isCancelled else { return }
         session.textMealLoggingEnabled = result.mealLoggingEnabled == true
+        session.mealReceiptContextEnabled = result.mealReceiptContextEnabled == true
         if let next = result.quota, !ifUnknown || session.quota == nil { session.quota = next }
     }
 
@@ -1991,8 +2004,17 @@ struct NativeCoachView: View {
         guard !user.content.isEmpty else { return }
         let messageIndex = session.lines.count
         let mealAnchorDate = session.textMealPendingDate ?? spotterDay()
+        let savedMealID = session.mealReceiptContextEnabled
+            ? session.textMealPendingReceiptID ?? latestMealReceipt?.id : nil
+        let mealContext = #"早餐|早饭|午餐|午饭|晚餐|晚饭|加餐|吃了|喝了|饮食|餐食|再加|\b(?:breakfast|lunch|dinner|supper|snack|ate|drank)\b"#
+        let preserveMealHistory = kind == .chat && (session.textMealPendingDate != nil || savedMealID != nil ||
+            Self.asksToAddReportedMeal(user.content) || user.content.range(of: mealContext, options: [.regularExpression, .caseInsensitive]) != nil)
         let history = session.lines.enumerated().compactMap { index, line -> (offset: Int, element: Line)? in
-            if line.role == "user" || line.role == "assistant" { return (index, line) }
+            if line.role == "user" { return (index, line) }
+            if line.role == "assistant" {
+                guard preserveMealHistory else { return (index, line) }
+                return (index, Line(role: "assistant", content: String(line.content.prefix(500))))
+            }
             if let reply = line.mealConversationReply {
                 return (index, Line(role: "assistant", content: reply))
             }
@@ -2013,12 +2035,14 @@ struct NativeCoachView: View {
                 "includePlans": attachingPlans, "messages": messages
             ]
             let lastUserRole = session.lines[..<messageIndex].last { $0.role == "user" || $0.role == "local-user" }?.role
-            if kind == .chat, session.textMealLoggingEnabled, session.mealDraft == nil,
+            if kind == .chat, session.textMealLoggingEnabled != false, session.mealDraft == nil,
                !Self.asksToAddReportedMeal(user.content) || lastUserRole != "local-user" {
-                request["mealLogging"] = [
+                var mealLogging: [String: Any] = [
                     "pending": session.textMealPendingDate != nil, "date": mealAnchorDate,
                     "historyStart": context.prefix { $0.offset < session.textMealHistoryStart }.count
-                ] as [String: Any]
+                ]
+                mealLogging["savedMealId"] = savedMealID
+                request["mealLogging"] = mealLogging
             }
             if attachingPlans { request["contextRange"] = contextRange }
             if let selection { request["guided"] = selection.values; request["draftDays"] = selection.days }
@@ -2037,7 +2061,7 @@ struct NativeCoachView: View {
             planMode = false
             guidedDraft = nil
             if kind == .chat, let action = response.mealAction {
-                try await applyTextMeal(action, reply: response.reply, anchorDate: mealAnchorDate)
+                try await applyTextMeal(action, reply: response.reply, anchorDate: mealAnchorDate, savedMealID: savedMealID)
                 return
             }
             session.lines.append(Line(role: "assistant", content: response.reply))
@@ -2056,8 +2080,9 @@ struct NativeCoachView: View {
         } catch { await showRequestFailure(error) }
     }
 
-    private func applyTextMeal(_ action: ChatResponse.MealAction, reply: String, anchorDate: String) async throws {
+    private func applyTextMeal(_ action: ChatResponse.MealAction, reply: String, anchorDate: String, savedMealID: String?) async throws {
         session.textMealPendingDate = action.kind == .needs ? anchorDate : nil
+        session.textMealPendingReceiptID = action.kind == .needs ? savedMealID : nil
         switch action.kind {
         case .needs:
             session.lines.append(Line(role: "assistant", content: action.question ?? reply))
@@ -2088,6 +2113,7 @@ struct NativeCoachView: View {
         session.mealEstimate = nil
         session.meal = nil
         session.isTextMealDraft = false
+        session.textMealPendingReceiptID = nil
         session.textMealHistoryStart = session.lines.count
         text = ""
         error = nil
@@ -2098,6 +2124,7 @@ struct NativeCoachView: View {
     private func attachMealPhoto(_ jpeg: Data) {
         guard !session.isTextMealDraft else { return }
         session.textMealPendingDate = nil
+        session.textMealPendingReceiptID = nil
         if isNutritionPhoto {
             session.mealDraft = nil
             session.mealEstimate = nil
@@ -2107,7 +2134,8 @@ struct NativeCoachView: View {
         }
         if session.picture == nil {
             session.photoDay = nutritionDate ?? spotterDay()
-            session.meal = meal
+            session.meal = entryMeal
+            session.photoMealSelectedByUser = false
         }
         session.picture = jpeg
         session.photoNeedsReply = false
@@ -2121,6 +2149,7 @@ struct NativeCoachView: View {
         session.photoMealHistory = []
         session.photoNeedsReply = false
         session.photoDay = nil
+        session.photoMealSelectedByUser = false
         if session.mealDraft == nil { session.meal = nil }
     }
 
@@ -2157,6 +2186,8 @@ struct NativeCoachView: View {
             let answer = try JSONDecoder().decode(RecognizedMeal.self, from: data)
             if let next = answer.quota { session.quota = next }
             if let draft = answer.draft {
+                if !session.photoMealSelectedByUser, let inferred = answer.meal ?? statedPhotoMeal(),
+                   mealOptions.contains(where: { $0.0 == inferred }) { session.meal = inferred }
                 session.mealDraft = draft
                 session.mealEstimate = answer.estimate
                 session.mealID = UUID().uuidString.lowercased()
@@ -2173,6 +2204,25 @@ struct NativeCoachView: View {
                 error = answer.error ?? "这张照片暂时无法识别。可以重试或换一张照片。"
             }
         } catch { await showRequestFailure(error) }
+    }
+
+    private func statedPhotoMeal() -> String? {
+        // User notes are newest first. Ignore anything the recognition model said.
+        let aliases = [
+            "早餐": #"早餐|早饭|\bbreakfast\b"#, "午餐": #"午餐(?!肉)|午饭|\blunch\b"#,
+            "晚餐": #"晚餐|晚饭|\b(?:dinner|supper)\b"#, "加餐": #"加餐|宵夜|\bsnack\b"#
+        ]
+        for turn in session.photoMealHistory.reversed() where turn["role"] == "user" {
+            guard let note = turn["content"] else { continue }
+            let range = NSRange(note.startIndex..<note.endIndex, in: note)
+            let mentions: [(meal: String, location: Int)] = aliases.compactMap { meal, pattern in
+                let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive)
+                guard let match = regex?.matches(in: note, range: range).last else { return nil }
+                return (meal, match.range.location)
+            }
+            if let latest = mentions.max(by: { $0.location < $1.location }) { return latest.meal }
+        }
+        return nil
     }
 
     private func looksLikeProteinPhoto(_ notes: String) -> Bool {
@@ -2371,6 +2421,11 @@ struct NativeCoachView: View {
             }), let index = session.lines.firstIndex(where: { $0.receipt?.id == receipt.id }) {
                 let reply = session.lines[index].mealConversationReply.map { _ in "已撤销刚才的饮食记录。" }
                 session.lines[index] = Line(role: "local", content: "已撤销 \(receipt.date) 的「\(receipt.draft.name)」。", mealConversationReply: reply)
+            }
+            if session.textMealPendingReceiptID == receipt.id {
+                session.textMealPendingDate = nil
+                session.textMealPendingReceiptID = nil
+                session.textMealHistoryStart = session.lines.count
             }
             nutritionChanged()
         } catch { self.error = error.localizedDescription }

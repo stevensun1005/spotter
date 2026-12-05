@@ -2056,6 +2056,8 @@ private struct NativeNutritionCopy: View {
 private struct NativeNutritionEditor: View {
     @Environment(\.spotterAccent) private var accent
     @Environment(\.spotterInteractionMotion) private var motion
+    @Environment(\.dynamicTypeSize) private var textSize
+    @FocusState private var waterQuantityFocused: Bool
     let api: NativeAPI
     let owner: String
     let date: String
@@ -2080,6 +2082,8 @@ private struct NativeNutritionEditor: View {
     @State private var error: String?
     @State private var quickItem: NativeRecentServing?
 
+    private static let waterPresets = [150, 250, 500, 750]
+
     init(api: NativeAPI, owner: String, date: String, shortcut: NutritionShortcut,
          existing: NutritionPayload.Row? = nil, food: NativeNutritionFood? = nil, grams: Double? = nil,
          recent: [NativeRecentServing] = [],
@@ -2101,7 +2105,7 @@ private struct NativeNutritionEditor: View {
             _protein = State(initialValue: nutritionInput(entry.protein ?? 0))
             _carbs = State(initialValue: nutritionInput(entry.carbs ?? 0))
             _fat = State(initialValue: nutritionInput(entry.fat ?? 0))
-            _quantity = State(initialValue: entry.grams.map(nutritionInput) ?? "")
+            _quantity = State(initialValue: (shortcut == .water ? entry.ml : entry.grams).map(nutritionInput) ?? "")
         } else if let food {
             let grams = grams ?? 100
             let facts = food.facts.scaled(grams)
@@ -2141,10 +2145,7 @@ private struct NativeNutritionEditor: View {
                                 .foregroundStyle(SpotterPalette.muted)
                         }
                     } else if shortcut == .water {
-                        field("饮水量（ml）", value: $quantity)
-                        SpotterSegments("饮水量", options: ["150", "250", "500", "750"], value: $quantity) { "\($0) ml" }
-                            .accessibilityElement(children: .contain)
-                            .accessibilityLabel("常用饮水量")
+                        waterControls
                     } else {
                         SpotterSegments("体重单位", options: [false, true], value: $imperialWeight) { $0 ? "磅" : "公斤" }
                             .accessibilityElement(children: .contain)
@@ -2153,6 +2154,7 @@ private struct NativeNutritionEditor: View {
                     }
                     if let error { Text(error).font(.footnote).foregroundStyle(.red).transition(.opacity) }
                     Button {
+                        if shortcut == .water { waterQuantityFocused = false }
                         Task { await save() }
                     } label: {
                         ZStack {
@@ -2165,7 +2167,7 @@ private struct NativeNutritionEditor: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.spotterPress)
-                    .disabled(busy)
+                    .disabled(busy || (shortcut == .water && (waterAmount == nil || (!isEditing && date > spotterDay()))))
                 }
                 .animation(motion, value: busy)
                 .animation(motion, value: error != nil)
@@ -2184,15 +2186,68 @@ private struct NativeNutritionEditor: View {
         .presentationDragIndicator(.visible)
     }
 
-    private func field(_ title: String, value: Binding<String>, numeric: Bool = true, placeholder: String = "") -> some View {
+    private var waterControls: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            field("饮水量（ml）", value: $quantity, focus: $waterQuantityFocused)
+            if textSize.isAccessibilitySize {
+                Menu {
+                    ForEach(Self.waterPresets, id: \.self) { amount in
+                        Button {
+                            selectWaterPreset(amount)
+                        } label: {
+                            if amount == selectedWaterPreset {
+                                Label("\(amount) ml", systemImage: "checkmark")
+                            } else {
+                                Text("\(amount) ml")
+                            }
+                        }
+                    }
+                } label: {
+                    Label("常用饮水量", systemImage: "chevron.up.chevron.down")
+                        .frame(minHeight: 44)
+                }
+                .accessibilityValue(selectedWaterPreset.map { "\($0) 毫升" } ?? "未选预设")
+            } else {
+                SpotterSegments("常用饮水量", options: Self.waterPresets,
+                                value: Binding(get: { selectedWaterPreset ?? 0 }, set: { selectWaterPreset($0) }),
+                                usesUIKitControl: true, title: { "\($0) ml" })
+            }
+        }
+        .disabled(busy)
+    }
+
+    private var waterAmount: Double? {
+        guard let amount = nutritionValue(quantity), amount > 0, amount <= 20_000 else { return nil }
+        return amount
+    }
+
+    private var selectedWaterPreset: Int? {
+        guard let waterAmount else { return nil }
+        return Self.waterPresets.first { Double($0) == waterAmount }
+    }
+
+    private func selectWaterPreset(_ amount: Int) {
+        quantity = String(amount)
+        waterQuantityFocused = false
+    }
+
+    private func field(_ title: String, value: Binding<String>, numeric: Bool = true, placeholder: String = "",
+                       focus: FocusState<Bool>.Binding? = nil) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(SpotterPalette.muted)
-            TextField(placeholder, text: value)
+            let input = TextField(placeholder, text: value)
                 .accessibilityLabel(title)
                 .keyboardType(numeric ? .decimalPad : .default)
-                .padding(.horizontal, 10)
-                .frame(minHeight: 42)
-                .spotterCard(radius: 9)
+            Group {
+                if let focus {
+                    input.focused(focus)
+                } else {
+                    input
+                }
+            }
+            .padding(.horizontal, 10)
+            .frame(minHeight: 42)
+            .spotterCard(radius: 9)
         }
     }
 
@@ -2260,6 +2315,7 @@ private struct NativeNutritionEditor: View {
     }
 
     private func save(_ entry: [String: Any], quickName: String? = nil) async {
+        guard !busy else { return }
         guard isEditing || date <= spotterDay() else { error = "未来日期不能记录饮食。"; return }
         busy = true
         error = nil
@@ -2293,8 +2349,8 @@ private struct NativeNutritionEditor: View {
             if let foodId { entry["foodId"] = foodId }
             return entry
         }
+        if shortcut == .water { return waterAmount.map { ["type": "water", "ml": $0] } }
         guard let amount = number(quantity) else { return nil }
-        if shortcut == .water { return amount > 0 && amount <= 20_000 ? ["type": "water", "ml": amount] : nil }
         let kg = imperialWeight ? amount * 0.45359237 : amount
         return (10...700).contains(kg) ? ["type": "weight", "kg": kg] : nil
     }
