@@ -33,6 +33,11 @@ struct NativeBodyTrendScreen: View {
     @State private var snapshot: NativeBodyTrendSnapshot?
     @State private var range = Range.all
     @State private var grouping = NativeBodyTrendGrouping.month
+    /// Until the person picks a grouping, it follows how many days the records cover.
+    @State private var choseGrouping = false
+    @State private var weightChange: NativeBodyTrendChange?
+    @State private var fatChange: NativeBodyTrendChange?
+    @State private var plannedWeeklyKg: Double?
     @State private var customStart = Date.now
     @State private var customEnd = Date.now
     @State private var draftStart = Date.now
@@ -77,8 +82,15 @@ struct NativeBodyTrendScreen: View {
         }
         .foregroundStyle(SpotterPalette.ink)
         .background(SpotterPalette.background)
-        .task { await load() }
+        .task {
+            await load()
+            // Readings saved by this run come back through the notification below.
+            await NativeAutomaticBodySync.shared.run(api: api, owner: owner)
+        }
         .refreshable { await load() }
+        .onReceive(NotificationCenter.default.publisher(for: .spotterNativeNutritionUpdated)) { _ in
+            Task { await load() }
+        }
         .onChange(of: range) { _ in makeSnapshot() }
         .onChange(of: grouping) { _ in makeSnapshot() }
         .sheet(isPresented: $editingDates) { dateSheet }
@@ -108,14 +120,26 @@ struct NativeBodyTrendScreen: View {
             }
 
             if let snapshot, !snapshot.isEmpty {
-                HStack(spacing: 9) {
-                    reading(title: "范围内最新体重", value: snapshot.weight.latest?.value, unit: "kg", color: weightColor)
-                    reading(title: "范围内最新体脂率", value: snapshot.bodyFat.latest?.value, unit: "%", color: fatColor)
+                // The change covers the four weeks up to today, so it is shown when the range ends today.
+                let recent = snapshot.lastDay == today
+                let weightDetail = recent ? weightNotes : []
+                let fatDetail = recent ? fatNotes : []
+                let detailed = !weightDetail.isEmpty || !fatDetail.isEmpty
+                HStack(alignment: .top, spacing: 9) {
+                    reading(title: "范围内最新体重", value: snapshot.weight.latest?.value, unit: "kg", color: weightColor,
+                            notes: weightDetail, topAligned: detailed)
+                    reading(title: "范围内最新体脂率", value: snapshot.bodyFat.latest?.value, unit: "%", color: fatColor,
+                            notes: fatDetail, topAligned: detailed)
                 }
+                .fixedSize(horizontal: false, vertical: true)
             }
 
             rangeMenu
-            SpotterSegments("数据分组", options: NativeBodyTrendGrouping.allCases, value: $grouping, title: \.rawValue)
+            SpotterSegments("数据分组", options: NativeBodyTrendGrouping.allCases,
+                            value: Binding(get: { grouping }, set: { choice in
+                                choseGrouping = true
+                                grouping = choice
+                            }), title: \.rawValue)
                 .accessibilityIdentifier("spotter-body-trend-grouping")
 
             if let snapshot, !snapshot.isEmpty {
@@ -205,7 +229,26 @@ struct NativeBodyTrendScreen: View {
         .presentationDetents([.medium, .large])
     }
 
-    private func reading(title: String, value: Double?, unit: String, color: Color) -> some View {
+    private var weightNotes: [String] {
+        guard let change = weightChange else { return [] }
+        guard let total = NativeBodyTrendChange.signed(change.total) else { return [change.periodLabel + "基本持平"] }
+        var notes = [change.periodLabel + " " + total + " kg"]
+        if let weekly = NativeBodyTrendChange.signed(change.weekly, fractionDigits: 2) { notes.append("每周 " + weekly + " kg") }
+        if let plannedWeeklyKg, let planned = NativeBodyTrendChange.signed(plannedWeeklyKg, fractionDigits: 2) {
+            notes.append("目标每周约 " + planned + " kg")
+        }
+        return notes
+    }
+
+    private var fatNotes: [String] {
+        guard let change = fatChange else { return [] }
+        guard let total = NativeBodyTrendChange.signed(change.total) else { return [change.periodLabel + "基本持平"] }
+        return [change.periodLabel + " " + total + " 个百分点"]
+    }
+
+    /// Both cards share the taller one's height. With notes in either, their content starts at the top.
+    private func reading(title: String, value: Double?, unit: String, color: Color, notes: [String],
+                         topAligned: Bool) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title).font(.caption2.weight(.semibold)).foregroundStyle(SpotterPalette.muted)
             if let value {
@@ -215,8 +258,16 @@ struct NativeBodyTrendScreen: View {
             } else {
                 Text("暂无记录").font(.subheadline).foregroundStyle(SpotterPalette.muted)
             }
+            if !notes.isEmpty {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(notes, id: \.self) { note in
+                        Text(note).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .font(.caption2).foregroundStyle(SpotterPalette.muted).monospacedDigit()
+            }
         }
-        .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: 60, maxHeight: .infinity, alignment: topAligned ? .topLeading : .leading)
         .padding(.horizontal, 10).padding(.vertical, 5)
         .background(color.opacity(0.09), in: RoundedRectangle(cornerRadius: 14))
         .accessibilityElement(children: .combine)
@@ -258,6 +309,10 @@ struct NativeBodyTrendScreen: View {
             }
             if let importMessage {
                 Text(importMessage).font(.footnote).foregroundStyle(SpotterPalette.muted)
+            }
+            if HealthKitReader.nativeDataAvailable {
+                Divider()
+                NativeBodyAutoSyncOption(api: api, owner: owner)
             }
         }
         .padding(14).spotterCard()
@@ -310,11 +365,44 @@ struct NativeBodyTrendScreen: View {
             weight = samples(library.measurements["weight"])
             fat = samples(library.measurements["fat"])
             loadError = nil
+            if !choseGrouping {
+                let recorded = calendar.dateComponents([.day], from: calendar.startOfDay(for: earliest), to: today).day ?? 0
+                grouping = .suggested(forRecordedDays: max(0, recorded))
+            }
+            weightChange = NativeBodyTrendChange.recent(weight, through: .now, calendar: calendar,
+                                                        outlier: NativeBodyTrendChange.weightOutlier)
+            fatChange = NativeBodyTrendChange.recent(fat, through: .now, calendar: calendar)
             makeSnapshot()
+            var planned: Double?
+            if weightChange != nil { planned = await plannedPace(library) }
+            if loadRequest == request { plannedWeeklyKg = planned }
         } catch is CancellationError {
         } catch {
             if loadRequest == request { loadError = error.localizedDescription }
         }
+    }
+
+    /// The weekly change the saved loss or gain pace plans for, or nil without such a goal or a complete body profile.
+    /// It is optional detail, so a failed read leaves it out.
+    private func plannedPace(_ library: NativeBodyLibrary) async -> Double? {
+        let day = spotterDay()
+        guard let profile = library.profile?["values"],
+              let latest = library.measurements["weight"]?.last(where: { $0.day <= day }) else { return nil }
+        let bodyFat = (library.measurements["fat"] ?? []).map {
+            NativeNutritionGoalReading(day: $0.day, updated: $0.updated, value: $0.value)
+        }
+        guard let body = NativeNutritionGoalBody.snapshot(
+                  profile: profile, weightKg: latest.value,
+                  bodyFatPercent: NativeNutritionGoalRules.latestBodyFat(bodyFat, through: day)?.value, on: day),
+              let data = try? await api.request("/api/library?date=" + day, method: "GET", json: nil, for: owner),
+              let payload = try? JSONDecoder().decode(NutritionPayload.self, from: data) else { return nil }
+        let saved = payload.rows.first { $0.kind == "targets" }?.preference ?? .null
+        var trainingDays: Double?
+        if case .number(let days) = saved["trainingDays"] { trainingDays = days }
+        return NativeBodyTrendTarget.weeklyChange(
+            goal: saved["goal"].string, activity: saved["activity"].string, trainingDays: trainingDays,
+            pace: saved["pace"].string, age: body.age, male: body.male, heightCm: body.heightCm,
+            weightKg: body.weightKg, bodyFatPercent: body.bodyFatPercent)
     }
 
     private func samples(_ records: [NativeBodyLibrary.Record]?) -> [NativeBodyTrendSample] {
