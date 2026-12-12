@@ -79,8 +79,10 @@ private struct NativeSessionVault {
         var verifiedAt: Date?
 
         func cachedProfile(at now: Date = .now) -> NativeProfile? {
+            // The server renews a session on use and keeps it for at least six days after a verified request.
+            // The cookie's own expiry is much later than that and no longer says when the login ends.
             guard let verifiedAt, verifiedAt <= now,
-                  now < (expires ?? verifiedAt.addingTimeInterval(24 * 60 * 60)) else { return nil }
+                  now < verifiedAt.addingTimeInterval(6 * 24 * 60 * 60) else { return nil }
             return profile
         }
     }
