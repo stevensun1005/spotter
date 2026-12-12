@@ -1,3 +1,4 @@
+import * as workers from "cloudflare:workers";
 import { z } from "zod";
 import { planContentRules } from "@/features/import/ai-instructions";
 import { categories } from "@/features/plans/model";
@@ -75,24 +76,45 @@ async function postAnthropicMessage(key: string, body: Parameters<AnthropicReque
   return response;
 }
 
+// A request that was sent but brought back no usage may still have been processed. One percent of the hold,
+// about one US cent, is above what a completed request of this app costs at the Haiku rates in budget.ts.
+const interruptedShare = 100;
+
 export function anthropicRequester(db: D1Database, owner: string, key: string, receivedQuota?: (quota: CoachQuota) => void): AnthropicRequester {
-  return async (body, signal) => {
+  const send: AnthropicRequester = async (body, signal) => {
     signal.throwIfAborted();
     const reservation = await reserveAiBudget(db, owner, body.max_tokens, new Date(), Boolean(receivedQuota));
     if (reservation.quota) receivedQuota?.(reservation.quota);
-    const response = await postAnthropicMessage(key, body, signal);
-    if (!response.ok) throw new HttpError(503, "站内 AI 服务暂时不可用，请稍后重试。");
-    const decoded: unknown = await response.json();
+    const settle = (cost: number) => settleAiBudget(db, owner, reservation, cost).catch(() => {
+      console.error("Spotter Anthropic budget settlement failed");
+    });
+    let response: Response;
+    let decoded: unknown;
+    try {
+      response = await postAnthropicMessage(key, body, signal);
+      if (response.ok) decoded = await response.json();
+    } catch (error) {
+      // Transport failure, timeout, client abort or an unreadable reply. Release the hold and keep the estimate.
+      await settle(Math.ceil(reservation.amount / interruptedShare));
+      throw error;
+    }
+    if (!response.ok) {
+      // The provider answered with an error and no usage, so this request spent nothing.
+      await settle(0);
+      throw new HttpError(503, "站内 AI 服务暂时不可用，请稍后重试。");
+    }
     const usage = decoded && typeof decoded === "object" && "usage" in decoded ? decoded.usage : null;
     const cost = anthropicUsageCost(usage);
-    if (cost === null || cost > reservation.amount) {
-      console.error("Spotter Anthropic usage unavailable");
-    } else {
-      await settleAiBudget(db, owner, reservation, cost).catch(() => {
-        console.error("Spotter Anthropic budget settlement failed");
-      });
-    }
+    // A reply whose usage cannot be priced keeps the whole hold, because its real cost is unknown.
+    if (cost === null || cost > reservation.amount) console.error("Spotter Anthropic usage unavailable");
+    else await settle(cost);
     return decoded;
+  };
+  return (body, signal) => {
+    const pending = send(body, signal);
+    // A client that disconnects cancels the Worker request. Keep it alive until the hold is settled.
+    if (typeof workers.waitUntil === "function") workers.waitUntil(pending.catch(() => {}));
+    return pending;
   };
 }
 const draftTool = {
