@@ -76,7 +76,7 @@ test("a running workout's activity is not latched off after iOS ends it", async 
   assert.match(app, /if !restoring && !account\.isSessionLocked \{[\s\S]{0,200}clearTrainingLiveActivity\(\)/);
   assert.match(app, /protectedDataDidBecomeAvailableNotification/);
 
-  const settings = await source("ios/SpotterHealth/NativeWebSecondary.swift");
+  const settings = await source("ios/SpotterHealth/NativeSettings.swift");
   assert.match(settings, /NativeLiveActivityStatus\(manager: \.shared\)/);
   assert.match(settings, /UIApplication\.openSettingsURLString/);
 });
