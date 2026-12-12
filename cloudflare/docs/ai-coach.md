@@ -49,7 +49,7 @@ npm run dev:ai-coach
 
 从干净工作区构建发布包。Cloudflare Vite 可能把本机 `.dev.vars` 复制到本地构建目录，上传前请确认归档中没有任何本机环境文件。详见 [Cloudflare 本地变量说明](https://developers.cloudflare.com/workers/vite-plugin/reference/secrets/)。
 
-开启后，所有已登录的 Spotter 账号均可使用。每个账号每个 UTC 自然月最多消耗 US$10 的模型用量。在请求发出前预留该请求可能产生的费用，收到模型用量后按 Haiku 5.5 的标准价格结算。上游用量无法确认时保留预留额，剩余额度不足以发起下一次请求时返回 429。Claude Console 中用量归属于 Key 所在的 Workspace 和关联组织。 [Haiku 5.5 价格](https://platform.claude.com/docs/en/models/haiku-5-5/overview) · [API 额度](https://platform.claude.com/docs/en/about-claude/api-credits-for-subscribers)
+开启后，所有已登录的 Spotter 账号均可使用。每个账号每个 UTC 自然月最多消耗 US$10 的模型用量。在请求发出前预留该请求可能产生的费用，收到模型用量后按 Haiku 5.5 的标准价格结算。上游返回错误（包括 429、5xx 和重定向）时退回整笔预留额。请求超时、连接中断、调用方中止或回复无法解析时，无法确认上游是否已处理，按预留额的 1%（约 US$0.01）结算。上游成功但回复里没有可计价的用量时保留预留额，剩余额度不足以发起下一次请求时返回 429。Claude Console 中用量归属于 Key 所在的 Workspace 和关联组织。 [Haiku 5.5 价格](https://platform.claude.com/docs/en/models/haiku-5-5/overview) · [API 额度](https://platform.claude.com/docs/en/about-claude/api-credits-for-subscribers)
 
 ## 发送和保存的数据
 

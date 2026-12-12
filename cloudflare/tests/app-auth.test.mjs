@@ -47,11 +47,15 @@ test("private preview identities come from valid, revocable D1 sessions, never r
   const sample = ["one", "two"].map((id) => ({ id, email: id + "@example.invalid", accessCode: randomBytes(24).toString("base64url") }));
   const insert = sqlite.prepare("INSERT INTO spotter_access_accounts (id, email, display_name, access_hash) VALUES (?, ?, ?, ?)");
   for (const user of sample) insert.run(user.id, user.email, "Synthetic Account", hash(user.accessCode));
+  let renewalFails = false;
   runtime.env.DB = {
     prepare(sql) {
       const stmt = sqlite.prepare(sql);
       return { bind(...args) {
-        return { async first() { return stmt.get(...args) ?? null; }, async run() { return { meta: stmt.run(...args) }; } };
+        return { async first() { return stmt.get(...args) ?? null; }, async run() {
+          if (renewalFails && sql.startsWith("UPDATE spotter_access_sessions")) throw new Error("synthetic D1 outage");
+          return { meta: stmt.run(...args) };
+        } };
       } };
     },
     async batch(writes) {
@@ -115,8 +119,37 @@ test("private preview identities come from valid, revocable D1 sessions, never r
   const next = await signIn(post("/api/auth/sign-in", sample[1]));
   runtime.cookie = next.headers.get("set-cookie").match(/^__Host-spotter_session=([a-f0-9]{64});/)[1];
   assert.equal((await state()).status, 200);
+
+  // The session slides forward at most once a day while it is used. The cookie outlives it, so only D1 ends a login.
+  assert.match(next.headers.get("set-cookie"), /; Max-Age=34560000;/);
+  const day = 86_400;
+  const seconds = () => Math.floor(Date.now() / 1000);
+  const expiry = () => sqlite.prepare("SELECT expires_at FROM spotter_access_sessions WHERE token_hash = ?").get(hash(runtime.cookie)).expires_at;
+  const endsIn = (lifetime) => sqlite.prepare("UPDATE spotter_access_sessions SET expires_at = ?").run(seconds() + lifetime);
+  const renewed = () => { const end = expiry(); return end > seconds() + 7 * day - 60 && end <= seconds() + 7 * day; };
+  assert.ok(renewed());
+  endsIn(6 * day + 3_600);
+  const recent = expiry();
+  assert.equal((await state()).status, 200);
+  assert.equal(expiry(), recent);
+  endsIn(3 * day);
+  assert.equal((await state()).status, 200);
+  assert.ok(renewed());
+  endsIn(60);
+  const closing = expiry();
+  renewalFails = true;
+  const diagnostics = t.mock.method(console, "error", () => {});
+  assert.equal((await state()).status, 200);
+  assert.deepEqual(diagnostics.mock.calls.map(({ arguments: values }) => values), [["Spotter session renewal failed"]]);
+  diagnostics.mock.restore();
+  assert.equal(expiry(), closing);
+  renewalFails = false;
+  assert.equal((await state()).status, 200);
+  assert.ok(renewed());
+
   sqlite.exec("UPDATE spotter_access_sessions SET expires_at = 0");
   assert.equal((await state()).status, 401);
+  assert.equal(expiry(), 0);
 });
 
 test("sign-in return paths retain shared links without permitting other origins", () => {

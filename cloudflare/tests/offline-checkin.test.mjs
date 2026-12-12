@@ -83,7 +83,10 @@ function database(t) {
         bind(...args) { values = args; return this; },
         async first() { return statement.get(...values) ?? null; },
         async all() { return { results: statement.all(...values) }; },
-        async run() { return { meta: { changes: statement.run(...values).changes } }; },
+        async run() {
+          return statement.columns().length ? { results: statement.all(...values), meta: { changes: 0 } }
+            : { meta: { changes: statement.run(...values).changes } };
+        },
       };
     },
   };
@@ -515,9 +518,54 @@ test("private body profile and precise composition records round-trip in their o
   assert.deepEqual(scopeBackup(file, "nutrition").library, [targets]);
 });
 
-test("nutrition week context uses current owned planned minutes and only travels through dated nutrition reads", async (t) => {
+test("body readings can start at a date and still include the newest earlier weigh-in day", async (t) => {
+  const { GET } = await import("../app/api/library/route.ts");
+  const { readBodyInputs } = await import("../features/body/profile.ts");
+  const sql = database(t);
+  sql.exec("CREATE TABLE personal_library (owner TEXT, kind TEXT, id TEXT, day TEXT, payload TEXT, updated TEXT, PRIMARY KEY(owner, kind, id))");
+  sql.exec("CREATE INDEX personal_library_day ON personal_library (owner, kind, day)");
+  const add = sql.prepare("INSERT INTO personal_library VALUES (?, ?, ?, ?, ?, ?)");
+  const reading = (id, date, entry, updated = date + "T08:00:00.000Z", account = owner) =>
+    add.run(account, "nutrition", id, date, JSON.stringify({ kind: "nutrition", id, date, entry }), updated);
+  add.run(owner, "body-profile", "body-profile", null,
+    JSON.stringify({ kind: "body-profile", values: { heightCm: 170, age: 30, sex: "male", ageAsOf: "2026-01-01" } }), "2026-01-01T00:00:00.000Z");
+  reading("old-weight", "2026-08-01", { type: "weight", kg: 70 });
+  reading("morning", "2026-09-10", { type: "weight", kg: 71 }, "2026-09-10T07:00:00.000Z");
+  reading("evening", "2026-09-10", { type: "weight", kg: 71.4 }, "2026-09-10T21:00:00.000Z");
+  reading("old-fat", "2026-09-10", { type: "measurement", metric: "fat", value: 19 });
+  reading("meal", "2026-11-20", { type: "meal", meal: "午餐", name: "米饭", calories: 200, protein: 4, carbs: 44, fat: 1 });
+  reading("water", "2026-11-20", { type: "water", ml: 300 });
+  reading("weight", "2026-11-20", { type: "weight", kg: 72 });
+  reading("fat", "2026-11-21", { type: "measurement", metric: "fat", value: 18 });
+  reading("other-account", "2026-11-25", { type: "weight", kg: 90 }, undefined, another);
+  worker.owner = owner;
+  t.after(() => { worker.owner = owner; });
+  const read = (query) => GET(new Request("https://spotter.example/api/library" + query));
+  const ids = async (query) => (await (await read(query)).json()).rows.map((row) => row.id ?? row.kind);
+  const everything = ["body-profile", "old-weight", "evening", "old-fat", "morning", "weight", "fat"];
+
+  assert.deepEqual(await ids("?section=body"), everything);
+  assert.deepEqual(await ids("?section=body&since=2026-07-01"), everything);
+  assert.deepEqual(await ids("?section=body&since=2026-11-01"), ["body-profile", "evening", "morning", "weight", "fat"]);
+  assert.deepEqual(await ids("?section=body&since=2026-11-20"), ["body-profile", "evening", "morning", "weight", "fat"]);
+  assert.deepEqual(await ids("?section=body&since=2026-11-21"), ["body-profile", "weight", "fat"]);
+  const recent = (await (await read("?section=body&since=2026-12-01")).json()).rows;
+  assert.deepEqual(recent.map((row) => row.id ?? row.kind), ["body-profile", "weight"]);
+  assert.deepEqual(readBodyInputs(recent, "2026-12-12"), { profile: recent[0].values, weightKg: 72, weightDate: "2026-11-20" });
+
+  assert.equal((await read("?section=body&since=2026-13-01")).status, 400);
+  assert.equal((await read("?section=body&since=")).status, 400);
+  assert.equal((await read("?date=2026-11-20&since=ignored-outside-body")).status, 200);
+  worker.owner = another;
+  assert.deepEqual(await ids("?section=body&since=2026-11-01"), ["other-account"]);
+  assert.deepEqual(await ids("?section=body&since=2026-12-01"), ["other-account"]);
+});
+
+test("nutrition week context uses owned planned and checked-in minutes and only travels through dated nutrition reads", async (t) => {
   const { GET: getLibrary, POST: saveLibrary } = await import("../app/api/library/route.ts");
   const { GET: exportData } = await import("../app/api/data/route.ts");
+  // The week has not started, so no day is settled here.
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-22T12:00:00Z") });
   const sql = database(t);
   sql.exec("CREATE TABLE personal_library (owner TEXT, kind TEXT, id TEXT, day TEXT, payload TEXT, updated TEXT, PRIMARY KEY(owner, kind, id))");
   worker.owner = owner;
@@ -551,7 +599,7 @@ test("nutrition week context uses current owned planned minutes and only travels
 
   assert.equal((await read("?date=" + monday)).carbTraining, undefined);
   assert.equal((await backup(weekScope)).carbTraining, undefined);
-  const first = { start: monday, minutes: [98, 360, 72, 0, 0, 0, 0] };
+  const first = { start: monday, minutes: [98, 360, 72, 0, 90, 0, 0] };
   assert.deepEqual((await read(preview)).carbTraining, first);
   assert.equal((await read(preview + "&section=body")).carbTraining, undefined);
 
@@ -570,8 +618,127 @@ test("nutrition week context uses current owned planned minutes and only travels
 
   sql.prepare("UPDATE entries SET payload = json_set(payload, '$.date', '2026-11-26') WHERE owner = ? AND id = 'training'").run(owner);
   sql.prepare("UPDATE personal_library SET payload = ? WHERE owner = ? AND kind = 'template' AND id = ?").run(template(86), owner, templateId);
-  assert.deepEqual((await read("?date=" + monday)).carbTraining.minutes, [45, 360, 86, 53, 0, 0, 0]);
+  const minutes = async () => (await read("?date=" + monday)).carbTraining.minutes;
+  assert.deepEqual(await minutes(), [45, 360, 86, 53, 90, 0, 0]);
+
+  // Check-ins count whether they came from a plan, a template or a free workout. Each day takes the larger total.
+  const addLog = (id, date, logged, planId = "", planned = 0) => addEntry.run(owner, id, "log",
+    JSON.stringify({ plan: { ...plan, date, minutes: planned }, planId, date, minutes: logged }), monday);
+  addLog("free-cardio", "2026-11-28", 35);
+  addLog("free-lift", "2026-11-28", 30);
+  assert.deepEqual(await minutes(), [45, 360, 86, 53, 90, 65, 0]);
+  addLog("shorter-than-planned", "2026-11-25", 40, "linked");
+  addLog("longer-than-planned", "2026-11-26", 75, "training");
+  assert.deepEqual(await minutes(), [45, 360, 86, 75, 90, 65, 0]);
+  addLog("untimed-uses-plan", "2026-11-29", 0, "", 50);
+  addLog("untimed-unknown", "2026-11-29", 0);
+  assert.deepEqual(await minutes(), [45, 360, 86, 75, 90, 65, 95]);
+  // A plan finished on another day counts where it was done, not where it was scheduled.
+  addPlan("done-early", "2026-11-29", 200);
+  assert.deepEqual(await minutes(), [45, 360, 86, 75, 90, 65, 200]);
+  addLog("early", "2026-11-23", 60, "done-early");
+  assert.deepEqual(await minutes(), [60, 360, 86, 75, 90, 65, 95]);
+  addEntry.run(another, "others-log", "log", JSON.stringify({ plan, planId: "no-duration", date: "2026-11-24", minutes: 300 }), monday);
+  assert.deepEqual(await minutes(), [60, 360, 86, 75, 90, 65, 95]);
+  assert.equal((await read("?date=" + monday)).carbTraining.fixed, undefined);
+
   worker.owner = another;
   assert.equal((await read("?date=" + monday)).carbTraining, undefined);
-  assert.deepEqual((await read(preview)).carbTraining.minutes, [0, 0, 0, 0, 0, 120, 0]);
+  assert.deepEqual((await read(preview)).carbTraining.minutes, [0, 300, 0, 0, 0, 120, 0]);
+});
+
+test("an automatic carb week settles each day once it has ended", async (t) => {
+  const { GET: getLibrary, POST: saveLibrary } = await import("../app/api/library/route.ts");
+  const { GET: exportData } = await import("../app/api/data/route.ts");
+  const { firstOpenDay } = await import("../features/library/server.ts");
+  const { carbScheduleForWeek, plannedTargetForDate } = await import("../features/nutrition/nutrition-planning.ts");
+  const { backupSchema } = await import("../features/data/model.ts");
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-23T18:00:00Z") });
+  const sql = database(t);
+  sql.exec("CREATE TABLE personal_library (owner TEXT, kind TEXT, id TEXT, day TEXT, payload TEXT, updated TEXT, PRIMARY KEY(owner, kind, id))");
+  worker.owner = owner;
+  t.after(() => { worker.owner = owner; });
+  const monday = "2026-11-23";
+  const url = "https://spotter.example/api/library";
+  const save = (data) => saveLibrary(new Request(url, { method: "POST",
+    headers: { "Content-Type": "application/json", Origin: new URL(url).origin }, body: JSON.stringify({ action: "save", data }) }));
+  const read = (query = "?date=" + monday) => getLibrary(new Request(url + query)).then((response) => response.json());
+  const settled = () => sql.prepare("SELECT owner, id, day, payload FROM personal_library WHERE kind = 'carb-day' ORDER BY owner, id").all()
+    .map(({ owner: account, id, day, payload }) => [account, id, day, JSON.parse(payload).tier]);
+  const addPlan = (id, date, minutes) => sql.prepare("INSERT INTO entries VALUES (?, ?, 'plan', ?, ?)")
+    .run(owner, id, JSON.stringify({ ...plan, date, minutes }), monday);
+  const cycle = { days: Array(7).fill("中碳"), grams: { 低碳: 180, 中碳: 200, 高碳: 220 }, basis: "target", auto: { overrides: {} } };
+  const week = async (query) => {
+    const { rows, carbTraining } = await read(query);
+    return carbScheduleForWeek(rows, rows.find(({ kind }) => kind === "nutrition-plan").carbCycle, monday, carbTraining).join("");
+  };
+  assert.equal((await save({ kind: "targets", values: { calories: 2400, protein: 150, carbs: 300, fat: 67, water: 2000 } })).status, 200);
+  addPlan("monday", monday, 60);
+  addPlan("wednesday", "2026-11-25", 60);
+  addPlan("friday", "2026-11-27", 60);
+
+  // A preview from a manual schedule reads the week and settles nothing.
+  assert.deepEqual((await read("?date=" + monday + "&carbWeek=1")).carbTraining, { start: monday, minutes: [60, 0, 60, 0, 60, 0, 0] });
+  assert.equal((await save({ kind: "nutrition-plan", carbCycle: cycle })).status, 200);
+  // Monday evening: Monday can still change, so nothing is settled yet.
+  assert.deepEqual((await read()).carbTraining, { start: monday, minutes: [60, 0, 60, 0, 60, 0, 0] });
+  assert.equal(await week(), "高碳低碳高碳低碳高碳低碳中碳");
+  assert.deepEqual(settled(), []);
+
+  // Tuesday evening: Monday has ended and keeps the tier it had.
+  t.mock.timers.setTime(Date.parse("2026-11-24T18:00:00Z"));
+  const afterMonday = [ "高碳", null, null, null, null, null, null ];
+  assert.deepEqual((await read()).carbTraining, { start: monday, minutes: [60, 0, 60, 0, 60, 0, 0], fixed: afterMonday });
+  assert.deepEqual(settled(), [[owner, monday, monday, "高碳"]]);
+
+  // The missed Monday session moves to Sunday and a long Saturday session is added. Monday stays high-carb.
+  sql.prepare("UPDATE entries SET payload = json_set(payload, '$.date', '2026-11-29') WHERE owner = ? AND id = 'monday'").run(owner);
+  addPlan("saturday", "2026-11-28", 120);
+  assert.deepEqual((await read()).carbTraining, { start: monday, minutes: [0, 0, 60, 0, 60, 120, 60], fixed: afterMonday });
+  assert.equal(await week(), "高碳低碳高碳低碳高碳高碳中碳");
+  assert.equal(await week("?date=2026-11-27"), "高碳低碳高碳低碳高碳高碳中碳");
+  const { rows } = await read();
+  assert.equal(carbScheduleForWeek(rows, cycle, monday, { start: monday, minutes: [0, 0, 60, 0, 60, 120, 60] }).join(""),
+    "低碳低碳高碳低碳高碳高碳中碳");
+  assert.equal(plannedTargetForDate(rows, monday, undefined, (await read()).carbTraining).carbs, 330);
+
+  // An unplanned Tuesday workout raises Tuesday while it is still open, then Tuesday and Wednesday settle on Thursday.
+  sql.prepare("INSERT INTO entries VALUES (?, 'free', 'log', ?, ?)")
+    .run(owner, JSON.stringify({ plan: { ...plan, date: "2026-11-24" }, planId: "", date: "2026-11-24", minutes: 130 }), monday);
+  assert.equal(await week(), "高碳高碳中碳低碳中碳高碳中碳");
+  t.mock.timers.setTime(Date.parse("2026-11-26T18:00:00Z"));
+  const afterWednesday = ["高碳", "高碳", "中碳", null, null, null, null];
+  assert.deepEqual((await read()).carbTraining.fixed, afterWednesday);
+  sql.prepare("DELETE FROM entries WHERE owner = ? AND id IN ('free', 'wednesday')").run(owner);
+  assert.deepEqual((await read()).carbTraining, { start: monday, minutes: [0, 0, 0, 0, 60, 120, 60], fixed: afterWednesday });
+  assert.equal(await week(), "高碳高碳中碳中碳高碳高碳高碳");
+
+  // A manual change for a settled date still wins, and the stored tier is unchanged.
+  assert.equal((await save({ kind: "nutrition-plan", carbCycle: { ...cycle, auto: { overrides: { [monday]: "低碳" } } } })).status, 200);
+  assert.equal(await week(), "低碳高碳中碳中碳高碳高碳高碳");
+  assert.equal((await save({ kind: "carb-day", id: monday, tier: "低碳" })).status, 400);
+  // Switching to a manual schedule stops settling. The stored days remain for a preview of the automatic mode.
+  assert.equal((await save({ kind: "nutrition-plan", carbCycle: { ...cycle, auto: undefined } })).status, 200);
+  t.mock.timers.setTime(Date.parse("2026-11-30T18:00:00Z"));
+  assert.equal((await read()).carbTraining, undefined);
+  assert.deepEqual((await read("?date=" + monday + "&carbWeek=1")).carbTraining.fixed, afterWednesday);
+  assert.deepEqual(settled().map(([, id]) => id), [monday, "2026-11-24", "2026-11-25"]);
+
+  // The settled days are part of the member's nutrition backup, and no other account sees them.
+  const backup = await (await exportData(new Request("https://spotter.example/api/data?scope=nutrition&from=" + monday + "&to=2026-11-29"))).json();
+  assert.deepEqual(backupSchema.parse(backup).library.filter(({ kind }) => kind === "carb-day"), [
+    { kind: "carb-day", id: monday, tier: "高碳" }, { kind: "carb-day", id: "2026-11-24", tier: "高碳" },
+    { kind: "carb-day", id: "2026-11-25", tier: "中碳" },
+  ]);
+  worker.owner = another;
+  assert.deepEqual((await read("?date=" + monday + "&carbWeek=1")).carbTraining, { start: monday, minutes: Array(7).fill(0) });
+
+  // Cloudflare's time zone decides when a day has ended. Without one, it must be over everywhere.
+  const at = Date.parse("2026-11-24T17:00:00Z");
+  const from = (timezone) => Object.assign(new Request(url), { cf: { timezone } });
+  assert.equal(firstOpenDay(from("Asia/Shanghai"), at), "2026-11-25");
+  assert.equal(firstOpenDay(from("America/Toronto"), at), "2026-11-24");
+  assert.equal(firstOpenDay(from("Not/AZone"), at), "2026-11-24");
+  assert.equal(firstOpenDay(new Request(url), at), "2026-11-24");
+  assert.equal(firstOpenDay(new Request(url), Date.parse("2026-11-24T11:59:00Z")), "2026-11-23");
 });

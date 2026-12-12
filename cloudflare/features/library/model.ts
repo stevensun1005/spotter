@@ -10,7 +10,7 @@ import { measurements, recordedMetrics } from "@/features/body/measurements";
 import { bodyProfileItem } from "@/features/body/profile";
 import { maxFoodGrams } from "@/features/nutrition/foods";
 import { nutritionActivity, nutritionGoal, nutritionPace, nutritionTrainingDays } from "@/features/nutrition/goal-estimate";
-import { nutritionEnergyItem, nutritionPlanningItem } from "@/features/nutrition/nutrition-planning-schema";
+import { carbDayItem, nutritionEnergyItem, nutritionPlanningItem } from "@/features/nutrition/nutrition-planning-schema";
 
 export const exerciseName = z.string().trim().min(1).max(100);
 const video = z.object({ label: z.string().trim().min(1).max(45), url: videoUrl.refine(Boolean) });
@@ -87,7 +87,7 @@ export const historyOrder = z.object({
 });
 export type HistoryOrder = z.infer<typeof historyOrder>;
 const statsPins = z.object({ kind: z.literal("stats-pins"), ids: z.array(z.string().min(1).max(100)).max(80) });
-export const libraryItem = z.discriminatedUnion("kind", [saveProfile, template, nutrition, targets, nutritionEnergyItem, nutritionPlanningItem,
+export const libraryItem = z.discriminatedUnion("kind", [saveProfile, template, nutrition, targets, nutritionEnergyItem, nutritionPlanningItem, carbDayItem,
   z.object({ kind: z.literal("workout-preferences"), values: accountWorkoutPreferences }),
   personalFood, foodPortions, historyOrder, statsPins, proteinPreference, proteinWarehouse, bodyProfileItem, z.object({ kind: z.literal("schedule"), values: scheduleSchema })]);
 export type LibraryItem = z.infer<typeof libraryItem>;

@@ -184,6 +184,45 @@ function workout(ended) {
   return data;
 }
 
+test("a checked protein serving is saved whether or not the check-in notifies anyone", async (t) => {
+  const sql = await fixture(t);
+  const { proteinProductSchema } = await import("../features/training/protein.ts");
+  const product = proteinProductSchema.parse({
+    id: crypto.randomUUID(), name: "合成试验乳清", scoopGrams: 30, cupMl: 600,
+    powder: { calories: 400, protein: 75, carbs: 8, fat: 7 },
+  });
+  const meals = (owner) => sql.prepare("SELECT payload FROM personal_library WHERE owner = ? AND kind = 'nutrition'").all(owner)
+    .map(({ payload }) => JSON.parse(payload));
+  const post = (owner, id, data) => checkin(bodyRequest("/api/workout", owner, { action: "log", id, data }));
+  const shake = { ...workout(Date.now() - 1_000), proteinShake: true, proteinProduct: product };
+
+  // This account has no buddy or friend, so the notification statement in the batch inserts no rows.
+  const solo = crypto.randomUUID();
+  assert.equal((await post("stranger", solo, shake)).status, 200);
+  assert.deepEqual(meals("stranger").map(({ sourceWorkoutId, entry }) => [sourceWorkoutId, entry.meal]), [[solo, "加餐"]]);
+  assert.equal(sql.prepare("SELECT count(*) AS total FROM notifications").get().total, 0);
+
+  // With a buddy to notify, the same check-in still saves the meal and notifies once.
+  const shared = crypto.randomUUID();
+  assert.equal((await post("alex", shared, shake)).status, 200);
+  const saved = meals("alex");
+  assert.deepEqual(saved.map(({ sourceWorkoutId }) => sourceWorkoutId), [shared]);
+  assert.equal((await inbox("sam")).items.length, 1);
+
+  // A retry keeps the first check-in. It neither rewrites the meal nor notifies again.
+  assert.equal((await post("alex", shared, { ...shake, proteinProduct: { ...product, cupMl: 300 } })).status, 200);
+  assert.deepEqual(meals("alex"), saved);
+  assert.equal((await inbox("sam")).items.length, 1);
+
+  // A saved product without a checked serving writes no meal and still notifies.
+  const plain = crypto.randomUUID();
+  const unchecked = { ...shake, proteinShake: false };
+  delete unchecked.proteinProduct;
+  assert.equal((await post("alex", plain, unchecked)).status, 200);
+  assert.deepEqual(meals("alex"), saved);
+  assert.equal((await inbox("sam")).items.length, 2);
+});
+
 test("only new, recent check-ins notify eligible connected friends or buddies once", async (t) => {
   const sql = await fixture(t);
   sql.exec("INSERT INTO friend_profiles (owner, name, search_name, closed) VALUES ('alex', 'Alex', 'alex', 1)");

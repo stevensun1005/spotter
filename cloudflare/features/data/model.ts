@@ -38,7 +38,8 @@ export function libraryScope(item: LibraryItem): DataScope {
   if (item.kind === "template") return "templates";
   if (item.kind === "body-profile") return "body";
   if (item.kind === "nutrition") return item.entry.type === "weight" || item.entry.type === "measurement" ? "body" : "nutrition";
-  if (item.kind === "targets" || item.kind === "food" || item.kind === "food-portions" || item.kind === "nutrition-plan" || item.kind === "nutrition-energy") return "nutrition";
+  if (item.kind === "targets" || item.kind === "food" || item.kind === "food-portions" || item.kind === "nutrition-plan" ||
+    item.kind === "nutrition-energy" || item.kind === "carb-day") return "nutrition";
   return "training";
 }
 
@@ -62,5 +63,5 @@ export function libraryKey(item: LibraryItem) {
 
 export function libraryDay(item: LibraryItem) {
   if (item.kind === "nutrition") return item.date;
-  return item.kind === "history-order" || item.kind === "nutrition-energy" ? item.id : null;
+  return item.kind === "history-order" || item.kind === "nutrition-energy" || item.kind === "carb-day" ? item.id : null;
 }

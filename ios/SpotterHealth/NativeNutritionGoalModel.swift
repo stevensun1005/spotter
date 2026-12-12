@@ -36,8 +36,11 @@ struct NativeNutritionCarbCycle: Decodable {
         guard let weekday = NativeCarbTrainingWeek.weekday(on: date) else { return nil }
         if let auto {
             if let override = auto.overrides[date].flatMap(Day.init(rawValue:)) { return override }
-            if let training, training.index(of: date) == weekday,
-               let tiers = training.tiers(goal: goal, activity: activity) { return tiers[weekday] }
+            if let training, training.index(of: date) == weekday {
+                // A day that has ended keeps the tier the server stored for it. Only open days follow the ranking.
+                if let settled = training.settledTier(at: weekday) { return settled }
+                if let tiers = training.tiers(goal: goal, activity: activity) { return tiers[weekday] }
+            }
         }
         guard days.count == 7 else { return nil }
         return Day(rawValue: days[weekday])
@@ -53,10 +56,18 @@ struct NativeNutritionCarbCycle: Decodable {
     }
 }
 
-/// Planned minutes for one civil week. Keep the ranking aligned with Cloudflare nutrition planning.
+/// Training minutes for one civil week: the larger of planned and checked-in minutes for each day.
+/// Keep the ranking aligned with Cloudflare nutrition planning.
 struct NativeCarbTrainingWeek: Decodable, Equatable {
     let start: String
     let minutes: [Int]
+    /// Tiers the server settled for days that have ended, Monday first. Later plan changes do not re-rank them.
+    var fixed: [String?]? = nil
+
+    func settledTier(at index: Int) -> NativeNutritionCarbCycle.Day? {
+        guard let fixed, fixed.count == 7, fixed.indices.contains(index), let tier = fixed[index] else { return nil }
+        return NativeNutritionCarbCycle.Day(rawValue: tier)
+    }
 
     static func weekday(on date: String) -> Int? {
         guard let day = NativeEnergyCalibration.dayNumber(date) else { return nil }
