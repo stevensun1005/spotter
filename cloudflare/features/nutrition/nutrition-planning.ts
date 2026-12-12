@@ -1,7 +1,7 @@
 import { emptyNutrition, type LibraryRow, type NutritionValues } from "@/features/library/model";
 import { offsetDate, weekdayIndex } from "@/shared/dates";
 import type { TrainingEntry } from "@/shared/state";
-import type { CarbCycle, CarbDay, CarbTrainingWeek } from "./nutrition-planning-schema";
+import { carbDays, type CarbCycle, type CarbDay, type CarbTrainingWeek } from "./nutrition-planning-schema";
 
 export type MacroRatios = { protein: number; carbs: number; fat: number };
 
@@ -41,7 +41,9 @@ export function carbWeekStart(date: string) {
 
 export function matchesCarbTraining(training: CarbTrainingWeek | undefined, start: string): training is CarbTrainingWeek {
   return training?.start === start && Array.isArray(training.minutes) && training.minutes.length === 7 &&
-    training.minutes.every((minutes) => Number.isInteger(minutes) && minutes >= 0 && minutes <= 360);
+    training.minutes.every((minutes) => Number.isInteger(minutes) && minutes >= 0 && minutes <= 360) &&
+    (training.fixed === undefined || (Array.isArray(training.fixed) && training.fixed.length === 7 &&
+      training.fixed.every((tier) => tier === null || carbDays.includes(tier))));
 }
 
 export function carbScheduleForWeek(rows: readonly LibraryRow[], cycle: CarbCycle, start: string, training?: CarbTrainingWeek): CarbDay[] {
@@ -61,6 +63,8 @@ export function carbScheduleForWeek(rows: readonly LibraryRow[], cycle: CarbCycl
     days = Array<CarbDay>(7).fill("中碳");
     high.slice(0, pairs).forEach(({ index }) => { days[index] = "高碳"; });
     low.slice(0, pairs).forEach(({ index }) => { days[index] = "低碳"; });
+    // A day that has ended keeps the tier it had then. Only the remaining days follow the new ranking.
+    training.fixed?.forEach((tier, index) => { if (tier) days[index] = tier; });
   }
   return days.map((day, index) => overrides[offsetDate(start, index)] ?? day);
 }

@@ -2,11 +2,12 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ArrowRight, Calculator, Check, Flame, Pencil, Plus, Repeat2, Scale, Trash2, TrendingDown } from "lucide-react";
-import { readBodyInputs } from "@/features/body/profile";
+import { bodyFatMaxAgeDays, readBodyInputs } from "@/features/body/profile";
 import { useLibrary } from "@/features/library/use-library";
 import { emptyNutrition, nutritionValues, type LibraryItem, type LibraryRow, type NutritionValues } from "@/features/library/model";
 import { SettingsLink, SettingsRows } from "@/features/settings/settings-hub";
 import { errorText } from "@/shared/client";
+import { offsetDate } from "@/shared/dates";
 import { displayNumber } from "@/shared/ui";
 import { NutritionGoalEstimator, type NutritionGoalDraft } from "./nutrition-goal-estimator";
 import { splitCalories } from "./nutrition-planning";
@@ -76,7 +77,8 @@ export function NutritionGoalsSettings({ owner, enabled, readyToEdit, today, tar
   trainingDays?: number;
   onSaveTargets: SaveTargets; onBody: () => void; onWeight?: () => void; onPlanning?: (tool: NutritionPlanner) => void;
 }) {
-  const body = useLibrary(enabled, undefined, true);
+  // The estimate uses the current weight, four weeks of weigh-ins and a body-fat reading no older than 90 days.
+  const body = useLibrary(enabled, undefined, { since: offsetDate(today, -bodyFatMaxAgeDays) });
   const { weightKg } = readBodyInputs(body.rows, today);
   const [values, setValues] = useState<NutritionValues>(targets?.values ?? emptyNutrition);
   const [targetWeight, setTargetWeight] = useState(() => targets?.targetWeightKg === undefined ? "" : String(targets.targetWeightKg));
