@@ -118,6 +118,8 @@ npm run ios:package
 
 `ios:package` 在构建前后核对 `origin/main`、健康同步分支和 iPhone 开发分支，并核对 App 连接的 Cloudflare 提交。产物位于 `outputs/`，包括模拟器 ZIP 和构建清单。iPhone 安装使用 Xcode 签名或 TestFlight。
 
+GitHub Actions 在每个 PR 和推到 `main` 的提交上运行 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml)。macOS 检查依次执行 `npm run test:health-native`、`npm run test:ios-app`、Spotter scheme 的不签名模拟器 Debug 构建，以及对构建出的 `Spotter.app` 运行 `npm run ios:verify-archive`。检查在 `xcode-27` 运行器上进行（2026-12-12 为 Xcode 27.1、Swift 6.4）。当前源码需要 Xcode 27：在 Xcode 26.6（Swift 6.3.3）上，`NativeHeartFileImport.swift` 里的 `NativeHeartFileSamples(window:)` 编译不过。结果显示在 PR 页面和仓库的 Actions 标签页。`ios:source-check` 和 `ios:package` 核对的是打包电脑上的源码基线，仍在打包前本机运行。
+
 `ios:package` 只检查模拟器 Debug 构建。Xcode 执行 Product → Archive 后，上传前运行 `npm run ios:verify-archive`。它默认检查 `~/Library/Developer/Xcode/Archives` 中最新的 Spotter 归档，也可以传入 `.xcarchive` 路径。检查内容包括 `PlugIns/SpotterWidget.appex` 的标识和版本、扩展是否编入 `SpotterWorkoutLiveActivity`、主程序与扩展是否共用 `SpotterTrainingActivityAttributes`、`NSSupportsLiveActivities`，以及 Watch App。构建号与源码不同时会提示。
 
 TestFlight 使用同一 **Spotter** scheme 的 Release 归档，分发目标是 App Store Connect 的 `app.spotter.health` 应用。主 App 的签名描述文件须支持 HealthKit、Sign in with Apple 和 Associated Domains。随 App 一起归档的 `app.spotter.health.watchkitapp` 需要自己的 HealthKit 签名，`app.spotter.health.watchkitapp.widget` 也需要分发签名。Apple Developer 中的 App Group `group.app.spotter.health` 需分配给 iPhone、Watch 和两个小组件的 App ID。原生 Apple 服务端使用 `APPLE_OAUTH_NATIVE_CLIENT_ID=app.spotter.health`。网页的 Apple Services ID 与原生 App ID 在同一 Apple Developer 配置下管理，详情见 [登录配置](cloudflare-login.md)。

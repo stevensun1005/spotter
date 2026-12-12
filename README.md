@@ -76,6 +76,7 @@ npm run dev
 | 改 iPhone 或 Apple Watch | [`ios/`](ios/) 原生源码 · [设计与入口](docs/product-design.md) |
 | 配 AI 或外部工具 | [计划助手](cloudflare/docs/plan-assistant.md) · [AI 教练](cloudflare/docs/ai-coach.md) · [Agent 接入](cloudflare/docs/agent-api.md) |
 | 了解分享与教练机制 | [教练与学员](cloudflare/docs/coaching.md) · [项目约定](AGENTS.md) |
+| 提交前检查和历史记录 | `npm run typecheck`、`npm test`、`npm run build` · [GitHub Actions 检查](.github/workflows/ci.yml) · [变更与发布记录](docs/changelog.md) |
 | 查账号、隐私和数据导出 | [隐私说明](https://spotter-free.couple-ledger-service.workers.dev/privacy) · [使用支持](https://spotter-free.couple-ledger-service.workers.dev/support) |
 
 ```sh
