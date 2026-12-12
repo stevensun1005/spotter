@@ -1,5 +1,6 @@
 import { HttpError } from "@/server/http";
 import { accountName } from "@/features/auth/display-name";
+import { blockedBetween } from "./blocks";
 import { publicName } from "./public-name";
 import { asDate, dateSchema, offsetDate } from "@/shared/dates";
 import { anatomyVariant } from "@/features/body/profile";
@@ -336,7 +337,9 @@ export async function changeFriends(db: D1Database, user: Person, mutation: Frie
     return;
   }
   if (mutation.action === "join") {
-    const validInvite = "code = ? AND owner <> ? AND expires_at > ?";
+    // A code cannot connect two accounts while either one has blocked the other, and it is not consumed.
+    const validInvite = "code = ? AND owner <> ? AND expires_at > ? AND NOT " + blockedBetween("friend_invites.owner", "?");
+    const invited = [mutation.code, user.id, now, user.id, user.id];
     const dietStatus = betaSocialDefaults ? 0 : 1;
     // Accept and consume the code in one D1 transaction, even if two people try it concurrently.
     const [linked] = await db.batch([
@@ -348,11 +351,11 @@ export async function changeFriends(db: D1Database, user: Person, mutation: Frie
         " ON CONFLICT(first_id, second_id) DO UPDATE SET linked = 1, first_name = excluded.first_name, second_name = excluded.second_name, " +
         ["first_training", "second_training", "first_nutrition", "second_nutrition", "first_nutrition_status", "second_nutrition_status"]
           .map((field) => field + " = CASE WHEN friend_links.linked = 0 THEN excluded." + field + " ELSE friend_links." + field + " END").join(", ")
-      ).bind(user.id, user.id, user.id, user.id, user.id, user.name, user.id, user.name, dietStatus, dietStatus, mutation.code, user.id, now),
+      ).bind(user.id, user.id, user.id, user.id, user.id, user.name, user.id, user.name, dietStatus, dietStatus, ...invited),
       db.prepare("DELETE FROM friend_requests AS r WHERE EXISTS (SELECT 1 FROM friend_invites WHERE " + validInvite +
         " AND r.first_id = MIN(owner, ?) AND r.second_id = MAX(owner, ?))")
-        .bind(mutation.code, user.id, now, user.id, user.id),
-      db.prepare("DELETE FROM friend_invites WHERE " + validInvite).bind(mutation.code, user.id, now),
+        .bind(...invited, user.id, user.id),
+      db.prepare("DELETE FROM friend_invites WHERE " + validInvite).bind(...invited),
     ]);
     if (!linked.meta.changes) throw new HttpError(409, "邀请码无效、已使用、已过期或是你自己的。");
     return;

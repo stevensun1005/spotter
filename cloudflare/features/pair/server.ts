@@ -1,6 +1,7 @@
 import { HttpError } from "@/server/http";
 import { asDate } from "@/shared/dates";
 import { accountName } from "@/features/auth/display-name";
+import { blockedBetween } from "@/features/friends/blocks";
 
 type Membership = { connectionId: string; invite: string; creator: string; partnerId: string | null; partnerName: string | null };
 
@@ -19,7 +20,9 @@ export async function joinPair(db: D1Database, owner: string, name: string, invi
   const [joined] = await db.batch([
     db.prepare("INSERT OR IGNORE INTO members (user, room, name) " +
       "SELECT ?, r.id, ? FROM rooms r WHERE r.invite = ? " +
-      "AND (SELECT COUNT(*) FROM members m WHERE m.room = r.id) = 1").bind(owner, name, invite),
+      "AND (SELECT COUNT(*) FROM members m WHERE m.room = r.id) = 1 " +
+      "AND NOT EXISTS (SELECT 1 FROM members waiting WHERE waiting.room = r.id AND " + blockedBetween("waiting.user", "?") + ")")
+      .bind(owner, name, invite, owner, owner),
     db.prepare("DELETE FROM friend_requests AS request WHERE EXISTS (SELECT 1 FROM members joined " +
       "JOIN members partner ON partner.room = joined.room AND partner.user <> joined.user " +
       "JOIN rooms r ON r.id = joined.room WHERE joined.user = ? AND r.invite = ? " +
