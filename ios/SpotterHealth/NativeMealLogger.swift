@@ -534,6 +534,8 @@ struct NativeMealLogger: View {
     @State private var carryDraft: NativeCustomFoodDraft?
     @State private var scannedCode: String?
     @State private var capturedPhoto: Data?
+    /// A label photo held back until this account allows external AI on this phone, or chooses on-device reading.
+    @State private var labelAwaitingConsent: Data?
     @State private var showLibrary = false
     @State private var libraryChoice: PhotosPickerItem?
     @State private var working: String?
@@ -618,6 +620,7 @@ struct NativeMealLogger: View {
             .tint(accent.tint)
             .toolbar(.hidden, for: .navigationBar)
             .overlay { if let working { workingOverlay(working) } }
+            .overlay { if labelAwaitingConsent != nil { labelConsentOverlay } }
             .overlay(alignment: .bottom) { noticeView }
             .nativeGuideLayer(.mealEditor) { dismiss() }
         }
@@ -1232,6 +1235,50 @@ struct NativeMealLogger: View {
         .accessibilityElement(children: .combine)
     }
 
+    /// Asks before a nutrition-label photo leaves the phone. The same consent covers the AI coach on this device.
+    private var labelConsentOverlay: some View {
+        ZStack {
+            Color.black.opacity(0.32).ignoresSafeArea()
+            VStack(alignment: .leading, spacing: 12) {
+                Text("把照片交给 AI 识别？").font(.headline).accessibilityAddTraits(.isHeader)
+                Text("营养表照片会发送给外部 AI 服务，用来读取品名和营养数值。允许后，此账号在这台手机上的 AI 教练和拍照识别都沿用这项授权，可在「设置 → AI 教练」撤销。")
+                    .font(.subheadline).foregroundStyle(SpotterPalette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let policy = URL(string: api.origin + "/privacy#external-ai") {
+                    Link("查看数据处理说明", destination: policy).font(.footnote).buttonStyle(.spotterPress)
+                }
+                Button { decideLabelConsent(allow: true) } label: { Text("允许并识别").frame(maxWidth: .infinity) }
+                    .buttonStyle(.spotterPrimaryControl)
+                    .accessibilityIdentifier("label-consent-allow")
+                Button { decideLabelConsent(allow: false) } label: { Text("只用手机识别").frame(maxWidth: .infinity) }
+                    .buttonStyle(.spotterControl)
+                    .accessibilityIdentifier("label-consent-device")
+                Button { cancelLabelConsent() } label: { Text("取消").frame(maxWidth: .infinity, minHeight: 44) }
+                    .buttonStyle(.spotterPress).foregroundStyle(SpotterPalette.muted)
+            }
+            .padding(18).frame(maxWidth: 420)
+            .background(SpotterPalette.card, in: RoundedRectangle(cornerRadius: 18))
+            .padding(.horizontal, 22)
+        }
+        .accessibilityAddTraits(.isModal)
+    }
+
+    private func decideLabelConsent(allow: Bool) {
+        guard let photo = labelAwaitingConsent else { return }
+        labelAwaitingConsent = nil
+        if allow { NativeCoachConsent.allow(owner: owner) }
+        Task { await recognizeLabel(photo, onDevice: !allow) }
+    }
+
+    private func cancelLabelConsent() {
+        labelAwaitingConsent = nil
+        // Return to the custom-food editor that opened the label camera, as when the camera closes without a photo.
+        if let draft = carryDraft {
+            carryDraft = nil
+            sheet = .custom(draft)
+        }
+    }
+
     // MARK: Sheets and covers
 
     @ViewBuilder private func sheetView(_ item: Sheet) -> some View {
@@ -1461,7 +1508,12 @@ struct NativeMealLogger: View {
         sheet = .custom(draft)
     }
 
-    private func recognizeLabel(_ raw: Data) async {
+    private func recognizeLabel(_ raw: Data, onDevice: Bool = false) async {
+        // The photo is sent to the site's AI only with this account's consent on this phone.
+        guard onDevice || NativeCoachConsent.isAllowed(owner: owner) else {
+            labelAwaitingConsent = raw
+            return
+        }
         working = "正在识别营养表…"
         let carried = carryDraft
         var draft = carried ?? NativeCustomFoodDraft()
@@ -1480,7 +1532,9 @@ struct NativeMealLogger: View {
             let draft: Draft?
             let needs: [String]?
         }
+        struct OnDeviceOnly: Error {}
         do {
+            if onDevice { throw OnDeviceOnly() }
             let data = try await api.spotterSend("/api/food-photo", body: [
                 "expectedOwner": owner, "mode": "label",
                 "image": ["mediaType": "image/jpeg", "base64": jpeg.base64EncodedString()]
@@ -1499,10 +1553,11 @@ struct NativeMealLogger: View {
         } catch {
             let reading = await NativeLabelReader.read(jpeg)
             let based = draft.merge(reading)
+            let source = onDevice ? "未使用 AI，" : "站内识别暂不可用，"
             draft.note = reading.isEmpty
                 ? "暂时无法识别这张营养表，请重新拍摄或手动填写。"
-                : based ? "站内识别暂不可用，已填入手机识别出的数值。请逐项核对，尤其是每份克数。"
-                : "站内识别暂不可用，已按每份填入手机识别出的数值。没有读到每份克数，请填写「每份重量」后保存。"
+                : based ? source + "已填入手机识别出的数值。请逐项核对，尤其是每份克数。"
+                : source + "已按每份填入手机识别出的数值。没有读到每份克数，请填写「每份重量」后保存。"
         }
         sheet = .custom(draft)
     }

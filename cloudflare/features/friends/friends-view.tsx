@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, Clipboard, Dumbbell, Heart, Link, Lock, Pencil, Search, UserRoundPlus, Utensils } from "lucide-react";
 import { Anatomy } from "@/features/exercises/anatomy";
 import { exerciseMuscles } from "@/features/exercises/guidance";
@@ -14,6 +14,7 @@ import type { Friend, FriendDay, FriendFeed as Feed, FriendList, FriendMutation,
 import type { FriendRequest, SocialMutation, SocialPerson, SocialPreferences, SocialState } from "./social-model";
 import { EngagementButton } from "./engagement-panel";
 import { remarkLengthLimit, type ContactRemarks } from "./remarks-client";
+import { BlockedPeople, PersonSafety } from "./safety-panel";
 
 const endpoint = "/api/friends";
 const handleSocialEndpoint = endpoint + "?section=social&includeBuddy=1";
@@ -365,8 +366,9 @@ function FriendFinder({ incoming, outgoing, busy, send, openRequests, mode = "fr
   </>;
 }
 
-function FriendRequests({ state, busy, respond }: {
+function FriendRequests({ state, busy, respond, safety }: {
   state: SocialState; busy: boolean; respond: (id: string, decision: "accept" | "decline" | "cancel") => void;
+  safety?: (item: FriendRequest) => ReactNode;
 }) {
   return <>
     {!state.incoming.length && !state.outgoing.length && <p className="empty-copy">暂无待处理的申请。</p>}
@@ -375,7 +377,7 @@ function FriendRequests({ state, busy, respond }: {
       <p className="muted">接受后，双方可按各自的权限查看共享记录。</p>
       <ul className="friend-people-list">{state.incoming.map((item) => <li className="friend-person-line with-actions" key={item.id}>
         <span className="avatar lime" aria-hidden="true">{avatar(item.name)}</span><span><strong>{item.name}</strong>{item.kind === "buddy" && <small className="muted"> 搭子申请</small>}</span>
-        <div className="friend-dialog-actions"><button className="button outline small" type="button" disabled={busy} onClick={() => respond(item.id, "decline")}>拒绝</button>
+        <div className="friend-dialog-actions">{safety?.(item)}<button className="button outline small" type="button" disabled={busy} onClick={() => respond(item.id, "decline")}>拒绝</button>
           <button className="button primary small" type="button" disabled={busy} onClick={() => respond(item.id, "accept")}>接受</button></div>
       </li>)}</ul>
     </section>}
@@ -424,7 +426,9 @@ export function BuddyFinder({ owner, onConnected }: { owner: string; onConnected
       send={(person) => void update({ action: "request", kind: "buddy", id: person.id }, "搭子申请已发送。")} />
     {pending && (pending.incoming.length > 0 || pending.outgoing.length > 0) && <div id="spotter-buddy-requests" className="feature-stack">
       <FriendRequests state={pending} busy={busy} respond={(id, decision) => void update({ action: "respond", id, decision },
-        decision === "accept" ? "搭子已连接。" : decision === "decline" ? "已拒绝申请。" : "申请已撤回。")} />
+        decision === "accept" ? "搭子已连接。" : decision === "decline" ? "已拒绝申请。" : "申请已撤回。")}
+        safety={(item) => <PersonSafety compact owner={owner} person={{ id: item.personId, name: item.name }} disabled={busy}
+          onBlocked={(message) => { setError(""); setNotice(message); setRefresh((value) => value + 1); }} />} />
     </div>}
     {social.error && <button className="button outline" type="button" onClick={() => setRefresh((value) => value + 1)}>重新读取搭子申请</button>}
     {error && <p className="inline-error" role="alert">{error}</p>}
@@ -633,6 +637,15 @@ export function FriendsView({ enabled, owner, today, initialFriendId, initialDat
     }
   }
 
+  function blocked(message: string) {
+    setRemoveOpen(false);
+    if (active) back();
+    setLoadAttempt((value) => value + 1);
+    onChanged?.();
+    setError("");
+    setStatus(message);
+  }
+
   async function copyInvite(code: string, link: boolean) {
     const url = new URL("/", window.location.origin);
     url.pathname = "/invite/" + code;
@@ -718,6 +731,7 @@ export function FriendsView({ enabled, owner, today, initialFriendId, initialDat
       {!removeOpen && feedback}
       {!friend.buddy && <button className="text-button friend-remove" type="button" disabled={busy}
         onClick={() => { setRemoveOpen(true); setError(""); setStatus(""); }}>移除好友</button>}
+      {owner && <PersonSafety key={friend.id} owner={owner} person={friend} disabled={busy} onBlocked={blocked} />}
       {removeOpen && <Dialog title="移除好友" onClose={() => { if (!busy) setRemoveOpen(false); }}>
         <div className="dialog-body feature-stack"><p>移除后，你和{friend.name}在好友页的分享会停止。</p>{feedback}</div>
         <div className="dialog-footer"><button className="button outline" type="button" disabled={busy} onClick={() => setRemoveOpen(false)}>取消</button>
@@ -750,12 +764,13 @@ export function FriendsView({ enabled, owner, today, initialFriendId, initialDat
         feed.error ? <section className="card padded feature-stack"><p className="inline-error" role="alert">{feed.error}</p>
           <button className="button outline" type="button" onClick={() => setLoadAttempt((value) => value + 1)}>重新读取</button></section> :
           <p className="muted" role="status">正在读取朋友圈…</p>}</>}
-      {tab === "privacy" && privacy}
+      {tab === "privacy" && <>{privacy}{owner && <BlockedPeople owner={owner} />}</>}
     </>}
     {requestsOpen && <Dialog title="新的朋友" onClose={() => { if (!busy) setRequestsOpen(false); }}>
       <div className="dialog-body feature-stack">
         {social.data ? <FriendRequests state={social.data} busy={busy} respond={(id, decision) =>
-          void mutateSocial({ action: "respond", id, decision }, decision === "accept" ? "申请已接受。" : decision === "decline" ? "已拒绝申请。" : "申请已撤回。")} /> :
+          void mutateSocial({ action: "respond", id, decision }, decision === "accept" ? "申请已接受。" : decision === "decline" ? "已拒绝申请。" : "申请已撤回。")}
+          safety={owner ? (item) => <PersonSafety compact owner={owner} person={{ id: item.personId, name: item.name }} disabled={busy} onBlocked={blocked} /> : undefined} /> :
           socialError || <p className="muted" role="status">正在读取好友申请…</p>}
         {feedback}
       </div>

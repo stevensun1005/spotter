@@ -1,5 +1,6 @@
 import { HttpError } from "@/server/http";
 import { accountName } from "@/features/auth/display-name";
+import { blockedBetween } from "@/features/friends/blocks";
 import { offsetDate } from "@/shared/dates";
 import { planSchema, type Plan } from "@/features/plans/model";
 import { resolvePlanTemplate, withoutTemplateLink } from "@/features/plans/template-link";
@@ -205,8 +206,8 @@ export async function changeCoaching(db: D1Database, actor: CoachingActor, input
     const id = crypto.randomUUID();
     const nonce = crypto.randomUUID();
     const results = await db.batch([
-      db.prepare("UPDATE coaching_invites SET claimed_by=?,claimed_at=?,claim_nonce=? WHERE code_hash=? AND claimed_by IS NULL AND expires_at>? AND coach_id != ? AND NOT EXISTS (SELECT 1 FROM coaching_links WHERE coach_id=? AND student_id=? AND ended_at IS NULL)")
-        .bind(actor.id, now, nonce, invite.code_hash, now, actor.id, invite.coach_id, actor.id),
+      db.prepare("UPDATE coaching_invites SET claimed_by=?,claimed_at=?,claim_nonce=? WHERE code_hash=? AND claimed_by IS NULL AND expires_at>? AND coach_id != ? AND NOT EXISTS (SELECT 1 FROM coaching_links WHERE coach_id=? AND student_id=? AND ended_at IS NULL) AND NOT " + blockedBetween("coaching_invites.coach_id", "?"))
+        .bind(actor.id, now, nonce, invite.code_hash, now, actor.id, invite.coach_id, actor.id, actor.id, actor.id),
       db.prepare("INSERT INTO coaching_links (id,coach_id,coach_name,student_id,student_name,share_details,created_at) SELECT ?,coach_id,coach_name,?,?,?,? FROM coaching_invites WHERE code_hash=? AND claim_nonce=?")
         .bind(id, actor.id, actor.name, Number(input.shareDetails), now, invite.code_hash, nonce),
     ]);

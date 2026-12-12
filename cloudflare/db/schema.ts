@@ -326,6 +326,35 @@ export const socialRemarks = sqliteTable("social_remarks", {
   check("social_remark_length", sql`length(${table.remark}) BETWEEN 1 AND 40`),
 ]);
 
+export const socialBlocks = sqliteTable("social_blocks", {
+  owner: text().notNull().references(() => spotterAccessAccounts.id, { onDelete: "cascade" }),
+  blocked: text().notNull().references(() => spotterAccessAccounts.id, { onDelete: "cascade" }),
+  createdAt: text("created_at").notNull(),
+}, (table) => [
+  primaryKey({ columns: [table.owner, table.blocked] }),
+  index("social_blocks_blocked").on(table.blocked),
+  check("social_block_distinct_people", sql`${table.owner} <> ${table.blocked}`),
+]);
+
+export const socialReports = sqliteTable("social_reports", {
+  id: text().primaryKey().notNull(),
+  reporter: text().notNull().references(() => spotterAccessAccounts.id, { onDelete: "cascade" }),
+  reported: text().notNull().references(() => spotterAccessAccounts.id, { onDelete: "cascade" }),
+  reportedName: text("reported_name").notNull(),
+  reason: text({ enum: ["harassment", "inappropriate", "impersonation", "spam", "other"] }).notNull(),
+  details: text().notNull().default(""),
+  createdAt: text("created_at").notNull(),
+  resolvedAt: text("resolved_at"),
+  resolution: text(),
+}, (table) => [
+  uniqueIndex("social_reports_open").on(table.reporter, table.reported).where(sql`${table.resolvedAt} IS NULL`),
+  index("social_reports_reported").on(table.reported),
+  index("social_reports_pending").on(table.resolvedAt, table.createdAt),
+  check("social_report_reason", sql`${table.reason} IN ('harassment', 'inappropriate', 'impersonation', 'spam', 'other')`),
+  check("social_report_distinct_people", sql`${table.reporter} <> ${table.reported}`),
+  check("social_report_details_length", sql`length(${table.details}) <= 300`),
+]);
+
 export const spotterAccountAvatars = sqliteTable("spotter_account_avatars", {
   owner: text().primaryKey().notNull().references(() => spotterAccessAccounts.id, { onDelete: "cascade" }),
   image: text().notNull(),

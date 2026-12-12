@@ -4,8 +4,10 @@ import { parseHandleQuery } from "@/features/auth/profile";
 import { readAccountProfile } from "@/features/auth/profile-server";
 import { buddyRequests, canPair, respondBuddyRequest, sendBuddyRequest } from "@/features/pair/buddy-requests";
 import type { Person } from "@/shared/state";
+import { blockedBetween } from "./blocks";
 import { discoverablePerson } from "./discovery";
 import { publicName, searchName } from "./public-name";
+import { requireNotBlockedByOwner } from "./safety-server";
 import { defaultSocialPreferences, type FriendRequest, type PeopleSearchMode, type SocialMutation, type SocialPerson,
   type SocialPreferences, type SocialState } from "./social-model";
 
@@ -74,7 +76,8 @@ export async function searchPeople(db: D1Database, owner: string, raw: string, m
       "h.username || '#' || h.tag AS handle FROM spotter_account_handles h " +
       "JOIN spotter_access_accounts a ON a.id = h.owner LEFT JOIN friend_profiles p ON p.owner = h.owner CROSS JOIN viewer v " +
       "WHERE h.owner <> v.id AND COALESCE(p.discoverable, 1) = 1 AND h.username = ? " +
-      "AND (? IS NULL OR h.tag = ?) AND " + available + " ORDER BY h.tag LIMIT 20"
+      "AND (? IS NULL OR h.tag = ?) AND " + available + " AND NOT " + blockedBetween("v.id", "h.owner") +
+      " ORDER BY h.tag LIMIT 20"
     ).bind(owner, match.username, match.tag ?? null, match.tag ?? null).all<SocialPerson>();
     return results.map((person) => ({ ...person, name: publicName(person.name) }));
   }
@@ -84,7 +87,7 @@ export async function searchPeople(db: D1Database, owner: string, raw: string, m
     "WITH viewer(id) AS (VALUES (?)) " +
     "SELECT p.owner AS id, " + accountName("p.owner", "p.name") + " AS name FROM friend_profiles p CROSS JOIN viewer v " +
     "WHERE p.owner <> v.id AND p.discoverable = 1 AND instr(p.search_name, ?) > 0 AND NOT " +
-    connected("MIN(v.id, p.owner)", "MAX(v.id, p.owner)") +
+    connected("MIN(v.id, p.owner)", "MAX(v.id, p.owner)") + " AND NOT " + blockedBetween("v.id", "p.owner") +
     " ORDER BY CASE WHEN p.search_name = ? THEN 0 WHEN instr(p.search_name, ?) = 1 THEN 1 ELSE 2 END, p.search_name, p.owner LIMIT 20"
   ).bind(owner, query, query, query).all<SocialPerson>();
   return results;
@@ -111,6 +114,7 @@ export async function changeSocial(db: D1Database, user: Person, mutation: Socia
   }
 
   if (mutation.action === "request") {
+    await requireNotBlockedByOwner(db, user.id, mutation.id);
     if (mutation.kind === "buddy") {
       await readAccountProfile(db, user.id);
       return sendBuddyRequest(db, user, mutation.id, betaSocialDefaults ? mutation.shareNutrition : undefined);
@@ -122,9 +126,9 @@ export async function changeSocial(db: D1Database, user: Person, mutation: Socia
       db.prepare(
         "INSERT INTO friend_requests (first_id, second_id, id, sender, receiver, sender_name, receiver_name, created_at) " +
         "SELECT ?, ?, ?, ?, p.id, ?, ?, ? FROM (" + discoverablePerson + ") p WHERE NOT " +
-        connected("?", "?") + " ON CONFLICT(first_id, second_id) DO NOTHING"
+        connected("?", "?") + " AND NOT " + blockedBetween("?", "?") + " ON CONFLICT(first_id, second_id) DO NOTHING"
       ).bind(first, second, crypto.randomUUID(), user.id, name, publicName(target?.name ?? ""), new Date().toISOString(),
-        mutation.id, mutation.id, first, second, first, second),
+        mutation.id, mutation.id, first, second, first, second, first, second, first, second),
       db.prepare("SELECT 1 AS existing WHERE " + connected("?", "?") +
         " OR EXISTS (SELECT 1 FROM friend_requests WHERE first_id = ? AND second_id = ?)").bind(first, second, first, second, first, second),
     ]);

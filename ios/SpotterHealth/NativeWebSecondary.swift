@@ -3951,6 +3951,8 @@ struct NativeFriends: View {
     @State private var showNotifications = false
     @State private var inboxSelection: NativeSocialNotification?
     @State private var notificationDestination: FriendDestination?
+    @State private var blockTarget: NativeSocialSafetyTarget?
+    @State private var reportTarget: NativeSocialSafetyTarget?
 
     private enum Dialog: String, Identifiable {
         case invite = "添加好友", requests = "新的朋友", cheers = "收到的加油"
@@ -4006,7 +4008,9 @@ struct NativeFriends: View {
                 switch page {
                 case .contacts: contacts
                 case .feed: feedContent
-                case .privacy: privacy
+                case .privacy:
+                    privacy
+                    blockListLink
                 }
             }.secondaryPage()
         }
@@ -4081,6 +4085,13 @@ struct NativeFriends: View {
                     .toolbar {
                         ToolbarItem(placement: .confirmationAction) { Button("完成") { closeDialog() }.buttonStyle(.spotterPress).disabled(busy) }
                     }
+            }
+            .nativeSocialSafety(api: api, owner: owner, block: $blockTarget, report: $reportTarget) { person in
+                results = results?.filter { $0.id != person.id }
+                invalidateFeed()
+                await load()
+                await refreshPlans()
+                report("已拉黑\(person.name)。")
             }
             .task {
                 if item == .cheers { await loadEngagement() }
@@ -4484,6 +4495,17 @@ struct NativeFriends: View {
         }.padding(12).frame(maxWidth: .infinity, alignment: .leading).secondaryCard()
     }
 
+    private var blockListLink: some View {
+        NavigationLink {
+            NativeSocialBlockList(api: api, owner: owner) { await load() }
+        } label: {
+            SecondaryRow(title: "黑名单", detail: "查看和解除已拉黑的人", icon: "hand.raised", color: secondaryLilac)
+                .secondaryCard()
+        }
+        .buttonStyle(.spotterPress)
+        .accessibilityIdentifier("friends-block-list")
+    }
+
     private func privacySwitch(_ title: String, detail: String, value: Bool, key: WritableKeyPath<SecondarySocial.Preferences, Bool>) -> some View {
         SecondaryToggle(title: title, detail: detail, value: Binding(get: { value }, set: { next in
             guard var preferences = social?.preferences else { return }
@@ -4562,6 +4584,7 @@ struct NativeFriends: View {
                             if received { open(.requests) }
                             else { sendConnectionRequest(to: result) }
                         }.buttonStyle(SecondaryButtonStyle()).disabled(busy || waiting || guide?.step == .buddySearch)
+                        if guide?.step != .buddySearch { safetyMenu(NativeSocialSafetyTarget(id: result.id, name: result.name)) }
                     }.padding(.vertical, 5)
                 }
             }
@@ -4633,6 +4656,7 @@ struct NativeFriends: View {
                                 if incoming { acceptRequestButton(request) }
                                 requestButton(incoming ? "拒绝" : "撤回", request: request, decision: incoming ? "decline" : "cancel",
                                               confirmation: incoming ? "已拒绝申请。" : "申请已撤回。")
+                                if incoming { safetyMenu(NativeSocialSafetyTarget(id: request.personId, name: request.name)) }
                             }
                         }
                     }
@@ -4669,6 +4693,19 @@ struct NativeFriends: View {
     private func buddyNutritionChoice(_ value: Binding<Bool>) -> some View {
         SecondaryToggle(title: "共享我的饮食记录和详情", detail: "搭子可以看见餐次、食物、克数和营养。日后可在搭子资料里关闭。", value: value)
             .disabled(busy)
+    }
+
+    /// 举报 and 拉黑 for someone who is not a contact yet: a search result or the sender of a request.
+    private func safetyMenu(_ person: NativeSocialSafetyTarget) -> some View {
+        Menu {
+            NativeSocialSafetyMenuItems(report: { reportTarget = person }, block: { blockTarget = person })
+        } label: {
+            Image(systemName: "ellipsis").font(.subheadline.weight(.semibold)).foregroundStyle(SpotterPalette.muted)
+                .frame(width: 32, height: 44).contentShape(Rectangle())
+        }
+        .accessibilityLabel("举报或拉黑\(person.name)")
+        .accessibilityIdentifier("person-safety-\(person.id)")
+        .disabled(busy)
     }
 
     private func requestButton(_ title: String, request: SecondarySocial.Request, decision: String, confirmation: String) -> some View {
@@ -5056,6 +5093,8 @@ private struct SecondaryFriendDetail: View {
     @State private var saved: SecondaryFriend.Sharing?
     @State private var busy = false
     @State private var showRemove = false
+    @State private var blockTarget: NativeSocialSafetyTarget?
+    @State private var reportTarget: NativeSocialSafetyTarget?
     @State private var showDatePicker = false
     @State private var showRemarkEditor = false
     @State private var showAppointments = false
@@ -5069,6 +5108,7 @@ private struct SecondaryFriendDetail: View {
     private static let firstDay = SecondaryDate.parse("1900-01-01") ?? .distantPast
     private var remark: String? { remarks.remark(for: friend.id) }
     private var displayName: String { remark ?? friend.name }
+    private var safetyTarget: NativeSocialSafetyTarget { NativeSocialSafetyTarget(id: friend.id, name: displayName) }
 
     private struct Record: Decodable {
         let restricted: Bool?
@@ -5111,20 +5151,27 @@ private struct SecondaryFriendDetail: View {
         }.background(SpotterPalette.background)
             .navigationTitle(friend.buddy ? "训练搭子" : "好友").navigationBarTitleDisplayMode(.inline).toolbar(.visible, for: .navigationBar)
             .toolbar {
-                if !friend.buddy {
-                    ToolbarItem(placement: .primaryAction) {
-                        SpotterMenu {
+                ToolbarItem(placement: .primaryAction) {
+                    SpotterMenu {
+                        if !friend.buddy {
                             Button("删除好友", systemImage: "person.crop.circle.badge.minus", role: .destructive) {
                                 showRemove = true
                             }
-                        } label: {
-                            Image(systemName: "ellipsis").font(.subheadline.weight(.semibold))
                         }
-                        .accessibilityLabel("好友选项")
-                        .accessibilityIdentifier("friend-options")
-                        .disabled(busy)
+                        NativeSocialSafetyMenuItems(report: { reportTarget = safetyTarget }, block: { blockTarget = safetyTarget })
+                    } label: {
+                        Image(systemName: "ellipsis").font(.subheadline.weight(.semibold))
                     }
+                    .accessibilityLabel(friend.buddy ? "搭子选项" : "好友选项")
+                    .accessibilityIdentifier("friend-options")
+                    .disabled(busy)
                 }
+            }
+            .nativeSocialSafety(api: api, owner: owner, block: $blockTarget, report: $reportTarget) { _ in
+                avatars.forgetPeer(friend.id)
+                remarks.forget(friend.id)
+                await changed()
+                dismiss()
             }
             .task(id: "\(spotterDay(date)):\(loadRevision)") { await load() }
             .sheet(isPresented: $showDatePicker) {

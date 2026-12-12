@@ -473,3 +473,317 @@ struct NativeSocialNotificationBanner: View {
         .shadow(color: .black.opacity(0.12), radius: 9, y: 3)
     }
 }
+
+// MARK: - 拉黑与举报
+
+struct NativeSocialSafetyTarget: Identifiable, Equatable {
+    let id: String
+    let name: String
+}
+
+enum NativeSocialSafety {
+    struct Blocked: Decodable, Identifiable {
+        let id: String
+        let name: String
+        let blockedAt: String
+
+        var dateLabel: String? {
+            let precise = ISO8601DateFormatter()
+            precise.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            guard let date = precise.date(from: blockedAt) ?? ISO8601DateFormatter().date(from: blockedAt) else { return nil }
+            return "拉黑于 " + date.formatted(date: .abbreviated, time: .omitted)
+        }
+    }
+
+    struct BlockList: Decodable {
+        let blocked: [Blocked]
+    }
+
+    enum Reason: String, CaseIterable, Identifiable {
+        case harassment, inappropriate, impersonation, spam, other
+
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .harassment: return "骚扰或辱骂"
+            case .inappropriate: return "不当的昵称、头像或记录内容"
+            case .impersonation: return "冒充他人"
+            case .spam: return "垃圾信息或广告"
+            case .other: return "其他"
+            }
+        }
+    }
+
+    static let detailsLimit = 300
+    static let blockedPath = "/api/friends?section=blocked"
+    static let blockMessage = "拉黑后，你们的好友、搭子和教练关系会解除，互相搜不到对方，也无法再发送申请或查看记录。对方不会收到通知。可在「好友 → 权限设置 → 黑名单」解除。"
+
+    @MainActor
+    @discardableResult
+    static func send(_ body: [String: Any], api: NativeAPI, owner: String) async throws -> BlockList {
+        var request = body
+        request["expectedOwner"] = owner
+        let json = try JSONSerialization.data(withJSONObject: request)
+        let data = try await api.request("/api/friends", method: "POST", json: json, for: owner)
+        return try JSONDecoder().decode(BlockList.self, from: data)
+    }
+}
+
+/// The two entries every 「⋯」 menu about another person offers.
+struct NativeSocialSafetyMenuItems: View {
+    let report: () -> Void
+    let block: () -> Void
+
+    var body: some View {
+        Button("举报", systemImage: "exclamationmark.bubble", action: report)
+        Button("拉黑", systemImage: "hand.raised", role: .destructive, action: block)
+    }
+}
+
+/// Confirms a block, presents the report form, and tells the host once a block has taken effect.
+@MainActor
+private struct NativeSocialSafetyFlow: ViewModifier {
+    let api: NativeAPI
+    let owner: String
+    @Binding var blockTarget: NativeSocialSafetyTarget?
+    @Binding var reportTarget: NativeSocialSafetyTarget?
+    let blocked: @MainActor (NativeSocialSafetyTarget) async -> Void
+
+    @State private var problem: String?
+    @State private var blockedByReport: NativeSocialSafetyTarget?
+
+    func body(content: Content) -> some View {
+        content
+            .confirmationDialog("拉黑\(blockTarget?.name ?? "对方")？", isPresented: Binding(
+                get: { blockTarget != nil }, set: { if !$0 { blockTarget = nil } }
+            ), titleVisibility: .visible, presenting: blockTarget) { target in
+                Button("确认拉黑", role: .destructive) { Task { await block(target) } }
+                Button("取消", role: .cancel) {}
+            } message: { _ in
+                Text(NativeSocialSafety.blockMessage)
+            }
+            .alert("暂时无法拉黑", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
+                Button("好", role: .cancel) {}
+            } message: {
+                Text(problem ?? "")
+            }
+            .sheet(item: $reportTarget, onDismiss: {
+                guard let target = blockedByReport else { return }
+                blockedByReport = nil
+                Task { await blocked(target) }
+            }) { target in
+                NativeSocialReportSheet(api: api, owner: owner, target: target) { blockedByReport = target }
+            }
+    }
+
+    private func block(_ target: NativeSocialSafetyTarget) async {
+        do {
+            try await NativeSocialSafety.send(["action": "block", "id": target.id], api: api, owner: owner)
+            await blocked(target)
+        } catch is CancellationError {
+        } catch { problem = error.localizedDescription }
+    }
+}
+
+extension View {
+    /// Attach inside the presentation that shows the 「⋯」 menu, so the dialog and the form appear above it.
+    @MainActor
+    func nativeSocialSafety(api: NativeAPI, owner: String, block: Binding<NativeSocialSafetyTarget?>,
+                            report: Binding<NativeSocialSafetyTarget?>,
+                            blocked: @escaping @MainActor (NativeSocialSafetyTarget) async -> Void) -> some View {
+        modifier(NativeSocialSafetyFlow(api: api, owner: owner, blockTarget: block, reportTarget: report, blocked: blocked))
+    }
+}
+
+@MainActor
+struct NativeSocialReportSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let api: NativeAPI
+    let owner: String
+    let target: NativeSocialSafetyTarget
+    let blocked: @MainActor () -> Void
+
+    @State private var reason: NativeSocialSafety.Reason?
+    @State private var details = ""
+    @State private var alsoBlock = true
+    @State private var busy = false
+    @State private var problem: String?
+    @State private var submitted = false
+
+    private var cleanDetails: String { details.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var validLength: Bool { cleanDetails.unicodeScalars.count <= NativeSocialSafety.detailsLimit }
+    private var canSubmit: Bool { !busy && reason != nil && validLength }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    if submitted { confirmation } else { form }
+                }.padding(16)
+            }
+            .background(SpotterPalette.background.ignoresSafeArea())
+            .foregroundStyle(SpotterPalette.ink)
+            .navigationTitle(submitted ? "举报已提交" : "举报\(target.name)")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    if !submitted { Button("取消") { dismiss() }.disabled(busy) }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    if submitted {
+                        Button("完成") { dismiss() }
+                    } else {
+                        Button(busy ? "提交中" : "提交") { Task { await submit() } }.disabled(!canSubmit)
+                    }
+                }
+            }
+        }
+        .presentationDetents([.large])
+        .presentationDragIndicator(.visible)
+        .interactiveDismissDisabled(busy)
+    }
+
+    @ViewBuilder private var form: some View {
+        Text("举报原因").font(.subheadline.weight(.semibold))
+        VStack(spacing: 0) {
+            ForEach(NativeSocialSafety.Reason.allCases) { option in
+                if option != NativeSocialSafety.Reason.allCases.first { Divider().padding(.horizontal, 12) }
+                Button { reason = option } label: {
+                    HStack(spacing: 10) {
+                        Text(option.title).font(.subheadline).frame(maxWidth: .infinity, alignment: .leading)
+                        Image(systemName: reason == option ? "checkmark.circle.fill" : "circle")
+                            .foregroundStyle(reason == option ? SpotterPalette.accent : SpotterPalette.muted)
+                            .accessibilityHidden(true)
+                    }
+                    .padding(.horizontal, 12).frame(minHeight: 46).contentShape(Rectangle())
+                }
+                .buttonStyle(.spotterPress)
+                .accessibilityAddTraits(reason == option ? .isSelected : [])
+                .accessibilityIdentifier("report-reason-\(option.rawValue)")
+            }
+        }.spotterCard(radius: 12)
+        TextField("补充说明（选填）", text: $details, axis: .vertical)
+            .lineLimit(3...6).textFieldStyle(.roundedBorder).disabled(busy)
+            .accessibilityIdentifier("report-details")
+        HStack(alignment: .top, spacing: 6) {
+            Text("请写清发生了什么。不要填写密码、访问码等敏感信息。")
+            Spacer(minLength: 4)
+            Text("\(cleanDetails.unicodeScalars.count)/\(NativeSocialSafety.detailsLimit)").monospacedDigit()
+                .foregroundStyle(validLength ? SpotterPalette.muted : .red)
+        }.font(.footnote).foregroundStyle(SpotterPalette.muted)
+        Toggle(isOn: $alsoBlock) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("同时拉黑对方").font(.subheadline.weight(.semibold))
+                Text("解除你们的关系，对方无法再联系你或查看你的记录。").font(.caption).foregroundStyle(SpotterPalette.muted)
+            }
+        }
+        .tint(SpotterPalette.accent).padding(12).spotterCard(radius: 12).disabled(busy)
+        if let problem {
+            Text(problem).font(.footnote).foregroundStyle(.red).frame(maxWidth: .infinity, alignment: .leading)
+        }
+        Text("举报会交给训练搭子团队核实处理。对方不会知道是谁举报的。")
+            .font(.footnote).foregroundStyle(SpotterPalette.muted)
+    }
+
+    @ViewBuilder private var confirmation: some View {
+        Label("我们已收到对\(target.name)的举报", systemImage: "checkmark.circle.fill")
+            .font(.headline).foregroundStyle(SpotterPalette.ink)
+        Text(alsoBlock ? "会尽快核实处理。你已拉黑对方，可在「好友 → 权限设置 → 黑名单」解除。"
+             : "会尽快核实处理。需要时可在对方资料或申请旁的「⋯」里拉黑。")
+            .font(.subheadline).foregroundStyle(SpotterPalette.muted)
+        Button { dismiss() } label: { Text("完成").frame(maxWidth: .infinity) }
+            .buttonStyle(.spotterPrimaryControl)
+    }
+
+    private func submit() async {
+        guard canSubmit, let reason else { return }
+        busy = true
+        problem = nil
+        defer { busy = false }
+        do {
+            try await NativeSocialSafety.send([
+                "action": "report", "id": target.id, "reason": reason.rawValue, "details": cleanDetails, "block": alsoBlock
+            ], api: api, owner: owner)
+            if alsoBlock { blocked() }
+            submitted = true
+        } catch is CancellationError {
+        } catch { problem = error.localizedDescription }
+    }
+}
+
+/// 好友 → 权限设置 → 黑名单
+@MainActor
+struct NativeSocialBlockList: View {
+    let api: NativeAPI
+    let owner: String
+    let changed: @MainActor () async -> Void
+
+    @State private var people: [NativeSocialSafety.Blocked]?
+    @State private var problem: String?
+    @State private var busy = false
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("被拉黑的人搜不到你，无法向你发送好友或搭子申请，也看不到你的记录。解除拉黑不会恢复原来的好友关系，需要重新添加。")
+                    .font(.footnote).foregroundStyle(SpotterPalette.muted)
+                if let problem {
+                    Text(problem).font(.footnote).foregroundStyle(.red).frame(maxWidth: .infinity, alignment: .leading)
+                }
+                if let people {
+                    if people.isEmpty {
+                        Label("黑名单是空的", systemImage: "hand.raised.slash")
+                            .font(.subheadline).foregroundStyle(SpotterPalette.muted)
+                            .frame(maxWidth: .infinity, minHeight: 84)
+                    }
+                    ForEach(people) { person in
+                        HStack(spacing: 10) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(person.name).font(.subheadline.weight(.semibold))
+                                if let label = person.dateLabel {
+                                    Text(label).font(.caption).foregroundStyle(SpotterPalette.muted)
+                                }
+                            }.frame(maxWidth: .infinity, alignment: .leading)
+                            Button("解除拉黑") { Task { await unblock(person) } }
+                                .buttonStyle(.spotterControl).disabled(busy)
+                                .accessibilityIdentifier("unblock-\(person.id)")
+                        }
+                        .padding(12).frame(minHeight: 58).spotterCard(radius: 12)
+                    }
+                } else if problem == nil {
+                    ProgressView("正在读取黑名单…").frame(maxWidth: .infinity, minHeight: 84)
+                } else {
+                    Button("重新读取") { Task { await load() } }.buttonStyle(.spotterControl)
+                }
+            }
+            .frame(maxWidth: 620, alignment: .leading).padding(16).frame(maxWidth: .infinity)
+        }
+        .background(SpotterPalette.background.ignoresSafeArea())
+        .foregroundStyle(SpotterPalette.ink)
+        .navigationTitle("黑名单").navigationBarTitleDisplayMode(.inline).toolbar(.visible, for: .navigationBar)
+        .task { await load() }
+        .refreshable { await load() }
+    }
+
+    private func load() async {
+        do {
+            let data = try await api.request(NativeSocialSafety.blockedPath, method: "GET", json: nil, for: owner)
+            people = try JSONDecoder().decode(NativeSocialSafety.BlockList.self, from: data).blocked
+            problem = nil
+        } catch is CancellationError {
+        } catch let reason as URLError where reason.code == .cancelled {
+        } catch { problem = error.localizedDescription }
+    }
+
+    private func unblock(_ person: NativeSocialSafety.Blocked) async {
+        guard !busy else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            people = try await NativeSocialSafety.send(["action": "unblock", "id": person.id], api: api, owner: owner).blocked
+            problem = nil
+            await changed()
+        } catch is CancellationError {
+        } catch { problem = error.localizedDescription }
+    }
+}
