@@ -15,6 +15,8 @@ export const cutStagesSchema = z.array(z.object({ date: dateSchema, calories: z.
   .max(8).refine((stages) => new Set(stages.map(({ date }) => date)).size === stages.length);
 
 export const nutritionPlanningItem = z.object({ kind: z.literal("nutrition-plan"), carbCycle: carbCycleSchema.optional(), cut: cutStagesSchema.optional() });
+// The automatic tier a day had when it ended. The server writes it once, and later plan changes do not re-rank it.
+export const carbDayItem = z.object({ kind: z.literal("carb-day"), id: dateSchema, tier: z.enum(carbDays) });
 export const nutritionEnergyItem = z.object({
   kind: z.literal("nutrition-energy"), id: dateSchema,
   workouts: z.array(z.object({ id: z.string().uuid(), calories: z.number().min(1).max(5000) })).max(50)
@@ -26,4 +28,5 @@ export type NutritionEnergyItem = z.infer<typeof nutritionEnergyItem>;
 export type CarbCycle = z.infer<typeof carbCycleSchema>;
 export type CarbDay = typeof carbDays[number];
 
-export type CarbTrainingWeek = { start: string; minutes: number[] };
+/** Training minutes for one Monday-to-Sunday week. `fixed` holds the settled tier of days that have ended. */
+export type CarbTrainingWeek = { start: string; minutes: number[]; fixed?: (CarbDay | null)[] };

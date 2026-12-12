@@ -5,8 +5,10 @@ import { libraryDay, libraryKey } from "@/features/data/model";
 import { nextRevision } from "@/features/plans/schedule";
 import { withoutTemplateLink } from "@/features/plans/template-link";
 import { freezeTemplatePlans, type TemplateWriteGuard } from "@/features/plans/template-server";
-import { offsetDate, weekdayIndex } from "@/shared/dates";
-import type { CarbTrainingWeek } from "@/features/nutrition/nutrition-planning-schema";
+import { asDate, offsetDate, weekdayIndex } from "@/shared/dates";
+import { carbDayItem, type CarbDay, type CarbTrainingWeek } from "@/features/nutrition/nutrition-planning-schema";
+import { carbScheduleForWeek } from "@/features/nutrition/nutrition-planning";
+import { validTimeZone } from "@/features/pair/server";
 import type { RecentMealFood } from "@/features/nutrition/recent-foods";
 
 function database() {
@@ -14,10 +16,24 @@ function database() {
   return env.DB;
 }
 
-export async function readLibrary(owner: string, day?: string, body = false): Promise<LibraryRow[]> {
+// Each branch names one kind, so D1 walks the (owner, kind, day) index and skips meals outside the dates asked for.
+function bodyStatement(db: D1Database, owner: string, since?: string) {
+  const select = "SELECT payload, updated, day FROM personal_library WHERE owner = ? AND kind = ";
+  const reading = "'nutrition' AND json_extract(payload, '$.entry.type') ";
+  const rows = (branches: string[]) => "SELECT payload, updated FROM (" + [select + "'body-profile'", ...branches].join(" UNION ALL ") +
+    ") ORDER BY day ASC, updated DESC";
+  if (!since) return db.prepare(rows([select + reading + "IN ('weight','measurement')"])).bind(owner, owner);
+  // The newest weigh-in day before `since` comes along, so the current weight is known even if it is older.
+  return db.prepare(rows([
+    select + reading + "IN ('weight','measurement') AND day >= ?",
+    select + reading + "= 'weight' AND day = (SELECT day FROM personal_library WHERE owner = ? AND kind = " + reading +
+      "= 'weight' AND day < ? ORDER BY day DESC LIMIT 1)",
+  ])).bind(owner, owner, since, owner, owner, since);
+}
+
+export async function readLibrary(owner: string, day?: string, body = false, since?: string): Promise<LibraryRow[]> {
   const db = database();
-  const statement = body
-    ? db.prepare("SELECT payload, updated FROM personal_library WHERE owner = ? AND (kind = 'body-profile' OR (kind = 'nutrition' AND json_extract(payload, '$.entry.type') IN ('weight','measurement'))) ORDER BY day ASC, updated DESC").bind(owner)
+  const statement = body ? bodyStatement(db, owner, since)
     : day
     ? db.prepare("SELECT payload, updated FROM personal_library WHERE owner = ? AND (kind IN ('targets', 'food', 'food-portions', 'nutrition-plan') " +
       "OR (kind IN ('nutrition', 'nutrition-energy') AND day = ?)) ORDER BY updated DESC").bind(owner, day)
@@ -26,20 +42,80 @@ export async function readLibrary(owner: string, day?: string, body = false): Pr
   return results.map(({ payload, updated }) => ({ ...JSON.parse(payload) as LibraryItem, updated }));
 }
 
-export async function readCarbTraining(owner: string, day: string): Promise<CarbTrainingWeek> {
+/**
+ * The earliest day that can still be in progress for the caller. Cloudflare supplies the time zone of the request.
+ * Without one, a day counts as ended only once it is over everywhere (UTC-12).
+ */
+export function firstOpenDay(request: Request, now = Date.now()) {
+  const zone = (request as Request & { cf?: { timezone?: unknown } }).cf?.timezone;
+  return typeof zone === "string" && zone.length <= 64 && validTimeZone(zone) ? asDate(now, zone) : asDate(now - 12 * 3_600_000, "UTC");
+}
+
+const usableMinutes = "CASE WHEN typeof(duration) IN ('integer', 'real') AND duration > 0 THEN MIN(360, ROUND(duration)) ELSE 45 END";
+// Planned minutes come from the owner's plans, using the linked template's current duration. Done minutes come from
+// every check-in, including template, free and cardio workouts. A plan that was completed on another day counts
+// only where it was done. Each day takes the larger of the two totals, and a plan or check-in without a duration
+// counts as 45. The account's plans and check-ins are read once and reused for all three parts.
+const carbMinutes =
+  "WITH items AS MATERIALIZED (SELECT id, kind, json_extract(payload, '$.date') AS day, json_extract(payload, '$.planId') AS plan, " +
+  "json_extract(payload, '$.templateId') AS template, json_extract(payload, '$.minutes') AS minutes, " +
+  "json_extract(payload, '$.plan.minutes') AS planned FROM entries WHERE owner = ? AND kind IN ('plan', 'log')), " +
+  "calendar AS (SELECT e.day, 0 AS done, " +
+  "CASE WHEN t.id IS NULL THEN e.minutes ELSE json_extract(t.payload, '$.plan.minutes') END AS duration " +
+  "FROM items e LEFT JOIN personal_library t ON t.owner = ? AND t.kind = 'template' AND t.id = e.template " +
+  "WHERE e.kind = 'plan' AND e.day BETWEEN ? AND ? " +
+  "AND NOT EXISTS (SELECT 1 FROM items log WHERE log.kind = 'log' AND log.plan = e.id AND log.day <> e.day) " +
+  "UNION ALL SELECT day, 1, CASE WHEN typeof(minutes) IN ('integer', 'real') AND minutes > 0 THEN minutes ELSE planned END " +
+  "FROM items WHERE kind = 'log' AND day BETWEEN ? AND ?) " +
+  "SELECT day, MIN(360, MAX(SUM(CASE WHEN done = 0 THEN " + usableMinutes + " ELSE 0 END), " +
+  "SUM(CASE WHEN done = 1 THEN " + usableMinutes + " ELSE 0 END))) AS minutes FROM calendar GROUP BY day";
+
+/**
+ * Training minutes for the week of `day`, with the settled tiers of its past days.
+ * With `settle`, days before `settle.before` that have no stored tier yet are stored now, from the automatic ranking.
+ */
+export async function readCarbTraining(owner: string, day: string,
+  settle?: { rows: readonly LibraryRow[]; before: string }): Promise<CarbTrainingWeek> {
   const start = offsetDate(day, -weekdayIndex(day));
-  const { results } = await database().prepare(
-    "WITH calendar AS (SELECT json_extract(e.payload, '$.date') AS day, " +
-    "CASE WHEN t.id IS NULL THEN json_extract(e.payload, '$.minutes') ELSE json_extract(t.payload, '$.plan.minutes') END AS duration " +
-    "FROM entries e LEFT JOIN personal_library t ON t.owner = e.owner AND t.kind = 'template' " +
-    "AND t.id = json_extract(e.payload, '$.templateId') " +
-    "WHERE e.owner = ? AND e.kind = 'plan' AND json_extract(e.payload, '$.date') BETWEEN ? AND ?) " +
-    "SELECT day, MIN(360, SUM(CASE WHEN typeof(duration) IN ('integer', 'real') AND duration > 0 " +
-    "THEN MIN(360, ROUND(duration)) ELSE 45 END)) AS minutes FROM calendar GROUP BY day"
-  ).bind(owner, start, offsetDate(start, 6)).all<{ day: string; minutes: number }>();
+  const end = offsetDate(start, 6);
+  const db = database();
+  const stored = () => db.prepare("SELECT id, json_extract(payload, '$.tier') AS tier FROM personal_library " +
+    "WHERE owner = ? AND kind = 'carb-day' AND id BETWEEN ? AND ?").bind(owner, start, end);
+  const [training, saved] = await Promise.all([
+    db.prepare(carbMinutes).bind(owner, owner, start, end, start, end).all<{ day: string; minutes: number }>(),
+    stored().all<{ id: string; tier: string }>(),
+  ]);
   const minutes = Array<number>(7).fill(0);
-  for (const result of results) minutes[weekdayIndex(result.day)] = result.minutes;
-  return { start, minutes };
+  for (const result of training.results) minutes[weekdayIndex(result.day)] = result.minutes;
+  const fixed = Array<CarbDay | null>(7).fill(null);
+  const keep = (rows: { id: string; tier: string }[]) => {
+    for (const { id, tier } of rows) {
+      const parsed = carbDayItem.shape.tier.safeParse(tier);
+      if (parsed.success) fixed[weekdayIndex(id)] = parsed.data;
+    }
+  };
+  keep(saved.results);
+  const cycle = settle?.rows.find((row) => row.kind === "nutrition-plan")?.carbCycle;
+  if (settle && cycle?.auto) {
+    // Manual changes for a date stay in the plan and still win when the tier is read.
+    const tiers = carbScheduleForWeek(settle.rows, { ...cycle, auto: { overrides: {} } }, start, { start, minutes, fixed });
+    const ended = tiers.flatMap((tier, index) => {
+      const id = offsetDate(start, index);
+      return id < settle.before && !fixed[index] ? [carbDayItem.parse({ kind: "carb-day", id, tier })] : [];
+    });
+    if (ended.length) {
+      const updated = new Date().toISOString();
+      const results = await db.batch<{ id: string; tier: string }>([
+        ...ended.map((item) => db.prepare("INSERT INTO personal_library (owner, kind, id, day, payload, updated) " +
+          "VALUES (?, 'carb-day', ?, ?, ?, ?) ON CONFLICT (owner, kind, id) DO NOTHING")
+          .bind(owner, item.id, item.id, JSON.stringify(item), updated)),
+        // Read back what is stored, so a concurrent request that settled the same day first is the one reported.
+        stored(),
+      ]);
+      keep(results[results.length - 1].results);
+    }
+  }
+  return fixed.some(Boolean) ? { start, minutes, fixed } : { start, minutes };
 }
 
 export async function readRecentMealFoods(owner: string, day: string): Promise<RecentMealFood[]> {
@@ -75,6 +151,7 @@ export function removeTemplateRevision(db: D1Database, owner: string, id: string
 
 export async function saveLibrary(owner: string, item: LibraryItem, revision?: string | null) {
   if (item.kind === "nutrition" && item.sourceWorkoutId) throw new HttpError(400, "在对应的训练记录中编辑蛋白粉打卡。");
+  if (item.kind === "carb-day") throw new HttpError(400, "已结束日期的碳循环档位由系统记录，可在碳循环设置里手动改档。");
   const id = libraryKey(item);
   const day = libraryDay(item);
   const payload = JSON.stringify(item.kind === "template" ? { ...item, plan: withoutTemplateLink(item.plan) } : item);

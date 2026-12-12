@@ -201,6 +201,7 @@ export const POST = api(async (request) => {
     const notify = body.action === "log" && shouldNotifyWorkout(body.data, friendCurrentDay(request), timestamp);
     const writes = [
       write,
+      // The notification reads changes() from the write, so it must stay directly after it.
       ...(notify ? [workoutNotificationInsert(db, owner, body.id, timestamp, notificationAudience(env))] : []),
       ...(body.action === "log" && body.data.proteinProduct ? [syncWorkoutProteinMeal(db, owner, body.id, body.data, now)] : []),
     ];

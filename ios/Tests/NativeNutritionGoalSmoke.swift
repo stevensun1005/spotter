@@ -31,6 +31,14 @@ struct NativeNutritionGoalSmoke {
         expect(carbTraining.tiers(goal: .lose, activity: .light) == [.medium, .low, .medium, .medium, .medium, .high, .medium], "Weight-loss mode uses the higher training threshold")
         expect(automatic.tier(on: tuesday, training: nil, goal: nil, activity: nil) == .low, "An exact-date override survives missing calendar input")
         expect(automatic.tier(on: "2026-12-01", training: carbTraining, goal: nil, activity: nil) == .medium, "Overrides and calendar inputs never carry into another week")
+        let settledWeek = try JSONDecoder().decode(NativeCarbTrainingWeek.self, from: Data("""
+          {"start":"2026-11-23","minutes":[0,0,60,0,60,120,60],"fixed":["高碳","高碳",null,null,null,null,null]}
+          """.utf8))
+        expect(settledWeek.tiers(goal: .maintain, activity: .light) == [.low, .low, .high, .low, .high, .high, .medium], "The ranking itself ignores settled days")
+        expect(automatic.tier(on: monday, training: settledWeek, goal: nil, activity: nil) == .high, "A day that has ended keeps its settled tier after the week is re-ranked")
+        expect(automatic.tier(on: tuesday, training: settledWeek, goal: nil, activity: nil) == .low, "A manual change for a settled date still wins")
+        expect(automatic.tier(on: "2026-11-25", training: settledWeek, goal: nil, activity: nil) == .high, "Open days follow the current ranking")
+        expect(NativeCarbTrainingWeek(start: monday, minutes: [0, 0, 60, 0, 60, 120, 60], fixed: ["高碳"]).settledTier(at: 0) == nil, "A malformed settled list is ignored")
         let autoGrams = automatic.effectiveGrams(tier: .low, targetCarbs: 250.5, targetCalories: 1_600)
         expect(autoGrams == 230.5, "The calorie cap bounds how far an automatic low day may fall")
         expect(automatic.effectiveGrams(tier: .medium, targetCarbs: 250.5, targetCalories: 1_600) == 250.5, "Middle preserves fractional targets")

@@ -132,7 +132,7 @@ struct NativeNutritionCarbCycleSettings: View {
                 Text("每周安排与预览")
             } footer: {
                 Text(schedule == .automatic
-                     ? "按已保存的营养目标、活动量和训练日历排档。可单独调整指定日期。预览不含单独计入的运动消耗。"
+                     ? "按已保存的营养目标、活动量、训练日历和已打卡的训练排档。已过去的日期保持当天的档位。可单独调整指定日期。预览不含单独计入的运动消耗。"
                      : "按周重复。预览为所选日期所在的一周，不含单独计入的运动消耗。")
             }
             Section {
@@ -234,7 +234,7 @@ struct NativeNutritionCarbCycleSettings: View {
                     Text("碳水 \(nutritionNumber(grams)) g").font(.caption).foregroundStyle(SpotterPalette.muted).monospacedDigit()
                 }
                 if schedule == .automatic, let minutes = trainingMinutes?[index] {
-                    let planned = minutes > 0 ? "训练 \(minutes) 分钟" : "未排训练"
+                    let planned = minutes > 0 ? "训练 \(minutes) 分钟" : "无训练"
                     Text(overrides[day] == nil ? planned : planned + " · 已手动调整")
                         .font(.caption).foregroundStyle(SpotterPalette.muted)
                 }

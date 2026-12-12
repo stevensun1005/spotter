@@ -14,8 +14,10 @@ function matches(a: LibraryItem, b: LibraryItem) {
   return "id" in a && "id" in b && a.id === b.id;
 }
 
-export function useLibrary(enabled: boolean, date?: string, body = false, carbWeek = false) {
-  const url = "/api/library" + (body ? "?section=body" : date ? "?date=" + encodeURIComponent(date) + (carbWeek ? "&carbWeek=1" : "") : "");
+/** `body` reads the body section. `{ since }` limits it to readings from that day on, plus the newest earlier weigh-in day. */
+export function useLibrary(enabled: boolean, date?: string, body: boolean | { since: string } = false, carbWeek = false) {
+  const url = "/api/library" + (body ? "?section=body" + (body === true ? "" : "&since=" + encodeURIComponent(body.since))
+    : date ? "?date=" + encodeURIComponent(date) + (carbWeek ? "&carbWeek=1" : "") : "");
   const [state, setState] = useState<{ url: string; rows: LibraryRow[]; recentMeals?: RecentMealFood[]; carbTraining?: CarbTrainingWeek; error: string }>();
   const revision = useRef(0);
   const load = useCallback(async (signal?: AbortSignal) => {

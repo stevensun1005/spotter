@@ -747,6 +747,47 @@ test("conversation photos share the 2000-message UTC monthly cap and unrelated p
   assert.equal(charged(owner, "2026-12"), knownCost);
 });
 
+test("failed Claude calls release their budget hold, and interrupted ones keep a small estimate", async (t) => {
+  const { charged, calls, respond } = setup(t);
+  const diagnostics = t.mock.method(console, "error", () => {});
+  const chatHold = 1_001_875_000;
+  const photoHold = 1_001_250_000;
+
+  // The provider rejects more calls in a row than the nine whole holds the monthly cap has room for.
+  respond(() => Response.json({ type: "error", error: { type: "overloaded_error", message: "Overloaded" } }, { status: 529 }));
+  for (let attempt = 0; attempt < 12; attempt++) await checked(post(owner, chat), 503);
+  respond(() => Response.redirect("https://another-app.invalid/"));
+  await checked(post(owner, chat), 503);
+  assert.equal(calls.length, 13);
+  assert.equal(charged(owner), 0);
+
+  // No usage came back, but the request may have been processed: one percent of the hold stays charged.
+  respond(() => { throw new TypeError("connection lost"); });
+  await checked(post(owner, chat), 503);
+  assert.equal(charged(owner), chatHold / 100);
+  respond(() => new Response("{\"usage\":", { headers: { "Content-Type": "application/json" } }));
+  await checked(post(owner, chat), 502);
+  assert.equal(charged(owner), 2 * chatHold / 100);
+
+  // The member leaves the photo screen while the provider is still working.
+  const leaving = new AbortController();
+  respond(() => { leaving.abort(); throw leaving.signal.reason; });
+  runtime.user = owner;
+  const abandoned = photoRoute.POST(new Request(origin + "/api/food-photo", {
+    method: "POST", headers: { "Content-Type": "application/json", Origin: origin }, signal: leaving.signal,
+    body: JSON.stringify({ expectedOwner: owner.userId, ...photo }),
+  }));
+  await checked(abandoned, 504);
+  assert.equal(charged(owner), 2 * chatHold / 100 + photoHold / 100);
+  assert.equal(diagnostics.mock.calls.some(({ arguments: [message] }) => message === "Spotter Anthropic budget settlement failed"), false);
+
+  // The month is still usable, and a completed call is charged its real usage.
+  respond(providerText);
+  await checked(post(owner, chat));
+  assert.equal(charged(owner), 2 * chatHold / 100 + photoHold / 100 + knownCost);
+  assert.equal((await checked(get(owner))).quota.dailyRemaining, 200 - 16);
+});
+
 test("a missing provider usage record keeps the held funds with no paid retry", async (t) => {
   const { charged, calls, respond } = setup(t);
   const diagnostics = t.mock.method(console, "error", () => {});

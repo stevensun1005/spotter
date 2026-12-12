@@ -2,7 +2,11 @@ import { z } from "zod";
 import { accountName } from "./display-name";
 
 export const sessionCookieName = "__Host-spotter_session";
+// A session ends this long after its last renewal. Using it at least once a day keeps moving the end forward.
 const sessionSeconds = 7 * 24 * 60 * 60;
+const renewalSeconds = 24 * 60 * 60;
+// The cookie outlives the session row, so D1 alone decides when a login ends.
+const cookieSeconds = 400 * 24 * 60 * 60;
 const hex256 = /^[a-f0-9]{64}$/;
 const encoder = new TextEncoder();
 export const signInInput = z.object({
@@ -28,10 +32,22 @@ export async function sessionTokenHash(token?: string) {
 
 export async function readSession(db: D1Database, token: string) {
   if (!hex256.test(token)) return null;
+  const tokenHash = await hash(token);
+  const now = nowSeconds();
   const account = await db.prepare(
-    "SELECT a.id, a.email, " + accountName("a.id") + " AS display_name FROM spotter_access_sessions s JOIN spotter_access_accounts a " +
-    "ON s.account_id = a.id WHERE s.token_hash = ? AND s.expires_at > ?",
-  ).bind(await hash(token), nowSeconds()).first<Account>();
+    "SELECT a.id, a.email, " + accountName("a.id") + " AS display_name, s.expires_at FROM spotter_access_sessions s " +
+    "JOIN spotter_access_accounts a ON s.account_id = a.id WHERE s.token_hash = ? AND s.expires_at > ?",
+  ).bind(tokenHash, now).first<Account & { expires_at: number }>();
+  if (account && account.expires_at - now <= sessionSeconds - renewalSeconds) {
+    // Sliding renewal, at most once a day. It only extends a session that is still valid, so a
+    // sign-out or an expiry that lands first stays final. A failed write leaves the current end in place.
+    try {
+      await db.prepare("UPDATE spotter_access_sessions SET expires_at = ? WHERE token_hash = ? AND expires_at > ? AND expires_at < ?")
+        .bind(now + sessionSeconds, tokenHash, now, now + sessionSeconds).run();
+    } catch {
+      console.error("Spotter session renewal failed");
+    }
+  }
   return account && {
     userId: account.id,
     email: account.email,
@@ -66,5 +82,5 @@ export async function endSession(db: D1Database, token?: string) {
 }
 
 export function sessionCookie(token = "") {
-  return `${sessionCookieName}=${token}; Max-Age=${token ? sessionSeconds : 0}; Path=/; HttpOnly; Secure; SameSite=Lax`;
+  return `${sessionCookieName}=${token}; Max-Age=${token ? cookieSeconds : 0}; Path=/; HttpOnly; Secure; SameSite=Lax`;
 }
