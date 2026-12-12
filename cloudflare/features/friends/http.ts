@@ -1,12 +1,14 @@
 import { z } from "zod";
 import { friendDateQuery, friendFeedCheerInput, friendMutation } from "@/features/friends/model";
+import { safetyMutationSchema } from "@/features/friends/safety-model";
+import { blockedPeople, changeSafety } from "@/features/friends/safety-server";
 import { peopleSearchMode, socialMutationSchema } from "@/features/friends/social-model";
 import { changeSocial, searchPeople, socialState } from "@/features/friends/social-server";
 import { dateSchema } from "@/shared/dates";
 import { changeFriendFeedCheer, changeFriends, friendCurrentDay, friendDay, friendFeed, listFriends } from "@/features/friends/server";
 import { HttpError, json, readJson } from "@/server/http";
 
-const mutation = z.union([friendMutation, socialMutationSchema, friendFeedCheerInput]);
+const mutation = z.union([friendMutation, socialMutationSchema, friendFeedCheerInput, safetyMutationSchema]);
 type FriendAccount = { id: string; name: string };
 
 function visibleDay(query: URLSearchParams) {
@@ -23,6 +25,7 @@ export async function readFriendsRequest(request: Request, db: D1Database, user:
   if (query.get("section") === "social") {
     return json(await socialState(db, user.id, query.get("includeBuddy") === "1", betaDefaults));
   }
+  if (query.get("section") === "blocked") return json({ blocked: await blockedPeople(db, user.id) });
   const search = query.get("search");
   if (search !== null) {
     const mode = peopleSearchMode.optional().safeParse(query.get("mode") ?? undefined);
@@ -45,6 +48,9 @@ export async function writeFriendsRequest(request: Request, db: D1Database, user
     throw new HttpError(403, "当前登录账号已切换，请重新打开邀请。");
   }
   const query = new URL(request.url).searchParams;
+  if (body.action === "block" || body.action === "unblock" || body.action === "report") {
+    return json(await changeSafety(db, user.id, body));
+  }
   if (body.action === "feed-cheer") {
     if (body.expectedOwner !== user.id) throw new HttpError(403, "当前登录账号已切换，请重新打开朋友圈。");
     const today = friendCurrentDay(request);

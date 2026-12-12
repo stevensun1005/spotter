@@ -1,5 +1,6 @@
 import { publicName } from "@/features/friends/public-name";
 import { accountName } from "@/features/auth/display-name";
+import { blockedBetween } from "@/features/friends/blocks";
 import { discoverablePerson } from "@/features/friends/discovery";
 import type { FriendRequest } from "@/features/friends/social-model";
 import { HttpError } from "@/server/http";
@@ -57,14 +58,14 @@ export async function sendBuddyRequest(db: D1Database, sender: Person, receiver:
       "SELECT ?, ?, ?, ?, a.id, ?, ?, ?" + (choice.length ? ", ?" : "") + " FROM spotter_access_accounts a " +
       "JOIN spotter_account_handles h ON h.owner = a.id LEFT JOIN friend_profiles p ON p.owner = a.id " +
       "WHERE a.id = ? AND COALESCE(p.discoverable, 1) = 1 AND EXISTS (SELECT 1 FROM spotter_account_handles WHERE owner = ?) AND " +
-      canPair("?", "a.id") + " ON CONFLICT(first_id, second_id) DO NOTHING"
+      canPair("?", "a.id") + " AND NOT " + blockedBetween("?", "a.id") + " ON CONFLICT(first_id, second_id) DO NOTHING"
     ).bind(first, second, crypto.randomUUID(), sender.id, publicName(sender.name), publicName(recipient?.name ?? ""),
-      new Date().toISOString(), ...choice, receiver, sender.id, sender.id),
+      new Date().toISOString(), ...choice, receiver, sender.id, sender.id, sender.id, sender.id),
     db.prepare("SELECT 1 FROM buddy_requests WHERE first_id = ? AND second_id = ?").bind(first, second),
     db.prepare(
       "SELECT 1 FROM spotter_account_handles h LEFT JOIN friend_profiles p ON p.owner = h.owner " +
-      "WHERE h.owner = ? AND COALESCE(p.discoverable, 1) = 1"
-    ).bind(receiver),
+      "WHERE h.owner = ? AND COALESCE(p.discoverable, 1) = 1 AND NOT " + blockedBetween("?", "h.owner")
+    ).bind(receiver, sender.id, sender.id),
   ]);
   if (sent.meta.changes || existing.results.length) return;
   if (!eligible.results.length) throw new HttpError(404, "找不到这位用户，请重新搜索。");
