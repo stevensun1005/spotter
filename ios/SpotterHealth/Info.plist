@@ -36,7 +36,7 @@
     <key>NSHealthShareUsageDescription</key>
     <string>读取你允许的 Apple 健康数据，用于查看训练与活动、按步数估算营养目标，以及在你确认后导入历史体重和体脂率。</string>
     <key>NSHealthUpdateUsageDescription</key>
-    <string>训练搭子通过只读授权同步您选择的 Apple 健康数据，训练记录保存在您的训练搭子账号中。</string>
+    <string>你在「设置 → 手表与健康」打开写入后，训练搭子把你记录的饮食热量、蛋白质、碳水、脂肪、饮水和体重保存到 Apple 健康。不打开时只读取，不写入。</string>
     <key>NSLocalNetworkUsageDescription</key>
     <string>连接您选择的训练搭子站点，读取和保存训练记录。</string>
     <key>NSMicrophoneUsageDescription</key>

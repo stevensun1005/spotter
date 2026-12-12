@@ -1102,6 +1102,7 @@ private struct NativeSpotterTabs: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .spotterNativeNutritionUpdated)) { _ in
             let date = showNutrition ? nutritionDetailDate : homeDate
+            Task { await NativeHealthWriteBack.shared.run(api: account.api, owner: owner) }
             Task {
                 async let widget: Void = workouts.refreshWidgetNutrition(force: true)
                 let today = Date.now
@@ -1441,6 +1442,10 @@ private struct NativeSpotterTabs: View {
         await history
         await contactNames
         refreshWidget()
+        // Both are off until the person turns them on in 手表与健康. New Apple Health weight and body fat go to
+        // the account first, then records added on the web or by an agent since the last visit reach Apple Health.
+        await NativeAutomaticBodySync.shared.run(api: account.api, owner: owner)
+        await NativeHealthWriteBack.shared.run(api: account.api, owner: owner, onlyIfStale: true)
     }
 
     private func refreshWidget() {
