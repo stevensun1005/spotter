@@ -3916,11 +3916,14 @@ struct NativeFriends: View {
     @Environment(\.spotterAccent) private var accent
     @Environment(\.spotterInteractionMotion) private var motion
     @Environment(\.spotterGuide) private var guide
+    @Environment(\.scenePhase) private var scenePhase
     @EnvironmentObject private var notifications: NativeSocialNotifications
     @EnvironmentObject private var remarks: NativeSocialRemarks
 
     @State private var page: NativeFriendsPage
     @State private var data: SecondaryFriendList?
+    @State private var listLoadedAt: Date?
+    @State private var isOnScreen = false
     @State private var social: SecondarySocial?
     @State private var feed: SecondaryFriendFeed?
     @State private var feedError: String?
@@ -4011,13 +4014,28 @@ struct NativeFriends: View {
         .task { await load() }
         .task(id: notificationRequest?.id) { await openRequestedNotification() }
         .task(id: widgetBuddyRequest?.id) { await openRequestedWidgetDay() }
-        .onAppear { presentRequestedBuddySearch() }
+        .onAppear {
+            isOnScreen = true
+            presentRequestedBuddySearch()
+        }
+        .onChange(of: scenePhase) { phase in
+            // App 回到前台时，好友页正在屏幕上就重读一次。不在屏幕上的话，回到这一页时本来就会重读。
+            guard phase == .active, isOnScreen else { return }
+            Task { await refreshAfterReturn() }
+        }
         .onChange(of: buddySearchRequest) { _ in presentRequestedBuddySearch() }
         .onChange(of: search) { _ in results = nil }
         .task(id: page) {
             if page == .feed { await loadFeed() }
         }
+        .onChange(of: latestFriendWorkout) { id in
+            // 收到新的好友打卡通知：正在看朋友圈就马上重读，否则下次打开朋友圈时重读。
+            guard id != nil else { return }
+            if page == .feed, isOnScreen, scenePhase == .active { Task { await loadFeed(force: true) } }
+            else { feedExpires = nil }
+        }
         .onDisappear {
+            isOnScreen = false
             if feedLoad != nil { cancelFeedLoad() }
         }
         .task(id: guide?.step) {
@@ -4687,13 +4705,32 @@ struct NativeFriends: View {
         }
     }
 
-    private func load() async {
+    /// 最新一条好友打卡通知。它变了，说明朋友圈有新内容。
+    private var latestFriendWorkout: String? {
+        guard notifications.belongs(to: owner) else { return nil }
+        return notifications.items.first { $0.kind == .friendWorkout }?.id
+    }
+
+    /// App 回到前台后的自动刷新。名单 30 秒内读过就不重读，朋友圈沿用自己的 30 秒复用。
+    /// 已有内容时失败不弹红色提示，保留原来的内容。
+    private func refreshAfterReturn() async {
+        if listLoadedAt.map({ Date.now.timeIntervalSince($0) >= 30 }) ?? true {
+            await load(quiet: data != nil)
+        }
+        if page == .feed, isOnScreen { await loadFeed() }
+    }
+
+    private func load(quiet: Bool = false) async {
         async let contacts = api.spotterRead(listPath, as: SecondaryFriendList.self)
         async let preferences = api.spotterRead(socialPath, as: SecondarySocial.self)
-        do { data = try await contacts; social = try await preferences }
+        do {
+            data = try await contacts
+            social = try await preferences
+            listLoadedAt = .now
+        }
         catch is CancellationError { }
         catch let reason as URLError where reason.code == .cancelled { }
-        catch { report(error.localizedDescription, failure: true) }
+        catch { if !quiet { report(error.localizedDescription, failure: true) } }
     }
 
     private func cancelFeedLoad() {
