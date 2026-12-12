@@ -541,6 +541,7 @@ struct NativeMealLogger: View {
     @State private var busy = false
     @State private var error: String?
     @State private var choosingMeal = false
+    @State private var confirmingDiscard = false
     @State private var savingTemplate = false
     @State private var pendingSubmission: Submission?
     @State private var templateName = ""
@@ -622,7 +623,8 @@ struct NativeMealLogger: View {
         }
         .interactiveDismissDisabled(busy || !basket.isEmpty)
         .presentationDetents([.large])
-        .presentationDragIndicator(.visible)
+        // 已选食物时下拉关闭是禁用的，小横条也一起收起，免得看着能拉。
+        .presentationDragIndicator(basket.isEmpty ? .visible : .hidden)
         .task {
             favorites = store.favorites
             templates = (try? templateStore.load()) ?? []
@@ -651,6 +653,12 @@ struct NativeMealLogger: View {
         } message: {
             Text("把已选的 \(nutritionInput(selectedQuantity)) 份存为固定模版，以后可以一键加入。")
         }
+        .alert("放弃已选的食物？", isPresented: $confirmingDiscard) {
+            Button("放弃并返回", role: .destructive) { dismiss() }
+            Button("继续记录", role: .cancel) {}
+        } message: {
+            Text("已选的 \(nutritionInput(selectedQuantity)) 份还没有记入饮食，返回后需要重新选。")
+        }
     }
 
     // MARK: Header
@@ -667,12 +675,13 @@ struct NativeMealLogger: View {
         HStack(spacing: 8) {
             ZStack(alignment: .leading) {
                 quickEntryLabel(compact: compact).hidden().accessibilityHidden(true)
-                Button { dismiss() } label: {
+                Button(action: leave) {
                     Image(systemName: "arrow.left").font(.system(size: 17, weight: .semibold))
                         .frame(width: 44, height: 44).contentShape(Rectangle())
                 }
                 .buttonStyle(.spotterPress)
-                .accessibilityLabel(basket.isEmpty ? "返回" : "放弃已选食物并返回")
+                .accessibilityLabel("返回")
+                .accessibilityHint(basket.isEmpty ? "" : "已选的食物还没有保存，会先确认")
                 .disabled(busy)
             }
             VStack(spacing: 2) {
@@ -692,6 +701,15 @@ struct NativeMealLogger: View {
             }
             .disabled(busy || working != nil || pendingSubmission != nil)
             .accessibilityLabel("快速录入：扫条码或识别营养表")
+        }
+    }
+
+    /// 篮子里有食物时先确认再离开。新手引导里的示范篮子不用确认。
+    private func leave() {
+        if basket.isEmpty || guiding { dismiss() }
+        else {
+            searchFocused = false
+            confirmingDiscard = true
         }
     }
 
