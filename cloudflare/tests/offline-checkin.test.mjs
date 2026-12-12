@@ -515,6 +515,49 @@ test("private body profile and precise composition records round-trip in their o
   assert.deepEqual(scopeBackup(file, "nutrition").library, [targets]);
 });
 
+test("body readings can start at a date and still include the newest earlier weigh-in day", async (t) => {
+  const { GET } = await import("../app/api/library/route.ts");
+  const { readBodyInputs } = await import("../features/body/profile.ts");
+  const sql = database(t);
+  sql.exec("CREATE TABLE personal_library (owner TEXT, kind TEXT, id TEXT, day TEXT, payload TEXT, updated TEXT, PRIMARY KEY(owner, kind, id))");
+  sql.exec("CREATE INDEX personal_library_day ON personal_library (owner, kind, day)");
+  const add = sql.prepare("INSERT INTO personal_library VALUES (?, ?, ?, ?, ?, ?)");
+  const reading = (id, date, entry, updated = date + "T08:00:00.000Z", account = owner) =>
+    add.run(account, "nutrition", id, date, JSON.stringify({ kind: "nutrition", id, date, entry }), updated);
+  add.run(owner, "body-profile", "body-profile", null,
+    JSON.stringify({ kind: "body-profile", values: { heightCm: 170, age: 30, sex: "male", ageAsOf: "2026-01-01" } }), "2026-01-01T00:00:00.000Z");
+  reading("old-weight", "2026-08-01", { type: "weight", kg: 70 });
+  reading("morning", "2026-09-10", { type: "weight", kg: 71 }, "2026-09-10T07:00:00.000Z");
+  reading("evening", "2026-09-10", { type: "weight", kg: 71.4 }, "2026-09-10T21:00:00.000Z");
+  reading("old-fat", "2026-09-10", { type: "measurement", metric: "fat", value: 19 });
+  reading("meal", "2026-11-20", { type: "meal", meal: "午餐", name: "米饭", calories: 200, protein: 4, carbs: 44, fat: 1 });
+  reading("water", "2026-11-20", { type: "water", ml: 300 });
+  reading("weight", "2026-11-20", { type: "weight", kg: 72 });
+  reading("fat", "2026-11-21", { type: "measurement", metric: "fat", value: 18 });
+  reading("other-account", "2026-11-25", { type: "weight", kg: 90 }, undefined, another);
+  worker.owner = owner;
+  t.after(() => { worker.owner = owner; });
+  const read = (query) => GET(new Request("https://spotter.example/api/library" + query));
+  const ids = async (query) => (await (await read(query)).json()).rows.map((row) => row.id ?? row.kind);
+  const everything = ["body-profile", "old-weight", "evening", "old-fat", "morning", "weight", "fat"];
+
+  assert.deepEqual(await ids("?section=body"), everything);
+  assert.deepEqual(await ids("?section=body&since=2026-07-01"), everything);
+  assert.deepEqual(await ids("?section=body&since=2026-11-01"), ["body-profile", "evening", "morning", "weight", "fat"]);
+  assert.deepEqual(await ids("?section=body&since=2026-11-20"), ["body-profile", "evening", "morning", "weight", "fat"]);
+  assert.deepEqual(await ids("?section=body&since=2026-11-21"), ["body-profile", "weight", "fat"]);
+  const recent = (await (await read("?section=body&since=2026-12-01")).json()).rows;
+  assert.deepEqual(recent.map((row) => row.id ?? row.kind), ["body-profile", "weight"]);
+  assert.deepEqual(readBodyInputs(recent, "2026-12-12"), { profile: recent[0].values, weightKg: 72, weightDate: "2026-11-20" });
+
+  assert.equal((await read("?section=body&since=2026-13-01")).status, 400);
+  assert.equal((await read("?section=body&since=")).status, 400);
+  assert.equal((await read("?date=2026-11-20&since=ignored-outside-body")).status, 200);
+  worker.owner = another;
+  assert.deepEqual(await ids("?section=body&since=2026-11-01"), ["other-account"]);
+  assert.deepEqual(await ids("?section=body&since=2026-12-01"), ["other-account"]);
+});
+
 test("nutrition week context uses current owned planned minutes and only travels through dated nutrition reads", async (t) => {
   const { GET: getLibrary, POST: saveLibrary } = await import("../app/api/library/route.ts");
   const { GET: exportData } = await import("../app/api/data/route.ts");

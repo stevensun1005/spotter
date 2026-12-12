@@ -14,10 +14,24 @@ function database() {
   return env.DB;
 }
 
-export async function readLibrary(owner: string, day?: string, body = false): Promise<LibraryRow[]> {
+// Each branch names one kind, so D1 walks the (owner, kind, day) index and skips meals outside the dates asked for.
+function bodyStatement(db: D1Database, owner: string, since?: string) {
+  const select = "SELECT payload, updated, day FROM personal_library WHERE owner = ? AND kind = ";
+  const reading = "'nutrition' AND json_extract(payload, '$.entry.type') ";
+  const rows = (branches: string[]) => "SELECT payload, updated FROM (" + [select + "'body-profile'", ...branches].join(" UNION ALL ") +
+    ") ORDER BY day ASC, updated DESC";
+  if (!since) return db.prepare(rows([select + reading + "IN ('weight','measurement')"])).bind(owner, owner);
+  // The newest weigh-in day before `since` comes along, so the current weight is known even if it is older.
+  return db.prepare(rows([
+    select + reading + "IN ('weight','measurement') AND day >= ?",
+    select + reading + "= 'weight' AND day = (SELECT day FROM personal_library WHERE owner = ? AND kind = " + reading +
+      "= 'weight' AND day < ? ORDER BY day DESC LIMIT 1)",
+  ])).bind(owner, owner, since, owner, owner, since);
+}
+
+export async function readLibrary(owner: string, day?: string, body = false, since?: string): Promise<LibraryRow[]> {
   const db = database();
-  const statement = body
-    ? db.prepare("SELECT payload, updated FROM personal_library WHERE owner = ? AND (kind = 'body-profile' OR (kind = 'nutrition' AND json_extract(payload, '$.entry.type') IN ('weight','measurement'))) ORDER BY day ASC, updated DESC").bind(owner)
+  const statement = body ? bodyStatement(db, owner, since)
     : day
     ? db.prepare("SELECT payload, updated FROM personal_library WHERE owner = ? AND (kind IN ('targets', 'food', 'food-portions', 'nutrition-plan') " +
       "OR (kind IN ('nutrition', 'nutrition-energy') AND day = ?)) ORDER BY updated DESC").bind(owner, day)
