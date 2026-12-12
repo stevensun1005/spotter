@@ -7,6 +7,8 @@ import UIKit
 
 enum NativeWorkoutSyncStatus: Equatable {
     case localSaveFailed, waitingForNetwork, queued, uploading, synced
+    /// 云端明确拒绝了这条打卡。记录留在手机上，等用户重试或删除。
+    case rejected
 
     var title: String {
         switch self {
@@ -15,6 +17,7 @@ enum NativeWorkoutSyncStatus: Equatable {
         case .queued: return "已保存到手机 · 等待同步"
         case .uploading: return "正在同步"
         case .synced: return "已同步"
+        case .rejected: return "需要处理 · 云端没有接受"
         }
     }
 
@@ -25,8 +28,11 @@ enum NativeWorkoutSyncStatus: Equatable {
         case .queued: return "icloud.and.arrow.up"
         case .uploading: return "arrow.triangle.2.circlepath"
         case .synced: return "checkmark.icloud"
+        case .rejected: return "exclamationmark.icloud"
         }
     }
+
+    var needsAttention: Bool { self == .localSaveFailed || self == .rejected }
 }
 
 private struct NativeWorkoutSyncLabel: View {
@@ -35,7 +41,7 @@ private struct NativeWorkoutSyncLabel: View {
     var body: some View {
         Label(status.title, systemImage: status.icon)
             .font(.caption.weight(.semibold))
-            .foregroundStyle(status == .localSaveFailed ? Color.red : SpotterPalette.muted)
+            .foregroundStyle(status.needsAttention ? Color.red : SpotterPalette.muted)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(status.title)
             .accessibilityIdentifier("workout-sync-status")
@@ -94,6 +100,8 @@ final class NativeWorkoutStore: ObservableObject {
         didSet { scheduleIndexCache = nil; widgetRevision &+= 1 }
     }
     @Published private var discardedDrafts: [String] = []
+    /// 云端明确拒绝的打卡：记录编号和拒绝原因。这些记录留在 `pendingCheckins` 里，但不再自动上传，也不挡住后面的打卡。
+    @Published private var rejectedCheckins: [String: String] = [:]
     let owner: String
     let api: NativeAPI
     private let origin: String
@@ -149,7 +157,13 @@ final class NativeWorkoutStore: ObservableObject {
         return setCountdown
     }
     var pendingDraftRemovalCount: Int { discardedDrafts.count }
-    var hasPendingSync: Bool { draftNeedsSync || !pendingCheckins.isEmpty || !discardedDrafts.isEmpty }
+    /// 还会自动上传的打卡。被云端拒绝的不算。
+    private var hasWaitingCheckins: Bool { pendingCheckins.contains { rejectedCheckins[$0.id] == nil } }
+    var waitingCheckinCount: Int { pendingCheckins.filter { rejectedCheckins[$0.id] == nil }.count }
+    /// 云端拒绝、等用户重试或删除的打卡。
+    var rejectedCheckinEntries: [NativeWorkoutEntry] { pendingCheckins.filter { rejectedCheckins[$0.id] != nil } }
+    func checkinRejection(id: String) -> String? { rejectedCheckins[id] }
+    var hasPendingSync: Bool { draftNeedsSync || hasWaitingCheckins || !discardedDrafts.isEmpty }
     var isSyncing: Bool { uploading || draftSaveInFlight }
 
     var draftSyncStatus: NativeWorkoutSyncStatus {
@@ -162,6 +176,7 @@ final class NativeWorkoutStore: ObservableObject {
     func checkinSyncStatus(id: String) -> NativeWorkoutSyncStatus {
         if !pendingCheckins.contains(where: { $0.id == id }) { return .synced }
         if uploadingCheckinID == id { return .uploading }
+        if rejectedCheckins[id] != nil { return .rejected }
         return networkAvailable == false ? .waitingForNetwork : .queued
     }
     var todayPendingPlans: [NativeWorkoutEntry] { pendingPlans(on: NativeWorkoutSession.day()) }
@@ -272,6 +287,8 @@ final class NativeWorkoutStore: ObservableObject {
             setCountdown = saved.setCountdown
             draftNeedsSync = active != nil && (saved.draftNeedsSync ?? true)
             pendingCheckins = saved.pending.filter { $0.owner == owner && $0.kind == "log" }
+            let queued = Set(pendingCheckins.map(\.id))
+            rejectedCheckins = (saved.rejected ?? [:]).filter { queued.contains($0.key) }
             discardedDrafts = (saved.discarded ?? []).filter { UUID(uuidString: $0) != nil }
             receivedWatchCheckins = saved.receivedWatchCheckins ?? []
         }
@@ -329,6 +346,7 @@ final class NativeWorkoutStore: ObservableObject {
         let lastSetCompletion: LastSetCompletion?
         let setCountdown: NativeWorkoutSession.SetCountdown?
         var receivedWatchCheckins: [UUID]? = nil
+        var rejected: [String: String]? = nil
     }
 
     private struct Snapshot: Codable {
@@ -363,7 +381,8 @@ final class NativeWorkoutStore: ObservableObject {
             let completion = lastSetCompletion.flatMap { $0.workoutID == active?.id ? $0 : nil }
             let recovery = Recovery(origin: origin, owner: owner, active: active, pending: pendingCheckins,
                                     discarded: discardedDrafts, draftNeedsSync: draftNeedsSync, lastSetCompletion: completion,
-                                    setCountdown: activeSetCountdown, receivedWatchCheckins: receivedWatchCheckins)
+                                    setCountdown: activeSetCountdown, receivedWatchCheckins: receivedWatchCheckins,
+                                    rejected: rejectedCheckins.isEmpty ? nil : rejectedCheckins)
             try Self.writeLocal(recovery, to: cacheURL)
             return true
         } catch { errorMessage = "本机恢复记录未保存，请保持 App 打开并联网保存。"; return false }
@@ -698,7 +717,7 @@ final class NativeWorkoutStore: ObservableObject {
         setCountdown = nil
         receivedWatchCheckins = []
         watchHistory = nil
-        active = nil; pendingCheckins = []; entries = []; room = .null
+        active = nil; pendingCheckins = []; rejectedCheckins = [:]; entries = []; room = .null
         libraryRows = []
         viewerAnatomyVariant = nil
         proteinProducts = []; defaultProteinProductID = nil; tracksWorkoutProtein = false
@@ -1163,7 +1182,7 @@ final class NativeWorkoutStore: ObservableObject {
     }
 
     func retryPending() async {
-        guard networkAvailable != false, !uploading, !pendingCheckins.isEmpty || !discardedDrafts.isEmpty else { return }
+        guard networkAvailable != false, !uploading, hasWaitingCheckins || !discardedDrafts.isEmpty else { return }
         uploading = true
         defer {
             uploadingCheckinID = nil
@@ -1196,10 +1215,10 @@ final class NativeWorkoutStore: ObservableObject {
                 break
             }
         }
-        while let pending = pendingCheckins.first, pending.owner == owner {
+        while let pending = pendingCheckins.first(where: { rejectedCheckins[$0.id] == nil }), pending.owner == owner {
             uploadingCheckinID = pending.id
+            let revision = localRevision
             do {
-                let revision = localRevision
                 let body = Upload(action: "log", expectedOwner: owner, id: pending.id, data: pending.data)
                 let payload = try await api.request("/api/workout", method: "POST", json: JSONEncoder().encode(body))
                 guard revision == localRevision else { return }
@@ -1217,11 +1236,61 @@ final class NativeWorkoutStore: ObservableObject {
                 if active == nil { status = "训练已打卡并保存到云端" }
             } catch {
                 guard !Task.isCancelled else { return }
+                if revision == localRevision, Self.rejectsCheckin(error) {
+                    // 云端明确拒绝这一条：单独标出来等用户处理，继续上传后面的打卡。
+                    rejectedCheckins[pending.id] = error.localizedDescription
+                    persist()
+                    status = "有打卡需要处理"
+                    continue
+                }
                 status = "打卡已保存在本机，等待重试"
                 retryIfTransient(error)
                 return
             }
         }
+    }
+
+    /// 只有针对这一条记录的拒绝才算：内容校验不过（400、422）、记录已变更（409）、内容过长（413）。
+    /// 登录失效、账号不符、限流、服务器故障和断网会影响整个队列，仍然停下来等重试。
+    private static func rejectsCheckin(_ error: Error) -> Bool {
+        guard let status = (error as? NativeAPIError)?.statusCode else { return false }
+        return [400, 409, 413, 422].contains(status)
+    }
+
+    /// 把被云端拒绝的打卡放回队列再上传一次。
+    func retryRejectedCheckin(id: String) async {
+        guard rejectedCheckins[id] != nil else { return }
+        rejectedCheckins[id] = nil
+        persist()
+        await syncLocalChanges()
+    }
+
+    /// 删除被云端拒绝的打卡。云端可能还留着这次训练的草稿，一并排队删除，否则它会重新出现在草稿里。
+    @discardableResult
+    func discardRejectedCheckin(id: String) -> Bool {
+        guard rejectedCheckins[id] != nil, uploadingCheckinID != id,
+              pendingCheckins.contains(where: { $0.id == id }) else { return false }
+        let oldPending = pendingCheckins
+        let oldRejected = rejectedCheckins
+        let oldRemovals = discardedDrafts
+        pendingCheckins.removeAll { $0.id == id }
+        rejectedCheckins[id] = nil
+        if UUID(uuidString: id) != nil, !discardedDrafts.contains(id) { discardedDrafts.append(id) }
+        guard persist() else {
+            pendingCheckins = oldPending
+            rejectedCheckins = oldRejected
+            discardedDrafts = oldRemovals
+            return false
+        }
+        entryRevision &+= 1
+        if isLoading { reloadAfterPlanWrite = true }
+        entries.removeAll { $0.owner == owner && $0.id == id && $0.kind == "draft" }
+        saveSnapshot()
+        errorMessage = nil
+        status = "已删除这条打卡"
+        if uploading { pendingRemovalAfterUpload = true }
+        Task { await flushLocalChanges() }
+        return true
     }
 
     func syncLocalChanges() async {
@@ -2649,20 +2718,29 @@ struct NativeWorkoutView: View {
     }
 
     private var pendingCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Label(store.isSyncing ? "正在同步训练" : (store.networkAvailable == false ? "训练已保存到手机" : "训练待同步"),
-                  systemImage: store.networkAvailable == false ? "wifi.slash" : "icloud.and.arrow.up")
-                .font(.subheadline.weight(.semibold))
-            if !store.pendingCheckins.isEmpty {
-                Text("\(store.pendingCheckins.count) 条打卡等待同步，联网后自动上传。").font(.footnote).foregroundStyle(SpotterPalette.muted)
+        let waiting = store.waitingCheckinCount
+        let rejected = store.rejectedCheckinEntries
+        let hasQueue = waiting > 0 || store.pendingDraftRemovalCount > 0
+        return VStack(alignment: .leading, spacing: 10) {
+            if hasQueue {
+                Label(store.isSyncing ? "正在同步训练" : (store.networkAvailable == false ? "训练已保存到手机" : "训练待同步"),
+                      systemImage: store.networkAvailable == false ? "wifi.slash" : "icloud.and.arrow.up")
+                    .font(.subheadline.weight(.semibold))
+                if waiting > 0 {
+                    Text("\(waiting) 条打卡等待同步，联网后自动上传。").font(.footnote).foregroundStyle(SpotterPalette.muted)
+                }
+                if store.pendingDraftRemovalCount > 0 {
+                    Text("\(store.pendingDraftRemovalCount) 条草稿删除待同步。").font(.footnote).foregroundStyle(SpotterPalette.muted)
+                }
+                if let problem = store.syncProblem, store.networkAvailable != false { Text(problem).font(.footnote).foregroundStyle(SpotterPalette.muted) }
+                Button("重试同步") { Task { await store.syncLocalChanges() } }
+                    .buttonStyle(SpotterNativeButtonStyle(primary: false))
+                    .disabled(store.isBusy || store.isSyncing || store.networkAvailable == false)
             }
-            if store.pendingDraftRemovalCount > 0 {
-                Text("\(store.pendingDraftRemovalCount) 条草稿删除待同步。").font(.footnote).foregroundStyle(SpotterPalette.muted)
+            if !rejected.isEmpty {
+                if hasQueue { Divider().overlay(SpotterPalette.line) }
+                NativeRejectedCheckins(store: store, entries: rejected)
             }
-            if let problem = store.syncProblem, store.networkAvailable != false { Text(problem).font(.footnote).foregroundStyle(SpotterPalette.muted) }
-            Button("重试同步") { Task { await store.syncLocalChanges() } }
-                .buttonStyle(SpotterNativeButtonStyle(primary: false))
-                .disabled(store.isBusy || store.isSyncing || store.networkAvailable == false)
         }.frame(maxWidth: .infinity, alignment: .leading).padding(14).spotterCard()
     }
 
@@ -2677,6 +2755,49 @@ struct NativeWorkoutView: View {
     static func duration(_ milliseconds: Int) -> String {
         let seconds = max(0, milliseconds / 1000)
         return String(format: "%02d:%02d", seconds / 60, seconds % 60)
+    }
+}
+
+/// 云端明确拒绝的打卡。它们不再挡住后面的打卡，在这里逐条重试或删除。
+private struct NativeRejectedCheckins: View {
+    @ObservedObject var store: NativeWorkoutStore
+    let entries: [NativeWorkoutEntry]
+    @State private var checkinToDiscard: NativeWorkoutEntry?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label("\(entries.count) 条打卡需要处理", systemImage: "exclamationmark.icloud")
+                .font(.subheadline.weight(.semibold))
+            Text("云端没有接受这些打卡。记录还在手机上，其他打卡会照常上传。")
+                .font(.footnote).foregroundStyle(SpotterPalette.muted)
+            ForEach(entries) { entry in
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("\(shortDay(entry.day)) · \(entry.displayTitle)").font(.footnote.weight(.semibold))
+                    if let reason = store.checkinRejection(id: entry.id) {
+                        Text(reason).font(.footnote).foregroundStyle(.red)
+                    }
+                    HStack(spacing: 8) {
+                        Button("重试上传") { Task { await store.retryRejectedCheckin(id: entry.id) } }
+                            .buttonStyle(SpotterNativeButtonStyle(primary: false))
+                            .disabled(store.isBusy || store.isSyncing || store.networkAvailable == false)
+                        Button("删除这条打卡") { checkinToDiscard = entry }
+                            .buttonStyle(SpotterNativeButtonStyle(primary: false))
+                            .disabled(store.isBusy || store.isSyncing)
+                    }
+                }
+                .accessibilityElement(children: .contain)
+            }
+        }
+        .accessibilityIdentifier("workout-rejected-checkins")
+        .alert("删除这条打卡？", isPresented: Binding(
+            get: { checkinToDiscard != nil },
+            set: { if !$0 { checkinToDiscard = nil } }
+        ), presenting: checkinToDiscard) { entry in
+            Button("删除打卡", role: .destructive) { _ = store.discardRejectedCheckin(id: entry.id) }
+            Button("取消", role: .cancel) {}
+        } message: { entry in
+            Text("「\(entry.displayTitle)」这次训练的计时、组次和心得会从手机上删除，云端也没有保存。已排的计划会保留。")
+        }
     }
 }
 
@@ -3206,8 +3327,15 @@ struct NativeActiveWorkoutView: View {
 
     private enum WorkoutPrompt {
         case empty
+        /// 还有没做完的组，数字是剩余组数。
+        case unfinished(Int)
 
-        var title: String { "这次还没有可打卡的内容" }
+        var title: String {
+            switch self {
+            case .empty: return "这次还没有可打卡的内容"
+            case .unfinished: return "结束这次训练？"
+            }
+        }
     }
 
     @Environment(\.spotterAccent) private var accent
@@ -3287,13 +3415,24 @@ struct NativeActiveWorkoutView: View {
             get: { workoutPrompt != nil },
             set: { if !$0 { workoutPrompt = nil } }
         ), presenting: workoutPrompt) { prompt in
-            Button("删除本次训练", role: .destructive) {
-                guard store.active?.key == prompt.draft.key, store.discardDraft(prompt.draft) else { return }
-                dismiss()
+            switch prompt.kind {
+            case .empty:
+                Button("删除本次训练", role: .destructive) {
+                    guard store.active?.key == prompt.draft.key, store.discardDraft(prompt.draft) else { return }
+                    dismiss()
+                }
+                Button("返回记录", role: .cancel) {}
+            case .unfinished:
+                Button("结束并保存") { saveCheckin(prompt.draft) }
+                Button("继续训练", role: .cancel) {}
             }
-            Button("返回记录", role: .cancel) {}
-        } message: { _ in
-            Text("计时已暂停。可以返回补记完成组、跟练或有氧时长，也可以删除这次试练。已排的训练计划会保留。")
+        } message: { prompt in
+            switch prompt.kind {
+            case .empty:
+                Text("计时已暂停。可以返回补记完成组、跟练或有氧时长，也可以删除这次试练。已排的训练计划会保留。")
+            case .unfinished(let remaining):
+                Text("还有 \(remaining) 组没做完。结束后会保存打卡，这次训练不能再接着练。")
+            }
         }
         .alert("删除动作？", isPresented: Binding(
             get: { deletingExercise != nil },
@@ -4222,6 +4361,17 @@ struct NativeActiveWorkoutView: View {
         return position.map { NativeSetTarget(move: $0.move, row: $0.row, key: "weight") }
     }
     private func finish(_ entry: NativeWorkoutEntry) {
+        guard store.active?.key == entry.key, let session = store.active?.session else { return }
+        // 还有没做完的组时先确认。这时不暂停计时，点错了可以原样接着练。全部做完时照旧一下结束。
+        let remaining = session.totalSets - session.completedSets
+        if remaining > 0, session.hasCheckinContent() {
+            prompt(.unfinished(remaining), for: entry)
+            return
+        }
+        saveCheckin(entry)
+    }
+
+    private func saveCheckin(_ entry: NativeWorkoutEntry) {
         store.pauseClock()
         guard store.active?.key == entry.key, let session = store.active?.session, !session.isRunning else { return }
         if !session.hasCheckinContent() {
@@ -4668,13 +4818,18 @@ struct NativeWorkoutDetailView: View {
                             Link(destination: video) { Label("打开跟练视频", systemImage: "play.circle") }.buttonStyle(SpotterNativeButtonStyle(primary: false))
                         }
                         if own {
+                            let rejected = store.checkinRejection(id: entry.id) != nil
                             HStack {
                                 NativeWorkoutSyncLabel(status: store.checkinSyncStatus(id: entry.id))
                                 Spacer(minLength: 8)
-                                if pending, store.networkAvailable != false, !store.isSyncing {
+                                if pending, !rejected, store.networkAvailable != false, !store.isSyncing {
                                     Button("重试同步") { Task { await store.syncLocalChanges() } }
                                         .buttonStyle(.spotterControl)
                                 }
+                            }
+                            if rejected {
+                                NativeRejectedCheckins(store: store, entries: [current])
+                                    .padding(14).frame(maxWidth: .infinity, alignment: .leading).spotterCard()
                             }
                         }
                         if own {

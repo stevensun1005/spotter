@@ -917,7 +917,10 @@ private struct NativeSpotterTabs: View {
     @Environment(\.spotterAccent) private var accent
     @EnvironmentObject private var socialNotifications: NativeSocialNotifications
     @State private var selected: NativeSpotterSection = .today
+    /// 各标签页的导航栈。自绘底栏再点一次当前标签时，用它退回该标签的首页。
+    @State private var tabStacks = NativeTabStacks()
     @State private var showCoach = false
+    @State private var launchAfterCoach = false
     @State private var coachPresentationActive = false
     @State private var coachUsesMainWindow = false
     @State private var coachDetent = Self.compactCoachDetent
@@ -1676,7 +1679,7 @@ private struct NativeSpotterTabs: View {
 
     private var coachPanel: some View {
         NativeCoachView(api: account.api, owner: owner, compact: coachDetent != .large,
-                        onExpand: { coachDetent = .large }, onStartWorkout: { selected = .training; showCoach = false },
+                        onExpand: { coachDetent = .large }, onStartWorkout: { launchAfterCoach = true; showCoach = false },
                         initialTrainingGoal: guideCoachGoal, workoutStore: workouts)
             .presentationDetents([Self.compactCoachDetent, .large], selection: $coachDetent)
             .presentationDragIndicator(.visible)
@@ -1688,8 +1691,20 @@ private struct NativeSpotterTabs: View {
         coachPresentationActive = false
         guideCoachGoal = nil
         if guideStep?.section == .coach { finishGuide() }
+        if launchAfterCoach {
+            launchAfterCoach = false
+            startWorkoutFromCoach()
+        }
         stageInvite()
         Task { await workouts.load() }
+    }
+
+    /// 教练菜单里的「开始训练」：教练面板收起后直接打开开始训练面板，有进行中的训练就回到那次训练。
+    /// 教练面板可能盖在设置、饮食详情这类全屏页上，主界面被占着时只切到训练页，和以前一样。
+    private func startWorkoutFromCoach() {
+        guard !showActiveWorkout else { return }
+        if isAvailableForWidget { openTrainingLaunch() }
+        else { selected = .training }
     }
 
     private var floatingCoachContent: some View {
@@ -1850,7 +1865,11 @@ private struct NativeSpotterTabs: View {
         NativeFloatingDock(sections: contentSections, selected: selected,
                            hasActiveWorkout: workouts.active != nil, isBusy: workouts.isBusy,
                            socialUnreadCount: socialNotifications.belongs(to: owner) ? socialNotifications.unreadCount : 0,
-                           select: { selectTab($0) }, openTraining: openTrainingLaunch)
+                           select: { section in
+                               // 自绘底栏没有系统标签栏的「再点一次回首页」，这里补上。
+                               if selected == section { tabStacks.popToRoot(section) }
+                               selectTab(section)
+                           }, openTraining: openTrainingLaunch)
     }
 
     @ViewBuilder private var guidedCoachButton: some View {
@@ -1866,7 +1885,7 @@ private struct NativeSpotterTabs: View {
             sectionContent(section, active: active)
                 .nativeGuideLayer(.tabContent)
                 .toolbar(.hidden, for: .navigationBar)
-                .modifier(DockHost())
+                .modifier(DockHost(section: section, stacks: tabStacks))
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     if active { quickActions(for: section) }
                 }
@@ -1875,6 +1894,10 @@ private struct NativeSpotterTabs: View {
 
     /// 自绘底栏时隐藏系统底栏，并让所在导航栈给底栏让位。系统底栏样式下原样返回，行为和改动前一致。
     private struct DockHost: ViewModifier {
+        let section: NativeSpotterSection
+        /// 系统底栏自带「再点一次回首页」，只有自绘底栏需要登记导航栈。
+        let stacks: NativeTabStacks
+
         @ViewBuilder func body(content: Content) -> some View {
             switch NativeSpotterTabs.dockStyle {
             case .system:
@@ -1882,12 +1905,17 @@ private struct NativeSpotterTabs: View {
             case .docked:
                 content
                     .toolbar(.hidden, for: .tabBar)
-                    .background { NativeDockClearance(height: 0).accessibilityHidden(true) }
+                    .background { clearance(height: 0) }
             case .floating:
                 content
                     .toolbar(.hidden, for: .tabBar)
-                    .background { NativeDockClearance(height: NativeFloatingDock.reservedHeight).accessibilityHidden(true) }
+                    .background { clearance(height: NativeFloatingDock.reservedHeight) }
             }
+        }
+
+        @MainActor private func clearance(height: CGFloat) -> some View {
+            NativeDockClearance(height: height) { [stacks, section] stack in stacks.register(stack, for: section) }
+                .accessibilityHidden(true)
         }
     }
 
@@ -2116,15 +2144,37 @@ private struct NativeDockTabBarTrait: ViewModifier {
     }
 }
 
+/// 记住每个标签页的导航控制器。自绘底栏再点一次当前标签时，用它把该标签退回首页。
+@MainActor
+private final class NativeTabStacks {
+    private struct Entry { weak var stack: UINavigationController? }
+    private var entries: [NativeSpotterSection: Entry] = [:]
+
+    nonisolated init() {}
+
+    func register(_ stack: UINavigationController, for section: NativeSpotterSection) {
+        entries[section] = Entry(stack: stack)
+    }
+
+    /// 这个标签页推入了详情页时退回首页。和点左上角返回一样走 UIKit 的出栈，SwiftUI 会跟着同步。
+    func popToRoot(_ section: NativeSpotterSection) {
+        guard let stack = entries[section]?.stack, stack.viewControllers.count > 1 else { return }
+        stack.popToRootViewController(animated: true)
+    }
+}
+
 /// 悬浮底栏盖在页面上方时，把它的高度加进所在导航栈的安全区。根页面和推入的详情页都会在底部让出位置，
 /// 内容仍可滚到底栏下面。SwiftUI 的 `safeAreaInset` 加在导航栈外层时不会传给栈内页面，所以交给 UIKit。
 private struct NativeDockClearance: UIViewRepresentable {
     let height: CGFloat
+    /// 找到所在标签页的导航控制器时回报一次。
+    let foundStack: @MainActor (UINavigationController) -> Void
 
     func makeUIView(context: Context) -> Probe {
         let view = Probe(frame: .zero)
         view.isUserInteractionEnabled = false
         view.height = height
+        view.foundStack = foundStack
         return view
     }
 
@@ -2137,6 +2187,7 @@ private struct NativeDockClearance: UIViewRepresentable {
 
     final class Probe: UIView {
         var height: CGFloat = 0
+        var foundStack: (@MainActor (UINavigationController) -> Void)?
         private weak var stack: UINavigationController?
 
         override func didMoveToWindow() {
@@ -2156,6 +2207,7 @@ private struct NativeDockClearance: UIViewRepresentable {
                 while let current = responder {
                     if let found = current as? UINavigationController {
                         stack = found
+                        foundStack?(found)
                         break
                     }
                     responder = current.next
