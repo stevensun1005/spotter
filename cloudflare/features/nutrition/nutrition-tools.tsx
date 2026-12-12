@@ -143,7 +143,7 @@ function CarbCycleSettings({ rows, date, carbTraining, busy, accept, openGoals }
           onChange={() => setAutomatic(false)} /> 手动安排</label>
       </fieldset>
       {automatic && <p className="muted">{hasTraining
-        ? "按已保存的营养目标、活动量和本人训练日历排档。手动改档只影响对应日期。"
+        ? "按已保存的营养目标、活动量、本人训练日历和已打卡的训练排档。已过去的日期保持当天的档位。手动改档只影响对应日期。"
         : "暂时无法读取本周训练日历。可查看预设档位，或改用手动安排。"}</p>}
       <div className="nutrition-cycle-week">{weekdays.map((name, index) => {
         const day = offsetDate(monday, index);
@@ -156,7 +156,7 @@ function CarbCycleSettings({ rows, date, carbTraining, busy, accept, openGoals }
         return <label className="nutrition-cycle-day" key={day} data-tier={kind}>
           <span>周{name}{summary && <small>{summary}</small>}
             {automatic && hasTraining && <small>{carbTraining.minutes[index] > 0
-              ? `安排训练 ${carbTraining.minutes[index]} 分钟` : "未安排训练"}</small>}</span>
+              ? `训练 ${carbTraining.minutes[index]} 分钟` : "无训练"}</small>}</span>
           <select aria-label={`周${name}碳水档位`} value={automatic ? override ?? "" : kind}
             onChange={(event) => setTier(index, day, event.target.value as CarbDay | "")}>
             {automatic && <option value="">自动 · {suggested[index]}</option>}
