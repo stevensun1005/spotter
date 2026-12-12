@@ -41,7 +41,9 @@ jobs:
 
   ios:
     name: iPhone 与 Watch（macOS）
-    runs-on: macos-26
+    # 用 Xcode 27 的运行器：main 上的 Swift 依赖 Xcode 27 的编译器，
+    # macos-26 运行器最高只有 Xcode 26，编译不过。
+    runs-on: xcode-27
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
@@ -50,11 +52,15 @@ jobs:
           xcodebuild -version
           swift --version
           node --version
+      # 下面三步互不依赖：前一步失败时后面照样跑，一次就能看到全部结果。
       - name: 原生健康冒烟
         run: npm run test:health-native
       - name: 原生 App 冒烟
+        if: ${{ !cancelled() }}
         run: npm run test:ios-app
       - name: 模拟器构建（iPhone、Watch 和小组件）
+        id: build
+        if: ${{ !cancelled() }}
         run: >
           xcodebuild -quiet
           -project ios/SpotterHealth.xcodeproj
@@ -66,4 +72,5 @@ jobs:
           CODE_SIGNING_ALLOWED=NO
           build
       - name: 核对 App 包含小组件、灵动岛和 Watch App
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: npm run ios:verify-archive -- work/ios-derived/Build/Products/Debug-iphonesimulator/Spotter.app
