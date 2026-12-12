@@ -68,10 +68,11 @@ enum NativeAppleBodyHistoryImport {
         try await reader.authorizeNativeBodyHistory()
         let readings = try await reader.readNativeMetrics(Set(metrics), from: .distantPast, to: .now, calendar: .current)
         try Task.checkCancellation()
+        // Weight that Spotter wrote to Apple Health is already an account record.
         let readable = metrics.flatMap { metric -> [NativeHealthBodySample] in
             if case let .body(records)? = readings.values[metric] { return records }
             return []
-        }
+        }.filter { !$0.isWrittenBySpotter }
         let samples = readable.filter { $0.metric.accountMeasurement?.range.contains($0.value) == true }
             .sorted { left, right in left.date == right.date ? left.id < right.id : left.date < right.date }
         return Preview(samples: samples, failed: readings.failed, excluded: readable.count - samples.count)
@@ -512,8 +513,13 @@ struct NativeHealthSummary: View {
                     .font(.subheadline).foregroundStyle(SpotterPalette.muted)
             }
             if canRead { availableData }
-            if let api, let owner, canRead || autoHeart {
+            if let api, let owner, HealthKitReader.nativeDataAvailable || autoHeart {
                 accountSync(api: api, owner: owner)
+                if HealthKitReader.nativeDataAvailable, groups == NativeHealthGroup.allCases {
+                    SpotterDisclosure("写入 Apple 健康") {
+                        NativeHealthWriteBackOption(api: api, owner: owner)
+                    }
+                }
             }
             if operation != nil { ProgressView("正在处理…").font(.footnote) }
             if let message {
@@ -588,6 +594,10 @@ struct NativeHealthSummary: View {
                     if autoHeart {
                         Button("重试近 7 天") { retryHeart(api: api, owner: owner) }
                             .buttonStyle(.spotterControl)
+                    }
+                    if HealthKitReader.nativeDataAvailable {
+                        Divider()
+                        NativeBodyAutoSyncOption(api: api, owner: owner)
                     }
                 }
                 if let snapshot { uploadView(snapshot, api: api, owner: owner) }
@@ -726,7 +736,7 @@ struct NativeHealthSummary: View {
     private func bodySamples(_ readings: NativeHealthReadings) -> [NativeHealthBodySample] {
         NativeHealthGroup.body.metrics.flatMap { metric -> [NativeHealthBodySample] in
             guard case let .body(records)? = readings.values[metric], let measurement = metric.accountMeasurement else { return [] }
-            return records.filter { measurement.range.contains($0.value) }
+            return records.filter { measurement.range.contains($0.value) && !$0.isWrittenBySpotter }
         }
     }
 
@@ -827,6 +837,8 @@ struct NativeHealthSummary: View {
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = calendar.timeZone
         formatter.dateFormat = "yyyy-MM-dd"
+        let timestamps = ISO8601DateFormatter()
+        timestamps.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         do {
             let cloud = try await api.spotterRead("/api/library?section=body", as: CloudBody.self)
             var existing = Set(cloud.rows.compactMap(\.id).map { $0.lowercased() })
@@ -841,7 +853,8 @@ struct NativeHealthSummary: View {
                 }
                 _ = try await api.spotterSend("/api/library", body: [
                     "action": "save", "expectedOwner": owner,
-                    "data": ["kind": "nutrition", "id": sample.id, "date": formatter.string(from: sample.date), "entry": entry]
+                    "data": ["kind": "nutrition", "id": sample.id, "date": formatter.string(from: sample.date), "entry": entry,
+                             "appleHealth": ["measuredAt": timestamps.string(from: sample.date)]]
                 ])
                 existing.insert(sample.id)
                 saved += 1
