@@ -76,6 +76,7 @@ Build from `cloudflare/`, configure D1 in your Cloudflare account, apply the mig
 | Work on iPhone or Apple Watch | [`ios/`](ios/) native source · [Product design](docs/product-design.md) |
 | Configure AI or an external tool | [Plan assistant](cloudflare/docs/plan-assistant.md) · [AI coach](cloudflare/docs/ai-coach.md) · [Agent access](cloudflare/docs/agent-api.md) |
 | Understand coaching and project workflows | [Coaches and trainees](cloudflare/docs/coaching.md) · [Project guide](AGENTS.md) |
+| Run checks before committing, or read the history | `npm run typecheck`, `npm test`, `npm run build` · [GitHub Actions checks](.github/workflows/ci.yml) · [Change and release log](docs/changelog.md) |
 | Get help with your account, privacy, or data exports | [Privacy notice](https://spotter-free.couple-ledger-service.workers.dev/privacy) · [Support](https://spotter-free.couple-ledger-service.workers.dev/support) |
 
 ```sh
