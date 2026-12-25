@@ -387,11 +387,18 @@ enum NativePlanImport {
     }
 
     /// 「卧推4×8 60kg」「深蹲 100公斤，5组×5次」。次数后面跟着重量单位或小数点时不算次数。
-    private static let prescription = #"^(.+?)\s*(?:[：:|，,]\s*|\s+|(?<=[\p{Han})）])(?<!第)(?=\d))(\d{1,2})\s*(?:组\s*[×xX*，,、/]?\s*(?:每组)?\s*|[×xX*]\s*)(\d{1,3})(?!\d|\.\d|\s*(?:kg|lbs?|公斤|千克|磅))(?:\s*[-–~～至]\s*(\d{1,3}))?\s*(分钟|分(?![两左右腿组开别次段])|mins?\b|minutes?\b|秒钟?|s\b|secs?\b|seconds?\b|次)?(.*)$"#
+    private static let prescription = #"^(.+?)\s*(?:[：:|，,]\s*|\s+|(?<=[\p{Han})）])(?<!第)(?=\d))(\d{1,2})\s*(?:组\s*[×xX*，,、/]?\s*(?:每组|每[侧边])?\s*|[×xX*]\s*)(\d{1,3})(?!\d|\.\d|\s*(?:kg|lbs?|公斤|千克|磅))(?:\s*[-–~～至]\s*(\d{1,3}))?\s*(分钟|分(?![两左右腿组开别次段])|mins?\b|minutes?\b|秒钟?|s\b|secs?\b|seconds?\b|次)?(.*)$"#
 
     /// 组数超过 30 的多半是「60×8×4」这种重量在前的写法，按没识别处理。
     private static func prescribed(_ line: String) -> [String]? {
-        captures(prescription, in: wholeSeconds(line)).first.flatMap { (1...30).contains(Int($0[2]) ?? 0) ? $0 : nil }
+        let plain = wholeSeconds(line)
+        // 「卧推 每组8次 4组」「平板支撑 90秒×3组」：次数写在组数前面。
+        let reordered = plain.replacingOccurrences(of: #"(?:每组\s*)?(\d{1,3}(?:\s*[-–~～至]\s*\d{1,3})?)\s*(次|秒|分钟)\s*[×xX*，,、]?\s*(\d{1,2})\s*组"#,
+                                                   with: " $3组×$1$2", options: .regularExpression)
+        for text in [plain, reordered] {
+            if let fields = captures(prescription, in: text).first, (1...30).contains(Int(fields[2]) ?? 0) { return fields }
+        }
+        return nil
     }
 
     /// 「1分30秒」「1.5分钟」换成秒，组次和休息只认一个整数。
@@ -438,6 +445,12 @@ enum NativePlanImport {
             // 「每手 20kg」决定训练量怎么算，留在备注里。「每侧 10 次」说的是次数，不算。
             if let side = captures("每手|单手|每侧(?:重量|配重|负重)|[/／]手", in: fields[6]).first {
                 move["cue"] = .string(side[0].hasPrefix("每侧") ? "每侧重量" : "每手")
+            } else if line.range(of: "每[侧边]|[/／][侧边]", options: .regularExpression) != nil {
+                move["cue"] = .string("每侧分别做")
+            }
+            // 「@8」「RPE 7」是目标 RPE，「@80%」「@60kg」不是。
+            if let effort = captures(#"(?:@|rpe\s*[:：]?)\s*(10|[1-9](?:\.5)?)(?![\d.]|\s*(?:%|％|kg|lbs?|公斤|千克|磅))"#, in: fields[6]).first.flatMap({ Double($0[1]) }) {
+                move["targetRpe"] = .number(effort)
             }
             if let tempo = NativeExerciseTempo.fromCue(fields[6]) { move["tempo"] = .string(tempo) }
             return move

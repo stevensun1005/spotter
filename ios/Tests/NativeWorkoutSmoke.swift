@@ -503,6 +503,12 @@ struct NativeWorkoutSmoke {
         expect(loads.exercises.map { $0["name"].string } == ["卧推", "哑铃弯举", "深蹲", "哑铃卧推", "弓步蹲"] &&
                loads.exercises.map { $0["weight"].number } == [60, 12.5, 100, 20, 20] &&
                loads.exercises.map(NativeWorkoutSession.isPerSideLoad) == [false, false, false, true, false], "千克, leading weights and 每手 are kept")
+        let styles = try pasted("卧推 8次×4组 60kg\n划船 每组10次 3组\n平板支撑 1分30秒×3组\n弓步蹲 3组 每侧10次\n单腿臀推 3×10/侧\n深蹲 5×5 100kg @8\n硬拉 3×5 @80%\n推举 3×8 RPE 7.5\n腿举 3×10 @60kg")
+        expect(styles.exercises.map { $0["name"].string } == ["卧推", "划船", "平板支撑", "弓步蹲", "单腿臀推", "深蹲", "硬拉", "推举", "腿举"] &&
+               styles.exercises.map { $0["sets"].number } == [4, 3, 3, 3, 3, 5, 3, 3, 3] && styles.exercises[2]["seconds"].number == 90 &&
+               styles.exercises.map { $0["reps"].number } == [8, 10, 0, 10, 10, 5, 5, 8, 10], "Repetitions may come before the sets or per side")
+        expect(styles.exercises.map { $0["targetRpe"].number } == [0, 0, 0, 0, 0, 8, 0, 7.5, 0] && styles.exercises[8]["weight"].number == 60 &&
+               styles.exercises[3]["cue"].string == "每侧分别做" && !NativeWorkoutSession.isPerSideLoad(styles.exercises[3]), "An RPE target is kept, and reps per side do not double the load")
         let titles = try ["深蹲日\n深蹲 5×5 100kg\n最后拉伸10分钟", "5×5 力量计划\n深蹲 5×5", "深蹲 5×5\n最后拉伸10分钟"].map { try pasted($0).title }
         expect(titles == ["深蹲日", "5×5 力量计划", "导入的力量训练"], "The heading above the first exercise is the title")
         let videos = try NativePlanImport.parse("https://b23.tv/test\nhttps://b23.tv/test", today: "2026-11-24")
