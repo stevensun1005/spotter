@@ -4,27 +4,25 @@ set -uo pipefail
 cd "$(dirname "$0")/../.."
 export UI_WORK="$PWD/work/ui-check"; OUT="$UI_WORK/out"; mkdir -p "$OUT"
 sudo systemsetup -settimezone America/Toronto >/dev/null 2>&1
-(npm --prefix cloudflare ci --silent && npm --prefix cloudflare run build > "$OUT/web-build.log" 2>&1 && .github/ui-check/run-server.sh > "$OUT/server.log" 2>&1; tail -3 "$OUT/server.log") &
+(npm --prefix cloudflare ci --silent && npm --prefix cloudflare run build > "$OUT/web-build.log" 2>&1 && .github/ui-check/run-server.sh > "$OUT/server.log" 2>&1; tail -12 "$OUT/server.log" | cut -c1-600) &
 SERVER=$!
 plutil -replace SpotterWebRelease.origin -string https://localhost:8787 ios/SpotterHealth/Info.plist
 (brew list xcodegen >/dev/null 2>&1 || HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen >/dev/null 2>&1
  cd .github/ui-check && xcodegen generate --quiet)
 xcodebuild -quiet -project ios/SpotterHealth.xcodeproj -scheme Spotter -sdk iphonesimulator -configuration Debug \
-  -destination 'generic/platform=iOS Simulator' -derivedDataPath work/ios-derived CODE_SIGNING_ALLOWED=NO build 2>&1 | grep -E "error|warning: unre|BUILD" | head -40
+  -destination 'generic/platform=iOS Simulator' -derivedDataPath work/ios-derived CODE_SIGNING_ALLOWED=NO build > "$OUT/app-build.log" 2>&1; echo "app build exit $?"
+grep -nE "error:|warning: unre" "$OUT/app-build.log" | cut -c1-600 | sort -u | head -80; wc -l "$OUT/app-build.log"; grep -n -B4 -A12 "failed with exit code 0" "$OUT/app-build.log" | cut -c1-400 | head -80
 APP=work/ios-derived/Build/Products/Debug-iphonesimulator/Spotter.app
 [ -d "$APP" ] || { echo "app build failed"; exit 1; }
 wait $SERVER
 xcrun simctl list runtimes | tail -5
-DEVICE_NAME="${UI_DEVICE:-iPhone SE (3rd generation)}"
-UDID=$(xcrun simctl list devices available -j | python3 -c "
+xcrun simctl list devices available | grep -E "iOS|iPhone" | head -40
+read -r UDID DEVICE_NAME < <(xcrun simctl list devices available -j | python3 -c "
 import json,sys
-rows=[(r,d) for r,ds in json.load(sys.stdin)['devices'].items() if 'iOS' in r for d in ds]
-want=[d['udid'] for r,d in sorted(rows,key=lambda x:x[0],reverse=True) if d['name']=='$DEVICE_NAME']
-print(want[0] if want else '')")
-if [ -z "$UDID" ]; then
-  RUNTIME=$(xcrun simctl list runtimes -j | python3 -c "import json,sys; print([r['identifier'] for r in json.load(sys.stdin)['runtimes'] if r['platform']=='iOS' and r['isAvailable']][-1])")
-  UDID=$(xcrun simctl create uicheck "$DEVICE_NAME" "$RUNTIME")
-fi
+rows=[(r,d) for r,ds in json.load(sys.stdin)['devices'].items() if 'iOS' in r for d in ds if d['name'].startswith('iPhone')]
+rows.sort(key=lambda x:x[0],reverse=True)
+want=[d for r,d in rows if d['name'].endswith('e')] or [d for r,d in rows if 'Pro' not in d['name'] and 'Air' not in d['name']] or [d for r,d in rows]
+print(want[0]['udid'], want[0]['name'])")
 echo "device $DEVICE_NAME $UDID"
 xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b > /dev/null
 xcrun simctl keychain "$UDID" add-root-cert "$UI_WORK/cert.pem"
@@ -33,9 +31,11 @@ xcrun simctl privacy "$UDID" grant photos app.spotter.health
 rm -rf /tmp/ui-shots
 SHOTS=/tmp/ui-shots xcodebuild test -project .github/ui-check/UICheck.xcodeproj -scheme UICheck -destination "id=$UDID" \
   -derivedDataPath work/ui-derived -resultBundlePath "$OUT/result.xcresult" ${UI_ONLY:+$UI_ONLY} > "$OUT/test.log" 2>&1
-grep -E "error:|Test Case|UICHECK|TEST" "$OUT/test.log" | cut -c1-400 | head -300
+grep -E "error:|Test Case|UICHECK|TEST" "$OUT/test.log" | cut -c1-400 | head -400
 tail -40 "$UI_WORK/worker.log" > "$OUT/worker-tail.log"; grep -cE " (4|5)[0-9][0-9] " "$UI_WORK/worker.log"
 grep -E " (4|5)[0-9][0-9] " "$UI_WORK/worker.log" | sort | uniq -c | head -20
 mkdir -p "$OUT/shots"; cp -R /tmp/ui-shots/. "$OUT/shots/" 2>/dev/null; ls -la "$OUT/shots" | head -80
-for f in "$OUT"/shots/*.png; do sips -Z 1000 -s format jpeg -s formatOptions 60 "$f" --out "${f%.png}.jpg" >/dev/null 2>&1 && rm "$f"; done
+for f in "$OUT"/shots/*.png; do sips -Z 900 -s format jpeg -s formatOptions 45 "$f" --out "${f%.png}.jpg" >/dev/null 2>&1 && rm "$f"; done
+# Synthetic screens only. Printed so that they can be read from the job log.
+for f in "$OUT"/shots/*.jpg; do echo "IMG-BEGIN $(basename "$f")"; base64 -i "$f" | fold -w 4000; echo "IMG-END"; done
 rm -rf "$OUT/result.xcresult"

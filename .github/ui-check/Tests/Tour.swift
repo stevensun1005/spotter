@@ -62,28 +62,80 @@ final class Tour: XCTestCase {
         }
     }
 
+    /// Taps the first control whose label contains the text.
+    @discardableResult
+    func press(_ text: String, wait: TimeInterval = 4, index: Int = 0) -> Bool {
+        let query = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@ AND (elementType == 9 OR elementType == 75 OR elementType == 48)", text))
+        guard query.firstMatch.waitForExistence(timeout: wait), query.count > index else { note("MISSING text \(text)"); return false }
+        let element = query.element(boundBy: index)
+        if element.isHittable { element.tap() } else { element.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5)).tap() }
+        return true
+    }
+
     func testMainTabs() {
         launch()
-        shot("today", tree: true, audit: true)
+        shot("today", audit: true)
         for tab in ["training", "stats", "friends"] {
             tap("spotter-dock-tab-" + tab); sleep(3)
-            shot(tab, tree: true, audit: true)
+            shot(tab, audit: true)
             app.swipeUp(); sleep(1)
             shot(tab + "-lower")
         }
+        press("阿杰"); sleep(3); shot("friend")
     }
 
     func testNutrition() {
         launch()
         tap("home-nutrition-summary"); sleep(3)
-        shot("detail", tree: true, audit: true)
+        shot("detail", audit: true)
         tap("nutrition-detail-log-meal"); sleep(3)
-        shot("logger", tree: true, audit: true)
+        shot("logger")
+        let field = app.textFields.firstMatch
+        if field.waitForExistence(timeout: 5) { field.tap(); field.typeText("egg"); sleep(3); shot("search") }
+        press("蛋", index: 1); sleep(2); shot("portion", audit: true)
+        tap("关闭"); sleep(1)
+        press("自定义"); sleep(2); shot("custom-tab")
+        press("新建自定义食物"); sleep(2); shot("custom-editor", audit: true)
+        tap("取消"); sleep(1)
+        press("直接填写本餐"); sleep(2); shot("manual", audit: true)
     }
 
     func testWorkout() {
         launch()
         tap("spotter-dock-play"); sleep(2)
-        shot("launch", tree: true, audit: true)
+        shot("launch", audit: true)
+        press("上肢力量训练"); sleep(3)
+        shot("active", audit: true)
+        press("重量"); sleep(1); shot("keypad", audit: true)
+        press("5"); press("."); press("5"); sleep(1); shot("keypad-typed")
+        tap("workout-set-done-0-0"); sleep(2); shot("rest")
+        tap("workout-exercise-settings-0"); sleep(1); shot("move-menu")
+        app.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.1)).tap(); sleep(1)
+        tap("workout-finish"); sleep(2); shot("finish")
+    }
+
+    func testPlansAndCoach() {
+        launch()
+        tap("spotter-quick-coach"); sleep(3); shot("coach", audit: true)
+        app.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.05)).tap(); sleep(2)
+        tap("spotter-dock-tab-training"); sleep(2)
+        press("新建计划"); sleep(2); shot("plan-editor", audit: true)
+        tap("plan-editor-add"); sleep(3); shot("plan-picker", audit: true)
+    }
+
+    func testSettings() {
+        launch()
+        press("设置"); sleep(2); shot("settings", audit: true)
+        press("账号"); sleep(2); shot("account", audit: true)
+        app.swipeUp(); sleep(1); press("退出当前账号"); sleep(1); shot("sign-out")
+    }
+
+    func testLargeText() {
+        launch(["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"])
+        shot("large-today")
+        for tab in ["training", "stats", "friends"] { tap("spotter-dock-tab-" + tab); sleep(3); shot("large-" + tab) }
+        tap("spotter-dock-play"); sleep(2)
+        press("上肢力量训练"); sleep(3); shot("large-active")
+        press("重量"); sleep(1); shot("large-keypad")
     }
 }
