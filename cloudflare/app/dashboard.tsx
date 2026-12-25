@@ -39,7 +39,7 @@ import type { PlanAssistantMode } from "@/features/ai-coach/mode-tabs";
 import { readActivitySummary } from "@/features/ai-coach/activity-summary";
 import { CoachSheet, type CoachSheetSize } from "@/features/ai-coach/coach-sheet";
 import { accountDeletedPath, appSessionRecoveryPath, signInPath, takeReturnPath } from "@/features/auth/paths";
-import { clearDeletedAccountBrowserData, workoutActivityKey, workoutClocksKey, workoutDraftsKey, workoutDraftSyncKey } from "@/features/auth/account-browser-data";
+import { clearDeletedAccountBrowserData, rememberSignedInAccount, signedInAccount, signedInAccountKey, workoutActivityKey, workoutClocksKey, workoutDraftsKey, workoutDraftSyncKey } from "@/features/auth/account-browser-data";
 import type { OAuthNotice } from "@/features/auth/oauth-ui";
 import type { WhoopStatus } from "@/features/heart/whoop";
 import { ExerciseDetail } from "@/features/exercises/exercise-view";
@@ -112,6 +112,7 @@ const fullRefreshMs = 10 * 60_000;
 const completedPageSize = 30;
 const orphanDraftSync = "草稿已在其他设备删除，完成后另存为一次打卡";
 const signedOut = "登录已过期";
+const trialSync = "试用训练，登录后才会保存记录";
 const demoUser = { id: "demo", name: "我" };
 const demoPartner = { id: "demo-partner", name: "搭子" };
 
@@ -264,6 +265,12 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
   const activity = useMemo(() => makeWorkoutActivity(workoutActivityKey(viewer?.id ?? "demo")), [viewer?.id]);
   const draftSync = useMemo(() => makeDraftSync(workoutDraftSyncKey(viewer?.id ?? "demo")), [viewer?.id]);
   const [sync, setSync] = useState("正在保存");
+  // This browser was signed in and never signed out, so the sample data needs an explanation.
+  const [lapsed, setLapsed] = useState(false);
+  useEffect(() => {
+    if (viewer) rememberSignedInAccount(viewer.id);
+    else setLapsed(Boolean(signedInAccount()));
+  }, [viewer]);
 
   useEffect(() => {
     if (!focusNutritionToggle.current) return;
@@ -334,11 +341,7 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
         setCloud("云端已连接");
         return;
       }
-      if (next.me.id !== viewer.id) {
-        if (requiresSignIn) { recoverSession("account-changed"); return; }
-        setCloud("登录账号已切换");
-        return;
-      }
+      if (next.me.id !== viewer.id) { recoverSession("account-changed"); return; }
       synced.current = tag ? { tag, full: Date.now() } : undefined;
       setState(next);
       setRecordsLoaded(true);
@@ -369,7 +372,7 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
   }, [liveClocks]);
 
   const flushDraft = useCallback((id: string, data: Session) => {
-    if (!viewer) { setSync("本机草稿"); return; }
+    if (!viewer) { setSync(trialSync); return; }
     const snapshot = pauseClock(data);
     const drop = () => {
       liveClocks.forget(id);
@@ -468,8 +471,17 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
       if (libraryFailed.current) void reloadLibrary();
     }, 15000);
     let woke = 0;
+    // Another tab may have signed in to another account. The requests of this page would read and change that one.
+    const switched = () => {
+      const account = signedInAccount();
+      if (!viewer || !account || account === viewer.id) return false;
+      recoverSession("account-changed");
+      return true;
+    };
+    const accountStored = (event: StorageEvent) => { if (event.key === signedInAccountKey && !switched()) void refresh(); };
     const wake = () => {
       woke = Date.now();
+      if (switched()) return;
       void refresh(); void reloadLibrary(); setDiaryRevision((value) => value + 1); retry(); updateToday();
     };
     // Returning to a tab fires both focus and visibilitychange.
@@ -477,6 +489,7 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
     const regainVisibility = () => { if (document.visibilityState === "visible") returnToTab(); };
     window.addEventListener("online", wake);
     window.addEventListener("focus", returnToTab);
+    window.addEventListener("storage", accountStored);
     if (requiresSignIn) window.addEventListener("pageshow", regainVisibility);
     document.addEventListener("visibilitychange", regainVisibility);
     return () => {
@@ -484,10 +497,11 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
       if (saveTimer.current) clearTimeout(saveTimer.current);
       window.removeEventListener("online", wake);
       window.removeEventListener("focus", returnToTab);
+      window.removeEventListener("storage", accountStored);
       window.removeEventListener("pageshow", regainVisibility);
       document.removeEventListener("visibilitychange", regainVisibility);
     };
-  }, [viewer, initialDate, draftKey, flushDraft, refresh, reloadLibrary, setPending, requiresSignIn, updateToday]);
+  }, [viewer, initialDate, draftKey, flushDraft, refresh, reloadLibrary, setPending, requiresSignIn, updateToday, recoverSession]);
 
   useEffect(() => {
     if (!toast) return;
@@ -694,7 +708,7 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
       const [id, draft] = routeDraft;
       const data = settle(id, liveClocks.restore(id, refreshDraftPlan(draft, plans.find((plan) => plan.id === draft.planId)?.data)));
       setWarning("");
-      setSync(demo ? "本机草稿" : pendingDrafts[id] ? "草稿待同步" : "云端已保存");
+      setSync(demo ? trialSync : pendingDrafts[id] ? "草稿待同步" : "云端已保存");
       setOverlay({ kind: "session", id, data });
     } else if (!trainingNav.id && activeSessionId) {
       close();
@@ -783,7 +797,7 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
     liveClocks.remember(id, data);
     const saved = checkpointClock(data);
     setPending({ ...pendingRef.current, [id]: saved });
-    setSync(demo ? "本机草稿" : orphanDrafts.current.has(id) ? orphanDraftSync : "草稿待同步");
+    setSync(demo ? trialSync : orphanDrafts.current.has(id) ? orphanDraftSync : "草稿待同步");
     if (saveTimer.current) clearTimeout(saveTimer.current);
     saveTimer.current = setTimeout(() => flushDraft(id, saved), 420);
   }
@@ -811,7 +825,7 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
         : seedSessionLoads(startSession({ ...item.data, title: planDisplayTitle(item.data) }, item.id, today), loadHistory)
       : startFreeSession(today, kind);
     if (!existing || data !== existing[1]) upsertLocalDraft(id, data);
-    else setSync(demo ? "本机草稿" : pendingDrafts[id] ? "草稿待同步" : "云端已保存");
+    else setSync(demo ? trialSync : pendingDrafts[id] ? "草稿待同步" : "云端已保存");
     open({ kind: "session", id, data });
     trainingNav.enter(id);
   }
@@ -820,7 +834,7 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
     const latest = plans.find((plan) => plan.id === data.planId && plan.owner === me.id);
     const next = reopen(id, refreshDraftPlan(data, latest?.data));
     if (next !== data) upsertLocalDraft(id, next);
-    else setSync(demo ? "本机草稿" : pendingDrafts[id] ? "草稿待同步" : "云端已保存");
+    else setSync(demo ? trialSync : pendingDrafts[id] ? "草稿待同步" : "云端已保存");
     open({ kind: "session", id, data: next });
     trainingNav.enter(id);
   }
@@ -886,7 +900,7 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
           ...value.entries.filter((entry) => entry.owner !== me.id || entry.id !== id)] }));
         if (viewer) void refresh();
       }
-      setToast(demo ? "演示打卡完成" : queued
+      setToast(demo ? "试用训练已完成，没有保存。登录后可以记录" : queued
         ? cloud === signedOut ? "打卡已在本机保存，重新登录后自动同步" : navigator.onLine ? "打卡已在本机保存，正在同步" : "离线打卡已保存，联网后自动同步"
         : "打卡已同步到云端");
       setOverlay({ kind: "log", log: record });
@@ -967,7 +981,7 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
         sync={cloud === signedOut ? "登录已过期，训练先保存在这个浏览器里" : sync} />{exerciseDialog}{toastNotice}</OwnMoves.Provider></AnatomySubject.Provider>;
     }
     return <TrainingNotice loading={!draftsReady || cloud === "正在连接" || Boolean(routeDraft)}
-      unavailable={!recordsLoaded} onRetry={() => void refresh()} finished={Boolean(completedWorkout)} onBack={trainingNav.leave}
+      unavailable={!recordsLoaded} signIn={demo ? signInPath("/training/" + trainingNav.id) : undefined} onRetry={() => void refresh()} finished={Boolean(completedWorkout)} onBack={trainingNav.leave}
       onDetails={() => {
         if (completedWorkout) open({ kind: "log", log: completedWorkout });
         trainingNav.leave();
@@ -986,6 +1000,11 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
         {cloud === signedOut && <section className="card sync-notice" role="alert">
           <strong>{signedOut}</strong>
           <p>重新登录前，训练和打卡只保存在这个浏览器里，其他改动无法保存。{pendingCheckins.length > 0 && "有 " + pendingCheckins.length + " 次打卡等待上传。"}</p>
+          <a className="button primary small" href={signInPath()}><LogIn size={16} aria-hidden="true" /> 重新登录</a>
+        </section>}
+        {demo && lapsed && <section className="card sync-notice" role="alert">
+          <strong>{signedOut}</strong>
+          <p>现在显示的是示例数据，在这里做的训练和改动不会保存。你的记录仍在账号里，重新登录后就能看到。</p>
           <a className="button primary small" href={signInPath()}><LogIn size={16} aria-hidden="true" /> 重新登录</a>
         </section>}
         {view === "today" && <>
@@ -1011,7 +1030,7 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
           {Boolean(state.coachPlans) && <button className="import-callout home-coach-plans" type="button" onClick={() => go("coaching")}>
             <span className="tile lilac"><GraduationCap size={20} aria-hidden="true" /></span>
             <span><strong>教练发来 {state.coachPlans} 份计划</strong><small>预览并确认后加入你的日历</small></span><ChevronRight size={18} aria-hidden="true" /></button>}
-          {demo && <p className="muted home-demo">正在查看示例数据。<a href={signInPath()}>登录训练搭子</a>以同步记录。</p>}
+          {demo && !lapsed && <p className="muted home-demo">正在查看示例数据，这里的训练和改动不会保存。<a href={signInPath()}>登录训练搭子</a></p>}
           <div id="today-nutrition" hidden={nutritionPreferences.collapsed}>
             {!nutritionPreferences.collapsed && <HomeNutrition key={viewer?.id ?? "guest"} owner={viewer?.id ?? ""} today={today} revision={diaryRevision}
               shortcuts={homeNutritionShortcuts} cacheEnabled={nutritionPreferences.cacheEnabled} logs={ownNutritionLogs} open={openNutrition}

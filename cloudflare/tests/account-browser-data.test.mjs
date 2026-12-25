@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { clearDeletedAccountBrowserData } from "../features/auth/account-browser-data.ts";
+import { clearDeletedAccountBrowserData, signedInAccountKey } from "../features/auth/account-browser-data.ts";
 import { accountDeletedPath, keepReturnPath, takeReturnPath } from "../features/auth/paths.ts";
 
 function browserStorage(keys, values = {}) {
@@ -43,6 +43,16 @@ test("deletion removes the shared gym list only when it belongs to the deleted a
   };
   assert.deepEqual(remaining("account"), []);
   assert.deepEqual(remaining("another"), ["spotter:equipment", "spotter:account-workout-owner"]);
+});
+
+test("deletion forgets who is signed in only for the deleted account", () => {
+  const remaining = (owner) => {
+    const localStorage = browserStorage([], { [signedInAccountKey]: owner });
+    clearDeletedAccountBrowserData("account", { localStorage, sessionStorage: browserStorage([]) });
+    return localStorage.keys();
+  };
+  assert.deepEqual(remaining("account"), []);
+  assert.deepEqual(remaining("another"), [signedInAccountKey]);
 });
 
 test("a sign-in through another site continues to the page that asked for it, once", () => {

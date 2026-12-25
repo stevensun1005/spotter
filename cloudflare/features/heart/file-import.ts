@@ -1,4 +1,5 @@
 import { Unzip, UnzipInflate } from "fflate";
+import { loadPart } from "@/shared/load-part";
 import { appleParser, readCsv, readTcx } from "./file-formats";
 import type { HeartData, TimeWindow } from "./model";
 
@@ -23,7 +24,7 @@ function readerFor(name: string, window: TimeWindow): Reader {
       const bytes = new Uint8Array(length);
       let offset = 0;
       for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.length; }
-      if (ext === "fit") return (await import("./fit")).readFit(bytes.buffer, window);
+      if (ext === "fit") return (await loadPart(import("./fit"))).readFit(bytes.buffer, window);
       const text = new TextDecoder().decode(bytes);
       return ext === "csv" ? readCsv(text, window) : readTcx(text, window);
     },

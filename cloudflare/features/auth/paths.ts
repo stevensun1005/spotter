@@ -46,5 +46,7 @@ export function accountDeletedPath(needsAppleRevocation: boolean) {
 }
 
 export function appSessionRecoveryPath(requiresSignIn: boolean, status: "expired" | "account-changed", path: string) {
-  if (requiresSignIn) return status === "expired" ? signInPath(path) : "/";
+  // A page of the previous account would show and change the data of the one that is signed in now.
+  if (status === "account-changed") return "/";
+  if (requiresSignIn) return signInPath(path);
 }

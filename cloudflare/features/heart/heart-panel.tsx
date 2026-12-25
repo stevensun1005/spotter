@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { Check, HeartPulse, Upload } from "lucide-react";
 import { darkTheme, onThemeChange } from "@/shared/canvas-theme";
 import { errorText, send } from "@/shared/client";
+import { loadPart } from "@/shared/load-part";
 import type { Session } from "@/features/training/model";
 import { sources, workoutWindow, type HeartData } from "./model";
 import type { WhoopStatus } from "./whoop";
@@ -131,7 +132,7 @@ export function HeartPanel({ id, session, whoopResult }: { id: string; session: 
   async function importFile(file: File) {
     setBusy(true); setError(""); setResult(""); setConfirmRemove(false); setPreview(null);
     try {
-      const { importHeartFile } = await import("./file-import");
+      const { importHeartFile } = await loadPart(import("./file-import"));
       setPreview(await importHeartFile(file, workoutWindow(session), setPercent));
     } catch (reason) { setError(errorText(reason, "无法读取心率文件，请检查格式。")); }
     finally { setBusy(false); setPercent(undefined); }

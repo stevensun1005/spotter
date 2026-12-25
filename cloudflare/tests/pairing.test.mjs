@@ -7,6 +7,8 @@ const { GET, POST } = await import("../app/api/workout/route.ts");
 const { POST: engage } = await import("../app/api/friends/engagement/route.ts");
 const { changeCoaching } = await import("../features/coaching/server.ts");
 const { changeSafety } = await import("../features/friends/safety-server.ts");
+const { changeSocial, socialState } = await import("../features/friends/social-server.ts");
+const { readAccountProfile } = await import("../features/auth/profile-server.ts");
 
 async function post(owner, body, status = 200) {
   signIn(owner);
@@ -63,6 +65,28 @@ test("someone waiting in a space of their own can still enter the partner's code
   await post("lee", { action: "create" });
   await post("sam", { action: "join", invite: (await load("lee")).room.invite }, 409);
   assert.equal((await load("sam")).room.partner.id, "alex");
+});
+
+test("pairing by code ends the open partner requests of both people", async (t) => {
+  const db = database(t);
+  for (const id of ["alex", "sam", "lee", "kim"]) {
+    db.account(id);
+    signIn(id);
+    await readAccountProfile(db, id);
+  }
+  const ask = (from, to) => changeSocial(db, { id: from, name: from }, { action: "request", kind: "buddy", id: to });
+  await ask("sam", "lee");
+  await ask("kim", "alex");
+  await ask("lee", "kim");
+  await post("alex", { action: "create" });
+  const { invite } = (await load("alex")).room;
+  // A code that connects nobody leaves the requests alone.
+  await post("sam", { action: "join", invite: "0".repeat(32) }, 409);
+  assert.equal((await socialState(db, "lee", true)).incoming.length, 1);
+  await post("sam", { action: "join", invite });
+  assert.equal((await socialState(db, "lee", true)).incoming.length, 0);
+  assert.equal((await socialState(db, "alex", true)).incoming.length, 0);
+  assert.equal((await socialState(db, "kim", true)).incoming.length, 1, "a request between two others stays");
 });
 
 test("an unanswered training invitation reaches the partner's home page and leaves it once answered", async (t) => {

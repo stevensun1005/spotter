@@ -45,7 +45,7 @@ export async function socialState(db: D1Database, owner: string, includeBuddy = 
     readSocialPreferences(db, owner),
     db.prepare("SELECT r.id, r.sender, r.receiver, " + accountName("r.sender", "r.sender_name") + " AS sender_name, " +
       accountName("r.receiver", "r.receiver_name") + " AS receiver_name, r.created_at FROM friend_requests r " +
-      "WHERE (sender = ? OR receiver = ?) AND NOT " + connected("r.first_id", "r.second_id") +
+      "WHERE (sender = ? OR receiver = ?) AND NOT " + connected("r.first_id", "r.second_id") + " AND NOT " + blockedBetween("r.first_id", "r.second_id") +
       " ORDER BY created_at DESC, id").bind(owner, owner).all<RequestRow>(),
     includeBuddy ? buddyRequests(db, owner) : null,
   ]);
@@ -137,7 +137,7 @@ export async function changeSocial(db: D1Database, user: Person, mutation: Socia
         "first_training, second_training, first_nutrition, second_nutrition, first_nutrition_status, second_nutrition_status) " +
         "SELECT r.first_id, r.second_id, CASE WHEN r.receiver = r.first_id THEN ? ELSE r.sender_name END, " +
         "CASE WHEN r.receiver = r.second_id THEN ? ELSE r.sender_name END, 1, 1, 1, 0, 0, ?, ? FROM friend_requests r " +
-        "WHERE r.id = ? AND r.receiver = ? AND NOT " + connected("r.first_id", "r.second_id") +
+        "WHERE r.id = ? AND r.receiver = ? AND NOT " + connected("r.first_id", "r.second_id") + " AND NOT " + blockedBetween("r.first_id", "r.second_id") +
         " ON CONFLICT(first_id, second_id) DO UPDATE SET first_name = excluded.first_name, second_name = excluded.second_name, " +
         "linked = 1, first_training = 1, second_training = 1, first_nutrition = 0, second_nutrition = 0, " +
         "first_nutrition_status = excluded.first_nutrition_status, second_nutrition_status = excluded.second_nutrition_status " +

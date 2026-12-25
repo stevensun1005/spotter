@@ -3,6 +3,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { CalendarDays, ClipboardList, Download, HeartPulse, LifeBuoy, LogOut, Package, RefreshCw, ShieldCheck, UserRound, Users, Watch } from "lucide-react";
 import { DeleteAccount } from "@/features/auth/delete-account";
+import { forgetSignedInAccount } from "@/features/auth/account-browser-data";
 import { signInPath, signOutEndpoint } from "@/features/auth/paths";
 import { SignOutOthers } from "./sign-out-others";
 import { OAuthControls } from "@/features/auth/oauth-controls";
@@ -48,7 +49,7 @@ export function SettingsContent({ page, open, owner, name, onNicknameSaved, clou
       </SettingsRows>
       <SettingsRows>
         {owner && <SignOutOthers key={owner} owner={owner} />}
-        {owner ? <form method="post" action={signOutEndpoint}>
+        {owner ? <form method="post" action={signOutEndpoint} onSubmit={forgetSignedInAccount}>
           <button type="submit" className="settings-row">
             <span className="settings-icon" data-tone="slate"><LogOut size={18} aria-hidden="true" /></span>
             <strong>退出当前账号</strong>

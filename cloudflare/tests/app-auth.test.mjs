@@ -184,5 +184,6 @@ test("iPhone session recovery preserves the workout for reauthentication and rel
   assert.equal(appSessionRecoveryPath(true, "expired", "//external.invalid/"), signInPath());
   assert.equal(appSessionRecoveryPath(true, "account-changed", workout), "/");
   assert.equal(appSessionRecoveryPath(false, "expired", workout), undefined);
-  assert.equal(appSessionRecoveryPath(false, "account-changed", workout), undefined);
+  // A web page that belongs to the previous account is replaced as well.
+  assert.equal(appSessionRecoveryPath(false, "account-changed", workout), "/");
 });

@@ -38,6 +38,12 @@ export async function joinPair(db: D1Database, owner: string, name: string, invi
       "JOIN rooms r ON r.id = joined.room WHERE joined.user = ? AND r.invite = ? " +
       "AND request.first_id = MIN(joined.user, partner.user) AND request.second_id = MAX(joined.user, partner.user))")
       .bind(owner, invite),
+    // Requests to become partners are over for both, as when one is accepted.
+    db.prepare("DELETE FROM buddy_requests AS request WHERE EXISTS (SELECT 1 FROM members joined " +
+      "JOIN members partner ON partner.room = joined.room AND partner.user <> joined.user " +
+      "JOIN rooms r ON r.id = joined.room WHERE joined.user = ? AND r.invite = ? " +
+      "AND (request.first_id IN (joined.user, partner.user) OR request.second_id IN (joined.user, partner.user)))")
+      .bind(owner, invite),
     db.prepare("DELETE FROM rooms WHERE owner = ? AND NOT EXISTS (SELECT 1 FROM members WHERE room = rooms.id)").bind(owner),
   ]);
   if (joined.meta.changes) return;
