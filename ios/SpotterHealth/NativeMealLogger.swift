@@ -527,6 +527,7 @@ struct NativeMealLogger: View {
     @State private var basket: [NativeMealLoggerItem] = []
     /// Personal foods saved in this sheet, shown before the payload's copy catches up.
     @State private var addedPersonal: [NativeNutritionFood] = []
+    @State private var removedPersonal: Set<String> = []
     @State private var favorites: [String] = []
     @State private var templates: [NativeFavoriteMeal] = []
     @State private var sheet: Sheet?
@@ -583,9 +584,9 @@ struct NativeMealLogger: View {
 
     /// A refreshed payload still supplies saved foods, while entries from this sheet take precedence.
     private var personal: [NativeNutritionFood] {
-        guard !addedPersonal.isEmpty else { return savedPersonal }
-        let added = Set(addedPersonal.map(\.id))
-        return addedPersonal + savedPersonal.filter { !added.contains($0.id) }
+        guard !addedPersonal.isEmpty || !removedPersonal.isEmpty else { return savedPersonal }
+        let replaced = Set(addedPersonal.map(\.id)).union(removedPersonal)
+        return addedPersonal + savedPersonal.filter { !replaced.contains($0.id) }
     }
 
     private var favoriteFoods: [NativeNutritionFood] {
@@ -1319,6 +1320,12 @@ struct NativeMealLogger: View {
                                        carryDraft = current
                                        queuedCover = .camera
                                        sheet = nil
+                                   },
+                                   removed: { id in
+                                       addedPersonal.removeAll { $0.id == id }
+                                       removedPersonal.insert(id)
+                                       if favorites.contains(id) { favorites = store.setFavorite(id, false) }
+                                       show("已从「我的食物」删除")
                                    }) { food, grams, portion in
                 var food = food
                 // 修改营养数值不会改份量，原来的「个 / 份」要一起留下。
@@ -2039,6 +2046,7 @@ private struct NativeCustomFoodEditor: View {
     let existing: [String]
     let locked: Bool
     let takePhoto: (NativeCustomFoodDraft) -> Void
+    let removed: (String) -> Void
     let saved: (NativeNutritionFood, Double?, NativeFoodPortion?) -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -2047,16 +2055,19 @@ private struct NativeCustomFoodEditor: View {
     @State private var draft: NativeCustomFoodDraft
     @State private var editsBarcodeUnit: Bool
     @State private var showsNutritionValues: Bool
+    @State private var confirmingRemoval = false
     @State private var busy = false
     @State private var error: String?
 
     init(api: NativeAPI, owner: String, draft: NativeCustomFoodDraft, existing: [String], locked: Bool,
-         takePhoto: @escaping (NativeCustomFoodDraft) -> Void, saved: @escaping (NativeNutritionFood, Double?, NativeFoodPortion?) -> Void) {
+         takePhoto: @escaping (NativeCustomFoodDraft) -> Void, removed: @escaping (String) -> Void,
+         saved: @escaping (NativeNutritionFood, Double?, NativeFoodPortion?) -> Void) {
         self.api = api
         self.owner = owner
         self.existing = existing
         self.locked = locked
         self.takePhoto = takePhoto
+        self.removed = removed
         self.saved = saved
         var initial = draft
         if initial.consumed.isEmpty { initial.consumed = initial.basis == .serving ? initial.servingGrams : "" }
@@ -2142,7 +2153,19 @@ private struct NativeCustomFoodEditor: View {
                     }
                     .disabled(busy || locked || per100g == nil || quantityOutOfRange || !(1...100).contains(name.utf16.count))
                 }
+                if draft.editsSaved {
+                    Section {
+                        Button("从「我的食物」删除", role: .destructive) { confirmingRemoval = true }
+                            .disabled(busy || locked)
+                    } footer: {
+                        Text("已经记下的饮食不受影响。")
+                    }
+                }
             }
+            .alert("删除「\(name.isEmpty ? "这个食物" : name)」？", isPresented: $confirmingRemoval) {
+                Button("删除", role: .destructive) { Task { await remove() } }
+                Button("取消", role: .cancel) {}
+            } message: { Text("以后搜索和扫码不再出现这个食物。已经记下的饮食不变。") }
             .scrollContentBackground(.hidden)
             .scrollDismissesKeyboard(.interactively)
             .background(SpotterPalette.background.ignoresSafeArea())
@@ -2215,6 +2238,19 @@ private struct NativeCustomFoodEditor: View {
             TextField("未填", text: value).keyboardType(.decimalPad).multilineTextAlignment(.trailing)
                 .foregroundStyle(SpotterPalette.ink).accessibilityLabel(title)
         }
+    }
+
+    private func remove() async {
+        guard !busy, !locked else { return }
+        busy = true
+        error = nil
+        defer { busy = false }
+        do {
+            try await api.spotterSend("/api/library", body: ["action": "remove", "expectedOwner": owner, "kind": "food", "id": draft.id])
+            NotificationCenter.default.post(name: .spotterNativeNutritionUpdated, object: nil)
+            removed(draft.id)
+            dismiss()
+        } catch { self.error = error.localizedDescription }
     }
 
     private func save() async {

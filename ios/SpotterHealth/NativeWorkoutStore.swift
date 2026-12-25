@@ -112,6 +112,10 @@ final class NativeWorkoutStore: ObservableObject {
     private static let snapshotQueue = DispatchQueue(label: "app.spotter.health.workout-snapshot", qos: .utility)
     private var draftTask: Task<Void, Never>?
     private var draftAgain = false
+    /// 这份草稿上次读到或保存的云端版本。服务端不返回版本时没有它，保存会直接替换云端草稿。
+    private var draftBase: DraftBase?
+    /// 已发出但没收到结果的草稿。云端留着它时只是需要再存一次，不算另一台设备的改动。
+    private var unconfirmedDraft: NativeWorkoutEntry?
     private var pendingRemovalAfterUpload = false
     private var syncRetryTask: Task<Void, Never>?
     private var syncRetryAttempt = 0
@@ -290,6 +294,7 @@ final class NativeWorkoutStore: ObservableObject {
             if let completion = saved.lastSetCompletion, completion.workoutID == active?.id { lastSetCompletion = completion }
             setCountdown = saved.setCountdown
             draftNeedsSync = active != nil && (saved.draftNeedsSync ?? true)
+            draftBase = saved.draftBase.flatMap { $0.workoutID == active?.id ? $0 : nil }
             pendingCheckins = saved.pending.filter { $0.owner == owner && $0.kind == "log" }
             let queued = Set(pendingCheckins.map(\.id))
             rejectedCheckins = (saved.rejected ?? [:]).filter { queued.contains($0.key) }
@@ -354,7 +359,10 @@ final class NativeWorkoutStore: ObservableObject {
         let setCountdown: NativeWorkoutSession.SetCountdown?
         var receivedWatchCheckins: [UUID]? = nil
         var rejected: [String: String]? = nil
+        var draftBase: DraftBase? = nil
     }
+
+    private struct DraftBase: Codable { let workoutID: String; let updated: String }
 
     private struct Snapshot: Codable {
         let origin: String
@@ -391,7 +399,8 @@ final class NativeWorkoutStore: ObservableObject {
             let recovery = Recovery(origin: origin, owner: owner, active: active, pending: pendingCheckins,
                                     discarded: discardedDrafts, draftNeedsSync: draftNeedsSync, lastSetCompletion: completion,
                                     setCountdown: activeSetCountdown, receivedWatchCheckins: receivedWatchCheckins,
-                                    rejected: rejectedCheckins.isEmpty ? nil : rejectedCheckins)
+                                    rejected: rejectedCheckins.isEmpty ? nil : rejectedCheckins,
+                                    draftBase: draftBase.flatMap { $0.workoutID == active?.id ? $0 : nil })
             try Self.writeLocal(recovery, to: cacheURL)
             return true
         } catch { errorMessage = "本机恢复记录未保存，请保持 App 打开并联网保存。"; return false }
@@ -467,6 +476,7 @@ final class NativeWorkoutStore: ObservableObject {
                 draftNeedsSync = false
                 persist()
             }
+            adoptNewerDraft(from: value.entries)
             if status != "云端已连接" { status = "云端已连接" }
             if errorMessage != nil { errorMessage = nil }
             await flushLocalChanges()
@@ -731,6 +741,8 @@ final class NativeWorkoutStore: ObservableObject {
         recentHistoryStart = nil
         lastSetCompletion = nil
         setCountdown = nil
+        draftBase = nil
+        unconfirmedDraft = nil
         receivedWatchCheckins = []
         watchHistory = nil
         active = nil; pendingCheckins = []; rejectedCheckins = [:]; entries = []; room = .null
@@ -834,6 +846,7 @@ final class NativeWorkoutStore: ObservableObject {
         lastSetCompletion = nil
         active = entry
         active?.data = restored.raw
+        draftBase = .init(workoutID: entry.id, updated: entry.updated)
         errorMessage = nil
         changed()
     }
@@ -1150,13 +1163,21 @@ final class NativeWorkoutStore: ObservableObject {
         }
     }
 
-    private struct Upload: Encodable { let action: String; let expectedOwner: String; let id: String; let data: NativeJSON }
+    private struct Upload: Encodable {
+        let action: String; let expectedOwner: String; let id: String; let data: NativeJSON
+        /// 只有草稿带版本。云端已被另一台设备更新时返回 409 和当前草稿。
+        var base: String? = nil
+    }
     private struct Receipt: Decodable { let data: NativeJSON; let updated: String }
+    private struct DraftReceipt: Decodable { let updated: String? }
+    private struct DraftConflict: Decodable { let code: String?; let current: Receipt? }
 
     func saveDraft() async {
         guard draftNeedsSync, networkAvailable != false else { return }
         guard !draftSaveInFlight else { draftAgain = true; return }
         guard let snapshot = active, snapshot.kind == "draft" else { return }
+        let base = draftBase.flatMap { $0.workoutID == snapshot.id ? $0.updated : nil }
+        let unconfirmed = unconfirmedDraft.flatMap { $0.id == snapshot.id ? $0 : nil }
         draftSaveInFlight = true
         defer {
             draftSaveInFlight = false
@@ -1164,10 +1185,14 @@ final class NativeWorkoutStore: ObservableObject {
         }
         do {
             let revision = localRevision
-            let body = Upload(action: "draft", expectedOwner: owner, id: snapshot.id, data: snapshot.data)
-            _ = try await api.request("/api/workout", method: "POST", json: JSONEncoder().encode(body))
+            let body = Upload(action: "draft", expectedOwner: owner, id: snapshot.id, data: snapshot.data, base: base)
+            unconfirmedDraft = snapshot
+            let response = try await api.request("/api/workout", method: "POST", json: JSONEncoder().encode(body))
             guard revision == localRevision else { return }
+            unconfirmedDraft = nil
             guard active?.id == snapshot.id, active?.kind == "draft" else { return }
+            draftBase = (try? JSONDecoder().decode(DraftReceipt.self, from: response))?.updated
+                .map { DraftBase(workoutID: snapshot.id, updated: $0) }
             if active?.data == snapshot.data {
                 draftNeedsSync = false
                 localDraftSaved = persist()
@@ -1177,9 +1202,44 @@ final class NativeWorkoutStore: ObservableObject {
             else { draftAgain = true }
         } catch {
             guard !Task.isCancelled, active?.id == snapshot.id else { return }
+            if mergeConflictingDraft(error, base: base, unconfirmed: unconfirmed) { return }
             status = localDraftSaved ? "草稿已保存到本机，等待同步" : "本机保存失败"
             retryIfTransient(error)
         }
+    }
+
+    /// 另一台设备更新过这份草稿：合并两边完成的组，再用新版本保存一次。
+    private func mergeConflictingDraft(_ error: Error, base: String?, unconfirmed: NativeWorkoutEntry?) -> Bool {
+        guard let failure = error as? NativeAPIError, failure.statusCode == 409, let body = failure.responseBody,
+              let conflict = try? JSONDecoder().decode(DraftConflict.self, from: body), conflict.code == "draft_conflict",
+              let current = conflict.current, current.updated != base,
+              let entry = active, let session = entry.session else { return false }
+        let cloud = NativeWorkoutEntry(id: entry.id, owner: owner, kind: "draft", updated: current.updated, data: current.data)
+        unconfirmedDraft = nil
+        draftBase = .init(workoutID: entry.id, updated: current.updated)
+        let own = unconfirmed.map { $0.data["rows"] == current.data["rows"] } ?? false
+        if !own, let theirs = cloud.session {
+            replaceActive(with: session.merged(with: theirs))
+            status = "已合并另一台设备上的训练进度"
+        }
+        draftAgain = true
+        return true
+    }
+
+    /// 这台设备没有未保存的改动时，直接跟上另一台设备的新进度。
+    private func adoptNewerDraft(from entries: [NativeWorkoutEntry]) {
+        guard let entry = active, !isBusy, !draftNeedsSync, !draftSaveInFlight, activeSetCountdown == nil,
+              let base = draftBase, base.workoutID == entry.id, let session = entry.session,
+              let cloud = entries.first(where: { $0.id == entry.id && $0.owner == owner && $0.kind == "draft" }),
+              cloud.updated > base.updated, let theirs = cloud.session else { return }
+        draftBase = .init(workoutID: entry.id, updated: cloud.updated)
+        replaceActive(with: session.adopting(theirs))
+    }
+
+    private func replaceActive(with session: NativeWorkoutSession) {
+        active?.data = session.raw
+        if setCountdown != nil, activeSetCountdown == nil { setCountdown = nil }
+        localDraftSaved = persist()
     }
 
     func finish() async -> NativeWorkoutEntry? { finishLocally() }

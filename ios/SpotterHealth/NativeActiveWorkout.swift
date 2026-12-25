@@ -1217,6 +1217,7 @@ struct NativeActiveWorkoutView: View {
             guard value.isFinite, value >= 0, value <= NativeSetNumberText.maximum(for: target.key),
                   target.key != "rpe" || (value >= 1 && (value * 2).rounded() == value * 2) else { return }
             store.mutate { session in
+                guard session.line(at: .init(move: target.move, row: target.row)) != nil else { return }
                 let indices = index == 1 ? Array(0..<target.row) : Array((target.row + 1)..<session.rows[target.move].count)
                 for row in indices {
                     if target.right { var right = session.rows[target.move][row]["right"]; guard case .object = right else { continue }; right[target.key] = .number(value); session.setLine(move: target.move, row: row, key: "right", value: right) }

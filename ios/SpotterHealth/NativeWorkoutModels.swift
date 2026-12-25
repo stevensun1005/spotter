@@ -253,18 +253,27 @@ enum NativePlanImport {
                 .replacingOccurrences(of: "**", with: "")
                 .trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "|")))
         }.filter { !$0.isEmpty }
-        let prescription = #"^(.+?)\s*(?:[：:|]\s*|\s+)(\d{1,2})\s*(?:组\s*(?:[×xX*]|每组)?\s*|[×xX*]\s*)(\d{1,3})(?:\s*[-–~～至]\s*(\d{1,3}))?\s*(秒|次)?(.*)$"#
+        let prescription = #"^(.+?)\s*(?:[：:|]\s*|\s+)(\d{1,2})\s*(?:组\s*(?:[×xX*]|每组)?\s*|[×xX*]\s*)(\d{1,3})(?:\s*[-–~～至]\s*(\d{1,3}))?\s*(分钟|mins?\b|minutes?\b|秒钟?|s\b|secs?\b|seconds?\b|次)?(.*)$"#
+        let separators = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "|：:,，@"))
+        var others: [String] = []
         let moves = lines.compactMap { line -> NativeJSON? in
-            guard let fields = captures(prescription, in: line).first else { return nil }
-            let name = fields[1].trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "|：:")))
-            let timed = fields[5] == "秒"
-            let weight = captures(#"(\d+(?:\.\d+)?)\s*(kg|lbs?|公斤|磅)"#, in: fields[6]).first
+            guard let fields = captures(prescription, in: line).first else { others.append(line); return nil }
+            var name = fields[1].trimmingCharacters(in: separators)
+            let unitText = fields[5].lowercased()
+            let minutesPerSet = unitText == "分钟" || unitText.hasPrefix("min")
+            let timed = minutesPerSet || unitText.hasPrefix("秒") || unitText.hasPrefix("s")
+            var weight = captures(#"(\d+(?:\.\d+)?)\s*(kg|lbs?|公斤|磅)"#, in: fields[6]).first
+            // 「深蹲 100kg 5×5」：重量写在组次前面。
+            if weight == nil, let leading = captures(#"^(.*?\S)[\s,，@：:]*?(\d+(?:\.\d+)?)\s*(kg|lbs?|公斤|磅)$"#, in: name).first {
+                name = leading[1].trimmingCharacters(in: separators)
+                weight = [leading[0], leading[2], leading[3]]
+            }
             let unit = weight?[2].lowercased() ?? "kg"
             var move = NativePreferenceKey.newMove(name: name, sets: Int(fields[2]) ?? 0,
                                                     reps: timed ? 0 : Int(fields[3]) ?? 0,
                                                     unit: unit.hasPrefix("lb") || unit == "磅" ? "lb" : "kg")
             move["weight"] = .number(weight.flatMap { Double($0[1]) } ?? 0)
-            if timed { move["seconds"] = .number(Double(fields[3]) ?? 0) }
+            if timed { move["seconds"] = .number((Double(fields[3]) ?? 0) * (minutesPerSet ? 60 : 1)) }
             if !timed, let maximum = Double(fields[4]) { move["repsMax"] = .number(maximum) }
             if let rest = captures(#"(?:休息|rest)\s*[:：]?\s*(\d{1,3})\s*(?:秒|s\b)"#, in: fields[6]).first {
                 move["restSeconds"] = .number(Double(rest[1]) ?? 0)
@@ -275,7 +284,8 @@ enum NativePlanImport {
         let title = lines.first { line in
             !line.contains("https://") && !line.contains("|") && !moves.contains { line.contains($0["name"].string) }
         }.map { String($0.prefix(100)) }
-        let minutes = captures(#"(\d{1,3})\s*(?:分钟|min\b)"#, in: raw).first.flatMap { Double($0[1]) } ?? 0
+        // 只看动作以外的文字，「平板支撑 3×1 分钟」不是整场时长。
+        let minutes = captures(#"(\d{1,3})\s*(?:分钟|min\b)"#, in: others.joined(separator: "\n")).first.flatMap { Double($0[1]) } ?? 0
         var seen: Set<String> = []
         var links = captures(#"https://[^\s<>\"，。；）]+"#, in: raw).map {
             $0[0].replacingOccurrences(of: #"[\])!?，。；,;]+$"#, with: "", options: .regularExpression)
@@ -559,6 +569,49 @@ struct NativeWorkoutSession: Equatable, Sendable {
     mutating func resume(at now: Int64 = Self.nowMilliseconds) {
         guard !isRunning else { return }
         raw["clock"] = .object(["elapsed": .number(Double(elapsedMilliseconds(at: now))), "runningSince": .number(Double(now))])
+    }
+
+    /// 同一场训练在两台设备上继续过：任何一边完成的组都算完成。动作不同时整份保留完成组更多的一边。
+    /// 规则和网页的 `merge-draft.ts` 相同。计时取较长的一边，是否在走以这台设备为准。
+    func merged(with cloud: NativeWorkoutSession, at now: Int64 = Self.nowMilliseconds) -> NativeWorkoutSession {
+        func moves(_ session: NativeWorkoutSession) -> [[String]] {
+            session.plan.exercises.map { [$0["name"].string, $0["catalogueId"].string, NativeExerciseHistory.unit(of: $0)] }
+        }
+        var result = self
+        if moves(self) == moves(cloud), rows.count == cloud.rows.count {
+            let rows = zip(self.rows, cloud.rows).map { mine, theirs in
+                (0..<max(mine.count, theirs.count)).map { index -> NativeJSON in
+                    guard mine.indices.contains(index) else { return theirs[index] }
+                    guard theirs.indices.contains(index), theirs[index]["done"].bool, !mine[index]["done"].bool else { return mine[index] }
+                    return theirs[index]
+                }
+            }
+            var fields = cloud.raw.object
+            for (key, value) in raw.object { fields[key] = value }
+            if raw["note"].string.isEmpty { fields["note"] = cloud.raw["note"] == .null ? raw["note"] : cloud.raw["note"] }
+            result.raw = .object(fields)
+            result.raw["rows"] = .array(rows.map(NativeJSON.array))
+            var exercises = plan.exercises
+            for index in exercises.indices where rows.indices.contains(index) { exercises[index]["sets"] = .number(Double(rows[index].count)) }
+            result.raw["plan"]["exercises"] = .array(exercises)
+        } else if cloud.completedSets > completedSets {
+            result = cloud
+        }
+        result.keepClock(of: self, and: cloud, at: now)
+        return result
+    }
+
+    /// 换成云端的进度，计时不倒退，也不改变这台设备是否在计时。
+    func adopting(_ cloud: NativeWorkoutSession, at now: Int64 = Self.nowMilliseconds) -> NativeWorkoutSession {
+        var result = cloud
+        result.keepClock(of: self, and: cloud, at: now)
+        return result
+    }
+
+    private mutating func keepClock(of local: NativeWorkoutSession, and cloud: NativeWorkoutSession, at now: Int64) {
+        guard case .object = local.raw["clock"] else { return }
+        raw["clock"] = .object(["elapsed": .number(Double(max(local.elapsedMilliseconds(at: now), cloud.elapsedMilliseconds(at: now)))),
+                                "runningSince": local.isRunning ? .number(Double(now)) : .null])
     }
 
     var runningRestDeadlineMilliseconds: Int64? {

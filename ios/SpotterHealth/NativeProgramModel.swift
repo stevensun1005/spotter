@@ -205,7 +205,11 @@ struct NativeTrainingProgram: Codable, Equatable, Identifiable {
                         move["repsMax"] = .number(maximum)
                     }
                 }
-                if nextWeight != oldWeight { move.removeValue(forKey: "loadPercent") }
+                if nextWeight != oldWeight {
+                    move.removeValue(forKey: "loadPercent")
+                    // 和手动填写重量一样固定下来，否则开练时会按上次的记录改回更重的重量。
+                    move["fixedLoad"] = nextWeight > 0 ? .bool(true) : nil
+                }
                 move["weight"] = .number(nextWeight)
                 move["reps"] = .number(nextReps)
                 return .object(move)

@@ -1485,11 +1485,16 @@ struct NativeCoachView: View {
                 error = "请选择喝的是哪一款蛋白粉。"
                 return
             }
-            var continued = drink
-            if input != "重试" { continued.text += "，" + input }
-            let next = continued
-            Task { await recordDrink(next) }
-            return
+            if input == "重试" || Self.addsDrinkDetail(input) {
+                var continued = drink
+                if input != "重试" { continued.text += "，" + input }
+                let next = continued
+                Task { await recordDrink(next) }
+                return
+            }
+            // 换了话题：放下这一杯，按平常的方式处理这句话。
+            session.pendingDrink = nil
+            error = nil
         }
         if isProteinRecipeCommand(input) {
             Task { await handleProteinRecipeCommand(input) }
@@ -1617,6 +1622,15 @@ struct NativeCoachView: View {
             }
             session.lines.append(Line(role: "local", content: summary, recommendations: results))
         }
+    }
+
+    /// 对这一杯的补充只会是日期、份量、粉或牛奶种类。其他话不拼进去。
+    private static func addsDrinkDetail(_ input: String) -> Bool {
+        let note = input.precomposedStringWithCompatibilityMapping
+        let otherTopic = "[?]|什么|怎么|如何|多少|吗[。!]?$|练|吃|体重|计划|帮我(?!记)"
+        let detail = "\\d|奶|水|粉|脂|杯|勺|克|毫升|今天|今日|昨天|昨日|前天|\\b(?:milk|water|whey)\\b"
+        return note.utf16.count <= 60 && note.range(of: otherTopic, options: .regularExpression) == nil &&
+            note.range(of: detail, options: [.regularExpression, .caseInsensitive]) != nil
     }
 
     private func isDrinkCommand(_ input: String) -> Bool {

@@ -42,7 +42,8 @@ struct NativeProviderStatus: Equatable, Sendable {
 
 enum NativeAPIError: LocalizedError {
     case invalidRequest, invalidResponse, accountChanged, keychain, cancelled
-    case server(status: Int, message: String)
+    /// `body` 是服务器返回的原文，供需要读附加字段的调用方使用。
+    case server(status: Int, message: String, body: Data? = nil)
 
     var errorDescription: String? {
         switch self {
@@ -51,12 +52,17 @@ enum NativeAPIError: LocalizedError {
         case .accountChanged: return "当前登录已变更，请重试。"
         case .keychain: return "暂时无法访问安全的账号存储。请解锁手机后重试。"
         case .cancelled: return nil
-        case .server(_, let message): return message
+        case .server(_, let message, _): return message
         }
     }
 
     var statusCode: Int? {
-        if case .server(let status, _) = self { return status }
+        if case .server(let status, _, _) = self { return status }
+        return nil
+    }
+
+    var responseBody: Data? {
+        if case .server(_, _, let body) = self { return body }
         return nil
     }
 }
@@ -288,7 +294,8 @@ actor NativeAPI {
         }
         guard (200..<300).contains(status) else {
             let message = (try? JSONDecoder().decode(Problem.self, from: result.data))?.error
-            throw NativeAPIError.server(status: status, message: message.map { String($0.prefix(300)) } ?? "服务器暂时无法处理此请求。")
+            throw NativeAPIError.server(status: status, message: message.map { String($0.prefix(300)) } ?? "服务器暂时无法处理此请求。",
+                                        body: result.data)
         }
         return result
     }

@@ -370,6 +370,7 @@ struct NativeWorkoutSmoke {
                "Undo restores the prescribed target for a fresh countdown")
 
         try exerciseSettings(started: started)
+        twoDevices(started: started)
 
         let imported = try NativePlanImport.parse("""
         ## Synthetic lower body
@@ -402,6 +403,23 @@ struct NativeWorkoutSmoke {
                NativeExerciseTempo.display(cueTempo, category: training.category)?.value == "2-0-1" &&
                NativeExerciseTempo.display(training.exercises[1], category: training.category) == nil,
                "Repeated strength exercises can use a suggestion and timed holds keep their time prescription")
+        let written = NativePlan(raw: try NativePlanImport.parse("""
+        周五练腿
+        深蹲 100kg 5x5
+        臀推，80.5 公斤 4×8–10次
+        平板支撑 3×1分钟
+        侧平板 2x45s
+        农夫行走 3×2 min，休息 60 秒
+        """, today: "2026-11-24")[0])
+        expect(written.title == "周五练腿" && written.exercises.map { $0["name"].string } == ["深蹲", "臀推", "平板支撑", "侧平板", "农夫行走"],
+               "A weight written before the sets is not part of the exercise name")
+        expect(written.exercises[0]["weight"].number == 100 && written.exercises[0]["sets"].number == 5 && written.exercises[0]["reps"].number == 5 &&
+               written.exercises[1]["weight"].number == 80.5 && written.exercises[1]["repsMax"].number == 10,
+               "A weight written before the sets is imported")
+        expect(written.exercises[2]["seconds"].number == 60 && written.exercises[2]["reps"].number == 0 &&
+               written.exercises[3]["seconds"].number == 45 && written.exercises[4]["seconds"].number == 120 && written.exercises[4]["restSeconds"].number == 60 &&
+               written.raw["minutes"].number == 0,
+               "Minutes and seconds per set become timed sets, not reps or the length of the workout")
         let videos = try NativePlanImport.parse("https://b23.tv/test\nhttps://b23.tv/test", today: "2026-11-24")
         expect(videos.count == 1 && videos[0]["exercises"].array.isEmpty, "A unique video creates an exercise-free plan")
         let json = String(decoding: try JSONEncoder().encode(training.raw), as: UTF8.self)
@@ -416,6 +434,44 @@ struct NativeWorkoutSmoke {
             let data = try JSONEncoder().encode(Upload(id: id, data: result.raw))
             print(String(decoding: data, as: UTF8.self))
         } else { print("PASS native workout: clock, rest adjustment, exercise settings, set undo, side volume, set reuse, supersets, cardio/HIIT, check-in ID, time window, sharing and imports") }
+    }
+
+    private static func twoDevices(started: Int64) {
+        let squat = NativePreferenceKey.newMove(name: "深蹲", sets: 3, reps: 5, unit: "kg")
+        let plan = NativePlan(raw: .object(["title": .string("两台设备"), "date": .string("2026-11-24"), "category": .string("力量训练"),
+                                            "minutes": .number(30), "exercises": .array([squat, NativePreferenceKey.newMove(name: "卧推", sets: 2, reps: 5, unit: "kg")])]))
+        var phone = NativeWorkoutSession.start(plan: plan, planId: "", now: started)
+        var web = phone
+        phone.setLine(move: 0, row: 0, key: "done", value: .bool(true))
+        phone.setLine(move: 0, row: 2, key: "weight", value: .number(90))
+        web.setLine(move: 0, row: 1, key: "done", value: .bool(true))
+        web.setLine(move: 0, row: 1, key: "weight", value: .number(100))
+        web.addSet(move: 1)
+        web.raw["note"] = .string("网页写的心得")
+        web.pause(at: started + 50_000)
+        let merged = phone.merged(with: web, at: started + 60_000)
+        precondition(merged.completedSets == 2 && merged.rows[0][1]["weight"].number == 100 && merged.rows[0][2]["weight"].number == 90,
+               "Sets finished on either device stay finished and an unfinished set keeps this device's value")
+        precondition(merged.rows[1].count == 3 && merged.plan.exercises[1]["sets"].number == 3 && merged.raw["note"].string == "网页写的心得",
+               "A set added on the other device and its note are kept")
+        precondition(merged.isRunning && merged.elapsedMilliseconds(at: started + 60_000) == 60_000 && merged.elapsedMilliseconds(at: started + 61_000) == 61_000,
+               "Merging keeps this device's running clock")
+
+        var paused = phone
+        paused.pause(at: started + 10_000)
+        let adopted = paused.adopting(web, at: started + 90_000)
+        precondition(!adopted.isRunning && adopted.elapsedMilliseconds(at: started + 90_000) == 50_000 && adopted.completedSets == 1 && adopted.rows[0][1]["done"].bool,
+               "A paused workout follows the other device without starting its clock")
+
+        var swapped = web
+        var moves = swapped.plan.exercises
+        moves[1]["name"] = .string("推举")
+        swapped.raw["plan"]["exercises"] = .array(moves)
+        precondition(phone.merged(with: swapped, at: started + 60_000).plan.exercises[1]["name"].string == "卧推",
+               "With different exercises and as many finished sets, this device's workout is kept whole")
+        swapped.setLine(move: 0, row: 2, key: "done", value: .bool(true))
+        precondition(phone.merged(with: swapped, at: started + 60_000).plan.exercises[1]["name"].string == "推举",
+               "With different exercises, the copy with more finished sets is kept whole")
     }
 
     private static func exerciseSettings(started: Int64) throws {
