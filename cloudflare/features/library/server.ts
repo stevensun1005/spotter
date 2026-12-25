@@ -196,7 +196,9 @@ export async function removeLibrary(owner: string, kind: "template" | "nutrition
   if (kind === "template") {
     if (!revision) throw staleLibraryItem();
     const [, removed] = await db.batch(removeTemplateRevision(db, owner, id, revision, nextRevision(new Date().toISOString(), [revision])));
-    if (!removed?.meta.changes) throw staleLibraryItem();
+    // A delete is sent again when its answer was lost. Only a template that is still there was changed elsewhere.
+    if (!removed?.meta.changes && await db.prepare("SELECT 1 FROM personal_library WHERE owner=? AND kind='template' AND id=?")
+      .bind(owner, id).first()) throw staleLibraryItem();
   } else if (kind === "food") {
     // Diary entries keep their own numbers, so removing a food only takes it and its portions out of the food list.
     await db.prepare("DELETE FROM personal_library WHERE owner = ? AND kind IN ('food', 'food-portions') AND id = ?").bind(owner, id).run();

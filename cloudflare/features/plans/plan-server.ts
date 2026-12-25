@@ -76,5 +76,8 @@ export async function deletePlan(db: D1Database, owner: string, id: string, revi
   if (!revision) throw stale();
   const result = await db.prepare("UPDATE entries SET kind='deleted-plan',payload='{}',updated=? WHERE owner=? AND id=? AND kind='plan' AND updated=?")
     .bind(nextRevision(now, [revision]), owner, id, revision).run();
-  if (!result.meta.changes) throw stale();
+  if (result.meta.changes) return;
+  // The same delete is sent again when its answer was lost.
+  const gone = await db.prepare("SELECT 1 FROM entries WHERE owner=? AND id=? AND kind='deleted-plan'").bind(owner, id).first();
+  if (!gone) throw stale();
 }

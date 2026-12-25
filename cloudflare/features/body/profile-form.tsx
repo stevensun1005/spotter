@@ -2,6 +2,7 @@
 
 import { useState, type FormEvent } from "react";
 import { bodyProfileValues, type BodyProfile } from "./profile";
+import { errorText } from "@/shared/client";
 
 export const bodyNumber = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 2 });
 
@@ -37,7 +38,7 @@ export function BodyProfileForm({ profile, weightKg, weightDate, today, revision
       await save(values.data);
       setStatus("身体档案已保存到云端。");
     } catch (reason) {
-      setStatus(reason instanceof Error ? reason.message : "身体档案保存失败，请重试。");
+      setStatus(errorText(reason, "身体档案还没保存，请检查网络后重试。"));
     } finally { setBusy(false); }
   }
 

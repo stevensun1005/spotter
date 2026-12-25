@@ -49,7 +49,7 @@ export function BodyView({ enabled, today, onProfileSaved }: {
       await body.save({ kind: "nutrition", id: id || newId, date, entry: metric === "weight"
         ? { type: "weight", kg: Number(value) } : { type: "measurement", metric, value: Number(value) } });
       stopEditing(); setNewId(crypto.randomUUID()); setStatus("已保存到云端");
-    } catch (error) { setStatus(error instanceof Error ? error.message : "无法保存，请重试。"); }
+    } catch (error) { setStatus(errorText(error)); }
     finally { setBusy(false); }
   }
   async function remove(row: typeof rows[number]) {

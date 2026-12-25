@@ -191,6 +191,8 @@ export function AiCoachPanel({ active, compact, onExpand, owner, today, selected
     options?: { id: string; name: string }[];
     duplicate?: boolean;
     final?: boolean;
+    /** No answer came back. Sending the same request again cannot store it twice. */
+    failed?: boolean;
   }>();
   const lastProtein = useRef<{ flow: ProteinFlow; saved: ProteinProduct; receipt: CoachProteinReceipt }>(null);
   const cameraInput = useRef<HTMLInputElement>(null);
@@ -436,7 +438,8 @@ export function AiCoachPanel({ active, compact, onExpand, owner, today, selected
         actions?.photoMeal?.refreshed?.();
       }
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "这次蛋白粉记录暂未完成，请重试。");
+      setSavedDrink((held) => held?.request === payload ? { ...held, failed: true } : held);
+      setError(errorText(reason, "还没收到保存结果，请检查网络后重试。同一杯不会重复记。"));
     } finally {
       writing.current = false;
       setWaiting(false);
@@ -454,7 +457,7 @@ export function AiCoachPanel({ active, compact, onExpand, owner, today, selected
         localReply: "已撤销 " + turn.drink.date + " 的「" + turn.drink.entry.name + "」。" });
       actions?.photoMeal?.refreshed?.();
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "暂时无法撤销。");
+      setError(errorText(reason, "还没撤销，请检查网络后重试。"));
     } finally {
       writing.current = false;
       setWaiting(false);
@@ -1003,7 +1006,11 @@ export function AiCoachPanel({ active, compact, onExpand, owner, today, selected
           disabled={waiting || Boolean(limitMessage)} onClick={() => void recordSavedDrink({ ...savedDrink.request, productId: option.id })}>{option.name}</button>)}
         {savedDrink.duplicate ? <button className="button outline small" type="button" disabled={waiting || Boolean(limitMessage)}
           onClick={() => void recordSavedDrink({ ...savedDrink.request, anotherCup: true })}>刚喝了另一杯，继续记</button>
-          : <button className="text-button" type="button" onClick={() => setSavedDrink(undefined)} disabled={waiting}>取消这次记录</button>}
+          : <>
+            {savedDrink.failed && <><span>{savedDrink.request.text}</span>
+              <button className="button outline small" type="button" disabled={waiting || Boolean(limitMessage)}
+                onClick={() => void recordSavedDrink(savedDrink.request)}>重试</button></>}
+            <button className="text-button" type="button" onClick={() => setSavedDrink(undefined)} disabled={waiting}>取消这次记录</button></>}
       </div>}
       <form className="coach-composer-field" onSubmit={send} aria-busy={waiting}>
         <label className="sr-only" htmlFor="coach-chat-input">给 AI 教练发消息</label>

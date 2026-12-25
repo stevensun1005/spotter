@@ -48,7 +48,13 @@ export async function saveRules(owner: string, value: CoachingRules, expected: s
     "WHERE ? IS NULL OR EXISTS (SELECT 1 FROM program_rules WHERE owner = ? AND revision = ?) " +
     "ON CONFLICT(owner) DO UPDATE SET payload = excluded.payload, revision = excluded.revision, updated_at = excluded.updated_at WHERE program_rules.revision = ?"
   ).bind(owner, JSON.stringify(rules), revision, new Date().toISOString(), expected, owner, expected, expected).run();
-  if (!result.meta.changes) throw changed();
+  if (!result.meta.changes) {
+    // The same save is sent again when its answer was lost.
+    const stored = await database(provided).prepare("SELECT revision FROM program_rules WHERE owner = ? AND payload = ?")
+      .bind(owner, JSON.stringify(rules)).first<{ revision: string }>();
+    if (!stored) throw changed();
+    return { rules, revision: stored.revision };
+  }
   return { rules, revision };
 }
 export async function saveProgram(owner: string, value: Program, expected: string | null, provided?: D1Database) {
@@ -70,7 +76,7 @@ export async function saveProgram(owner: string, value: Program, expected: strin
 }
 export async function removeProgram(owner: string, id: string, expected: string, provided?: D1Database) {
   const result = await database(provided).prepare("DELETE FROM training_programs WHERE owner = ? AND id = ? AND revision = ?").bind(owner, id, expected).run();
-  if (!result.meta.changes) throw changed();
+  if (!result.meta.changes && await database(provided).prepare("SELECT 1 FROM training_programs WHERE owner = ? AND id = ?").bind(owner, id).first()) throw changed();
   // The container and private links are removed. Calendar plans and training history are deliberately retained.
   return { removed: true as const };
 }

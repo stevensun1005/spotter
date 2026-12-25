@@ -216,7 +216,11 @@ export function ProgramView({ enabled, active = true, today, templates, saved }:
     {modal === "create" && <CreateProgram today={today} templates={templates} close={() => setModal(null)} save={async (program) => { await store(program, null); setModal(null); setWeek(1); }} />}
     {modal === "import" && <ImportProgramForm close={() => setModal(null)} save={async (program) => { await store(program, null); setModal(null); setWeek(1); }} />}
     {modal === "rules" && <CoachingRulesForm value={rules} close={() => setModal(null)} save={async (next) => {
-      const data = await request<{ rules: CoachingRules; revision: string }>({ action: "rules", rules: next, revision: rulesRevision });
+      const data = await request<{ rules: CoachingRules; revision: string }>({ action: "rules", rules: next, revision: rulesRevision }).catch(async (reason) => {
+        if (!(reason instanceof ClientError) || reason.status !== 409) throw reason;
+        await load();
+        throw new Error("编排偏好刚在另一处改过。再点一次保存，会用这里的内容替换它；关闭窗口则保留那一份。");
+      });
       setRules(data.rules); setRulesRevision(data.revision); setModal(null); setNotice("编排偏好已保存，授权的 AI Agent 可以读取。");
     }} />}
     {edited && work && <SessionEditor value={edited.plan} close={() => setEditSession(null)} save={(plan) => {

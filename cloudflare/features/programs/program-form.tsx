@@ -2,6 +2,7 @@
 
 import { useRef, useState, type FormEvent } from "react";
 import { Check, Copy, Plus, Trash2 } from "lucide-react";
+import { errorText } from "@/shared/client";
 import { Dialog } from "@/shared/ui";
 import { weekdayIndex, weekdays } from "@/shared/dates";
 import { PlanFields } from "@/features/plans/plan-fields";
@@ -15,7 +16,7 @@ type Slot = { day: number; templateId: string; plan: Plan };
 
 export function programError(reason: unknown) {
   if (reason && typeof reason === "object" && "issues" in reason) return "请检查周期名称、日期、周次、阶段范围及每节训练的动作或视频。";
-  return reason instanceof Error ? reason.message : "操作未完成，请稍后重试。";
+  return errorText(reason);
 }
 
 /** The same clean-up as saving one plan: empty lines are dropped, and the message names the day to correct. */

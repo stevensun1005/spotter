@@ -77,7 +77,7 @@ export function EngagementDialog({ kind, title, owner, buddy, onClose, openOwnLo
     setNotice("");
     try {
       const result = await request<Pick<Engagement, "appointments">>({
-        method: "POST", headers: { "Content-Type": "application/json" },
+        method: "POST", headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(12000),
         body: JSON.stringify({ ...body, expectedOwner: owner }),
       });
       setData((current) => ({ cheers: current?.cheers ?? [], appointments: result.appointments }));

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, Clipboard, FilePenLine, KeyRound, Plus, RefreshCw, ShieldCheck, Unplug } from "lucide-react";
+import { errorText } from "@/shared/client";
 import { Dialog } from "@/shared/ui";
 import { PlanFields } from "@/features/plans/plan-fields";
 import { cleanPlan, type Plan } from "@/features/plans/model";
@@ -70,7 +71,7 @@ export function AgentAccessPanel({ enabled, profileRef, saved, active: pageActiv
       if (!Array.isArray(keys.connections) || !Array.isArray(staged.drafts) || typeof keys.profileRef !== "string") throw new Error("返回结果无效，请确认登录后重试。");
       if (profileRef && keys.profileRef !== profileRef) throw new Error("当前账号已变化，请刷新网页后再连接。");
       if (isCurrent() && !signal?.aborted) { setConnections(keys.connections); setDrafts(staged.drafts); setError(""); }
-    } catch (reason) { if (isCurrent() && !signal?.aborted) setError(reason instanceof Error ? reason.message : "连接读取失败。"); }
+    } catch (reason) { if (isCurrent() && !signal?.aborted) setError(errorText(reason, "连接读取失败，请检查网络后重试。")); }
     finally { if (isCurrent() && !signal?.aborted) setLoading(false); }
   }, [enabled, profileRef]);
   useEffect(() => {
@@ -104,13 +105,16 @@ export function AgentAccessPanel({ enabled, profileRef, saved, active: pageActiv
       const value = await request<{ connection: Connection; token: string }>("/api/agent/connections", { action: "create", name, scopes: selectedScopes, expiresInDays: days });
       if (!isCurrent()) return;
       setSecret(value.token); setCreate(false); setName(""); setMessage(""); await load();
-    } catch (reason) { if (isCurrent()) setDialogError(reason instanceof Error ? reason.message : "未能创建连接。"); }
+    } catch (reason) {
+      // Without an answer the connection may exist all the same. The list then shows it, so it can be revoked.
+      if (isCurrent()) { setDialogError(errorText(reason, "没有收到结果。请到「个人连接」核对，多出的连接可以撤销。")); void load(); }
+    }
     finally { if (isCurrent()) setBusy(false); }
   }
   async function revokeConnection(id: string) {
     setBusy(true); setError("");
     try { await request("/api/agent/connections", { action: "revoke", id }); if (!isCurrent()) return; setRevoke(undefined); setMessage("连接已撤销，旧令牌不能再读取或写入。"); await load(); }
-    catch (reason) { if (isCurrent()) setError(reason instanceof Error ? reason.message : "未能断开连接。"); }
+    catch (reason) { if (isCurrent()) setError(errorText(reason, "未能断开连接，请检查网络后重试。")); }
     finally { if (isCurrent()) setBusy(false); }
   }
   async function dismissDraft(id: string) {
@@ -119,7 +123,7 @@ export function AgentAccessPanel({ enabled, profileRef, saved, active: pageActiv
       await request("/api/agent/drafts", { action: "dismiss", profileRef, draftId: id });
       if (!isCurrent()) return;
       setDismiss(undefined); setMessage("草稿已删除，日历没有变化。"); await load();
-    } catch (reason) { if (isCurrent()) setError(reason instanceof Error ? reason.message : "草稿没有删除，请重试。"); }
+    } catch (reason) { if (isCurrent()) setError(errorText(reason, "草稿没有删除，请检查网络后重试。")); }
     finally { if (isCurrent()) setBusy(false); }
   }
   async function inspect(draft: Draft) {
@@ -128,7 +132,7 @@ export function AgentAccessPanel({ enabled, profileRef, saved, active: pageActiv
       const next = await request<Preview>("/api/agent/drafts?id=" + encodeURIComponent(draft.id));
       if (!isCurrent()) return;
       setPreview(next); setPlans(next.plans); setActive(0); setChanged(false); setDiscard(false);
-    } catch (reason) { if (isCurrent()) setError(reason instanceof Error ? reason.message : "草稿读取失败。"); }
+    } catch (reason) { if (isCurrent()) setError(errorText(reason, "草稿读取失败，请检查网络后重试。")); }
     finally { if (isCurrent()) setBusy(false); }
   }
   async function revise() {
@@ -140,7 +144,7 @@ export function AgentAccessPanel({ enabled, profileRef, saved, active: pageActiv
       const next = await request<Preview>("/api/agent/drafts", { action: "revise", profileRef, draftId: preview.id, revision: preview.revision, plans: checked.flatMap((plan) => plan.success ? [plan.data] : []) });
       if (!isCurrent()) return;
       setPreview(next); setPlans(next.plans); setChanged(false); setDiscard(false); await load();
-    } catch (reason) { if (isCurrent()) setDialogError(reason instanceof Error ? reason.message : "草稿尚未保存。"); }
+    } catch (reason) { if (isCurrent()) setDialogError(errorText(reason, "草稿尚未保存，请检查网络后重试。")); }
     finally { if (isCurrent()) setBusy(false); }
   }
   async function commit() {
@@ -150,7 +154,7 @@ export function AgentAccessPanel({ enabled, profileRef, saved, active: pageActiv
       const value = await request<{ added: number; skipped: number }>("/api/agent/commit", { profileRef, draftId: preview.id, revision: preview.revision, confirmed: true });
       if (!isCurrent()) return;
       setPreview(undefined); setChanged(false); setMessage("已排入 " + value.added + " 堂，跳过 " + value.skipped + " 堂已有计划。"); saved(); await load();
-    } catch (reason) { if (isCurrent()) setDialogError(reason instanceof Error ? reason.message : "计划尚未排入日历。"); }
+    } catch (reason) { if (isCurrent()) setDialogError(errorText(reason, "计划尚未排入日历，请检查网络后重试。")); }
     finally { if (isCurrent()) setBusy(false); }
   }
 

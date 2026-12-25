@@ -103,6 +103,8 @@ export function NutritionGoalsSettings({ owner, enabled, readyToEdit, today, tar
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ message: string; warning?: boolean }>();
   const macroSizes = [values.protein * 4, values.carbs * 4, values.fat * 9];
+  // The estimate saves the target weight with its result. A new target weight on its own needs a button too.
+  const weightChanged = (targetWeight === "" ? undefined : Number(targetWeight)) !== targets?.targetWeightKg;
   const totalMacro = macroSizes.reduce((sum, amount) => sum + amount, 0);
 
   useEffect(() => {
@@ -131,7 +133,7 @@ export function NutritionGoalsSettings({ owner, enabled, readyToEdit, today, tar
   }
 
   return <div className="feature-stack">
-    <form ref={form} className="feature-stack" onSubmit={(event) => { event.preventDefault(); if (manual) void save(values); }}>
+    <form ref={form} className="feature-stack" onSubmit={(event) => { event.preventDefault(); if (manual || weightChanged) void save(manual ? values : targets?.values ?? emptyNutrition); }}>
       <fieldset className="feature-stack nutrition-settings-fieldset" disabled={busy || !readyToEdit}>
         <section className="nutrition-target-weight">
           <div><span className="muted">当前体重</span><button type="button" className="text-button" onClick={onWeight} aria-label="记录当前体重">
@@ -165,7 +167,7 @@ export function NutritionGoalsSettings({ owner, enabled, readyToEdit, today, tar
           </div>
         </section>}
       </fieldset>
-      {manual && <button className="button primary nutrition-goal-save" disabled={!enabled || !readyToEdit || busy}><Check size={17} aria-hidden="true" />{busy ? "保存中…" : "保存"}</button>}
+      {(manual || weightChanged) && <button className="button primary nutrition-goal-save" disabled={!enabled || !readyToEdit || busy}><Check size={17} aria-hidden="true" />{busy ? "保存中…" : manual ? "保存" : "保存目标体重"}</button>}
       {feedback && <p className={feedback.warning ? "inline-error" : "muted"} role={feedback.warning ? "alert" : "status"}>{feedback.message}</p>}
       {cutStage && <section className="card padded feature-stack" role="note">
         <p>减脂规划正在生效：{shortDate(cutStage.date)}起每天 {displayNumber(cutStage.calories)} 千卡。它会替换这里保存的热量，三大营养素按比例换算。</p>

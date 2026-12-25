@@ -153,7 +153,8 @@ test("coaching rules are private and protected by their own revision", async (t)
   assert.equal(first.revision, null);
   const value = { principles: "使用已有动作", progression: "只按确认的数字递增", equipment: "同一器械站", avoid: ["合成禁用动作"] };
   const saved = await server.saveRules("owner", value, null, db);
-  await assert.rejects(server.saveRules("owner", value, null, db), rejectStatus(409));
+  await assert.rejects(server.saveRules("owner", { ...value, principles: "另一份规则" }, null, db), rejectStatus(409));
+  assert.equal((await server.saveRules("owner", value, null, db)).revision, saved.revision, "the same save again after a lost reply");
   assert.deepEqual((await server.readRules("other-owner", db)).rules.avoid, []);
   const next = await server.saveRules("owner", { ...value, principles: "调整规则" }, saved.revision, db);
   assert.notEqual(next.revision, saved.revision);

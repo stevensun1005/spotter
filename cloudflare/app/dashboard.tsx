@@ -28,6 +28,7 @@ import { buildLoadHistory } from "@/features/training/load-progression";
 import { seedSessionLoads } from "@/features/training/workout-loads";
 import { TrainingLaunch } from "@/features/training/training-launch";
 import type { FreeWorkoutKind } from "@/features/training/model";
+import { PlanDialog } from "@/features/plans/plan-dialog";
 import { ProteinCheck } from "@/features/training/protein-check";
 import { defaultWorkoutProteinProduct } from "@/features/training/protein";
 import type { ProteinProduct } from "@/features/training/protein";
@@ -697,7 +698,10 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
   async function act(action: () => Promise<void>) {
     if (busy) return;
     setBusy(true); setWarning("");
-    try { await action(); } catch (reason) { setWarning(message(reason, "操作未保存，请检查网络后重试。")); }
+    try { await action(); } catch (reason) {
+      if ((reason as { status?: number }).status === 401) setCloud(signedOut);
+      setWarning(message(reason, "操作未保存，请检查网络后重试。"));
+    }
     finally { setBusy(false); }
   }
 
@@ -1111,7 +1115,7 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
         </section></PlanSections>}
         {view === "plans" && library.error && <button className="button outline small" onClick={() => void library.load()}>{library.error}</button>}
         {view === "nutrition" && <NutritionView key={viewer?.id ?? "guest"} enabled={Boolean(viewer)} owner={viewer?.id} today={today}
-          records={ownNutritionLogs} initialDate={nutritionStartDate} initialShortcut={nutritionShortcut} onMealPhoto={openMealPhoto}
+          records={ownNutritionLogs} initialDate={nutritionStartDate} initialShortcut={nutritionShortcut} revision={diaryRevision} onMealPhoto={openMealPhoto}
           proteinProducts={proteinProducts} onProteinWarehouse={() => { go("settings"); openSetting("proteinWarehouse"); }}
           onBack={() => go("today")} onBody={() => go("body")}
           onDevices={() => { go("settings"); openSetting("watches"); }} />}
@@ -1243,12 +1247,13 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
         <span className="primary-nav-coach-icon"><Sparkles size={21} aria-hidden="true" /></span>
       </button>
     </nav>}
-    {overlay?.kind === "editor" && <Dialog title={plans.some((plan) => plan.id === overlay.plan.id && plan.owner === me.id) ? "编辑计划" : "新建计划"} onClose={close}>
-      <form onSubmit={(e) => { e.preventDefault(); const item = overlay.plan; void act(async () => { await savePlans([item]); setSelected(item.data.date); setOverlay(null); }); }}>
-        <div className="dialog-body"><PlanFields value={overlay.plan.data} templates={templates} change={(data) => setOverlay({ kind: "editor", plan: { ...overlay.plan, data } })} />{warning && <p className="inline-error" role="alert">{warning}</p>}</div>
-        <div className="dialog-footer"><button type="button" className="button outline" onClick={close} disabled={busy}>取消</button><button className="button primary" disabled={busy}><Check size={18} /> 保存计划</button></div>
-      </form>
-    </Dialog>}
+    {overlay?.kind === "editor" && <PlanDialog title={plans.some((plan) => plan.id === overlay.plan.id && plan.owner === me.id) ? "编辑计划" : "新建计划"}
+      data={overlay.plan.data} saveLabel="保存计划" busy={busy} warning={warning} signedOut={cloud === signedOut} onClose={close} onSave={() => {
+        const item = overlay.plan;
+        void act(async () => { await savePlans([item]); setSelected(item.data.date); setOverlay(null); });
+      }}>
+      <PlanFields value={overlay.plan.data} templates={templates} change={(data) => setOverlay({ kind: "editor", plan: { ...overlay.plan, data } })} />
+    </PlanDialog>}
     {overlay?.kind === "launch" && <TrainingLaunch close={close} start={(kind) => begin(undefined, kind)}
       rest={viewer && !library.loading && !library.error ? () => openScheduleSettings(today) : undefined}
       body={() => { close(); go("body"); }} />}
@@ -1271,22 +1276,22 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
       <div className="dialog-body feature-stack"><p>确定删除「{overlay.label}」？{overlay.type === "plan" ? "已打卡的历史仍可查看。" : "这次尚未打卡的组记录会一同删除。"}</p>{warning && <p className="inline-error" role="alert">{warning}</p>}</div>
       <div className="dialog-footer"><button className="button outline" disabled={busy} onClick={close}>取消</button><button className="button primary" disabled={busy} onClick={() => void deleteRecord(overlay.itemId, overlay.type, overlay.revision)}>确认删除</button></div>
     </Dialog>}
-    {overlay?.kind === "template" && <Dialog title={overlay.editing ? "编辑模板" : "保存训练模板"} onClose={close}>
-      <form onSubmit={(event) => { event.preventDefault(); const { id, data } = overlay.item; void act(async () => {
-        const parsed = cleanPlan(data);
-        if (!parsed.success) throw new Error("请检查模板名称、日期、动作或视频。");
-        await library.save({ kind: "template", id, plan: { ...withoutTemplateLink(parsed.data), shared: false } }, overlay.item.revision);
-        await refresh();
-        setOverlay(null); go("plans"); setPlanTab("个人模板"); setToast("模板已保存");
-      }); }}>
-        <div className="dialog-body"><PlanFields template onExercise={setExercise} value={overlay.item.data} change={(data) => setOverlay({ ...overlay, item: { ...overlay.item, data } })} />{warning && <p className="inline-error" role="alert">{warning}</p>}</div>
-        <div className="dialog-footer">{overlay.editing && <button type="button" className="button outline" disabled={busy} onClick={() => {
-          if (!confirmRemoveTemplate) { setConfirmRemoveTemplate(true); return; }
-          void act(async () => { await library.remove("template", overlay.item.id, overlay.item.revision); await refresh(); setOverlay(null); setToast("模板已删除"); });
-        }}>{confirmRemoveTemplate ? "确认删除" : "删除模板"}</button>}
-          <button className="button primary" disabled={busy}><Check size={18} /> 保存模板</button></div>
-      </form>
-    </Dialog>}
+    {overlay?.kind === "template" && <PlanDialog title={overlay.editing ? "编辑模板" : "保存训练模板"} data={overlay.item.data} saveLabel="保存模板"
+      busy={busy} warning={warning} signedOut={cloud === signedOut} onClose={close} onSave={() => {
+        const { id, data } = overlay.item;
+        void act(async () => {
+          const parsed = cleanPlan(data);
+          if (!parsed.success) throw new Error("请检查模板名称、日期、动作或视频。");
+          await library.save({ kind: "template", id, plan: { ...withoutTemplateLink(parsed.data), shared: false } }, overlay.item.revision);
+          await refresh();
+          setOverlay(null); go("plans"); setPlanTab("个人模板"); setToast("模板已保存");
+        });
+      }} action={overlay.editing && <button type="button" className="button outline" disabled={busy} onClick={() => {
+        if (!confirmRemoveTemplate) { setConfirmRemoveTemplate(true); return; }
+        void act(async () => { await library.remove("template", overlay.item.id, overlay.item.revision); await refresh(); setOverlay(null); setToast("模板已删除"); });
+      }}>{confirmRemoveTemplate ? "确认删除" : "删除模板"}</button>}>
+      <PlanFields template onExercise={setExercise} value={overlay.item.data} change={(data) => setOverlay({ ...overlay, item: { ...overlay.item, data } })} />
+    </PlanDialog>}
     {exerciseDialog}
     {planPick && <Dialog title="加入训练计划" onClose={() => setPlanPick(undefined)}>
       <form className="dialog-body form-fields" onSubmit={(event) => { event.preventDefault(); applyPlanExercise(); }}>

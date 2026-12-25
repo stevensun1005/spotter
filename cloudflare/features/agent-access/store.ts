@@ -104,7 +104,11 @@ export async function reviseDraft(db: D1Database, owner: string, input: { draftI
   const title = input.title ?? previous.title;
   const contentHash = await digest(JSON.stringify([title, plans]));
   const changed = await db.prepare("UPDATE agent_plan_drafts SET title = ?, payload = ?, content_hash = ? WHERE owner = ? AND id = ? AND status = 'draft' AND content_hash = ? AND expires_at > ?").bind(title, JSON.stringify(plans), contentHash, owner, input.draftId, input.revision, new Date().toISOString()).run();
-  if (!changed.meta.changes) throw new HttpError(409, "草稿已保存、过期或在另一处修改，请刷新后重试。");
+  if (!changed.meta.changes) {
+    // The same revision is sent again when its answer was lost.
+    const stored = await readDraft(db, owner, input.draftId);
+    if (stored.status !== "draft" || stored.revision !== contentHash) throw new HttpError(409, "草稿已保存、过期或在另一处修改，请刷新后重试。");
+  }
   return previewDraft(db, owner, input.draftId);
 }
 

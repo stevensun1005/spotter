@@ -21,7 +21,7 @@ type FoodPhotoProps = {
   onManual?: () => void;
 } & ({
   onApply: (draft: FoodPhotoDraft) => void;
-  onMeal?: (draft: MealPhotoDraft) => void;
+  onMeal?: (draft: MealPhotoDraft, estimate?: string) => void;
   onProtein?: never;
 } | {
   onApply?: never;
@@ -94,7 +94,7 @@ function FoodPhotoForm({ owner, fromCoach = false, onApply, onBack, onManual, on
       if (onMeal) {
         const result = await recognizeMealPhoto(picture, notes, owner, controller.signal, fromCoach, quota?.updateQuota);
         if (result.kind === "needs") setNeeds(result.needs);
-        else onMeal(result.draft);
+        else onMeal(result.draft, result.estimate);
       } else if (onProtein) {
         const result = await recognizeProteinPhoto(picture, owner, controller.signal, fromCoach, quota?.updateQuota);
         if (result.kind === "needs") setNeeds(result.needs);

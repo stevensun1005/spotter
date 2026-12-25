@@ -170,6 +170,7 @@ test("ordinary stale plan writes and deletions preserve the latest data and reje
   await assert.rejects(writePlans(db, owner, [{ id: existing, data: original, revision: actual.updated }], stamp, {}), conflict);
   assert.deepEqual(read(existing).data, fresh);
   await deletePlan(db, owner, existing, actual.updated, stamp);
+  await deletePlan(db, owner, existing, actual.updated, stamp); // Sent again after a lost reply.
   assert.equal(read(existing).kind, "deleted-plan");
 });
 

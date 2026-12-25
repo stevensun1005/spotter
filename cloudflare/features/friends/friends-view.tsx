@@ -458,7 +458,7 @@ function RemarkEditor({ nickname, remark, save, close, onSaved }: {
       onSaved(next);
       close();
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "备注暂时无法保存。");
+      setError(errorText(reason, "备注还没保存，请检查网络后重试。"));
     } finally { setBusy(false); }
   }
 

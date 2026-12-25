@@ -227,6 +227,8 @@ small { font-size: .81rem; }
 .dialog-body { padding: 16px 18px 19px; }
 .dialog-footer { position: sticky; bottom: 0; display: flex; justify-content: flex-end; padding: 11px 18px; gap: 9px; background: var(--card); border-top: 1px solid var(--stroke); }
 .dialog-footer > .button { min-width: 104px; }
+.plan-dialog .dialog-footer { flex-wrap: wrap; }
+.plan-dialog-notice { flex: 1 0 100%; margin: 0; }
 .form-fields { display: grid; gap: 13px; }
 .form-fields > .button { justify-self: start; }
 .form-fields label, .field-title { display: grid; gap: 5px; font-size: .9rem; font-weight: 690; min-width: 0; }

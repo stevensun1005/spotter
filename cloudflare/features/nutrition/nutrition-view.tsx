@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   Apple, ArrowLeft, BarChart3, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CupSoda, Flame,
   Mic, Pencil, Plus, Scale, Settings2, Share2, Trash2, Utensils, WandSparkles,
@@ -64,9 +64,11 @@ function MeasureEditor({ shortcut, day, save, close }: {
   </Dialog>;
 }
 
-export function NutritionView({ enabled, today, owner = "", records = [], initialDate = today, initialShortcut, onBack, onBody, onDevices, onSaved, onMealPhoto,
+export function NutritionView({ enabled, today, owner = "", records = [], initialDate = today, initialShortcut, revision = 0, onBack, onBody, onDevices, onSaved, onMealPhoto,
   proteinProducts = [], onProteinWarehouse }: {
   enabled: boolean; today: string; owner?: string; records?: TrainingEntry[]; initialDate?: string; initialShortcut?: NutritionShortcut;
+  /** Changes when the day may have been edited elsewhere, for example after coming back to this tab. */
+  revision?: number;
   onBack: () => void; onBody: () => void; onDevices?: () => void; onSaved?: () => void;
   onMealPhoto: (date: string, meal: MealEntry["meal"]) => void;
   proteinProducts?: readonly ProteinProduct[]; onProteinWarehouse?: () => void;
@@ -74,11 +76,26 @@ export function NutritionView({ enabled, today, owner = "", records = [], initia
   const [date, setDate] = useState(initialDate);
   const [sheet, setSheet] = useState<Sheet | undefined>(() => initialShortcut ? { kind: "record", shortcut: initialShortcut, id: crypto.randomUUID() } : undefined);
   const [toolsExpanded, setToolsExpanded] = useState(true);
-  const [chooseDate, setChooseDate] = useState(false);
+  // What the date field shows while it is open. A date that is still being typed is not a day yet.
+  const [chosenDate, setChosenDate] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [confirm, setConfirm] = useState("");
   const store = useLibrary(enabled, date, false, true);
+  // A page left open past midnight moves on with the day. An open form keeps its own day, which its title then names.
+  const [shownToday, setShownToday] = useState(today);
+  if (shownToday !== today && !sheet) {
+    setShownToday(today);
+    if (date === shownToday) setDate(today);
+  }
+  const { load } = store;
+  const readRevision = useRef(revision);
+  useEffect(() => {
+    // Rows under an open form stay as they are until it closes.
+    if (readRevision.current === revision || sheet) return;
+    readRevision.current = revision;
+    void load(undefined, true);
+  }, [revision, sheet, load]);
   const canEditPlanning = enabled && !store.loading && !store.error;
   const { preferences } = useNutritionPreferences(owner);
   const { rows: displayedRows, cached } = useNutritionCache(owner, date, enabled && preferences.cacheEnabled, store);
@@ -105,11 +122,12 @@ export function NutritionView({ enabled, today, owner = "", records = [], initia
   const keep = async (item: LibraryItem) => { await persist(item); };
   function changeDate(next: string) {
     if (!dateSchema.safeParse(next).success || next < minDate || next > maxDate) return;
-    setDate(next); setChooseDate(false); setConfirm(""); setError(""); close();
+    setDate(next); setConfirm(""); setError(""); close();
   }
-  async function remove(id: string) {
+  async function remove(id: string, updated: string) {
     setBusy(true); setError("");
-    try { await store.remove("nutrition", id); setConfirm(""); onSaved?.(); }
+    // The revision keeps a meal that was corrected on the phone in the meantime.
+    try { await store.remove("nutrition", id, updated); setConfirm(""); onSaved?.(); }
     catch (reason) { setError(errorText(reason)); }
     finally { setBusy(false); }
   }
@@ -149,7 +167,7 @@ export function NutritionView({ enabled, today, owner = "", records = [], initia
       <span className="tile mint"><Icon size={18} aria-hidden="true" /></span>
       <div><strong>{name}</strong><small>{detail}</small>{sourceWorkoutId && <small>训练打卡同步</small>}</div>
       {!cached && !sourceWorkoutId && <div className="nutrition-row-actions">{confirm === id ? <>
-        <button className="button outline small" type="button" disabled={busy} onClick={() => void remove(id)}>确认删除</button>
+        <button className="button outline small" type="button" disabled={busy} onClick={() => void remove(id, updated)}>确认删除</button>
         <button className="button subtle small" type="button" disabled={busy} onClick={() => setConfirm("")}>取消</button>
       </> : <>
         {entry.type === "meal" && <button className="icon-button" aria-label={"编辑 " + name} disabled={busy} type="button"
@@ -167,19 +185,20 @@ export function NutritionView({ enabled, today, owner = "", records = [], initia
       <div className="nutrition-date-nav">
         <button className="icon-button" type="button" disabled={date <= minDate} onClick={() => changeDate(offsetDate(date, -1))} aria-label="上一天">
           <ChevronLeft size={19} aria-hidden="true" /></button>
-        {chooseDate ? <input type="date" aria-label="饮食日期" min={minDate} max={maxDate} value={date}
-          onChange={(event) => changeDate(event.target.value)} onKeyDown={(event) => { if (event.key === "Escape") setChooseDate(false); }} /> :
-          <button className="button outline nutrition-current-date" type="button" onClick={() => setChooseDate(true)} aria-label="选择饮食日期">
+        {chosenDate !== undefined ? <input type="date" aria-label="饮食日期" min={minDate} max={maxDate} value={chosenDate} autoFocus
+          onChange={(event) => { setChosenDate(event.target.value); changeDate(event.target.value); }} onBlur={() => setChosenDate(undefined)}
+          onKeyDown={(event) => { if (event.key === "Escape" || event.key === "Enter") setChosenDate(undefined); }} /> :
+          <button className="button outline nutrition-current-date" type="button" onClick={() => setChosenDate(date)} aria-label="选择饮食日期">
             {date === today ? "今天" : shortDate(date)}</button>}
         <button className="icon-button" type="button" disabled={date >= maxDate} onClick={() => changeDate(offsetDate(date, 1))} aria-label="下一天">
           <ChevronRight size={19} aria-hidden="true" /></button>
-        {date !== today && !chooseDate && <button className="text-button" type="button" onClick={() => changeDate(today)}>回今天</button>}
+        {date !== today && chosenDate === undefined && <button className="text-button" type="button" onClick={() => changeDate(today)}>回今天</button>}
       </div>
       <button className="icon-button" type="button" onClick={() => openSettings("menu")} aria-label="饮食设置">
         <Settings2 size={20} aria-hidden="true" /></button>
     </header>
     <section className="card nutrition-detail-summary" aria-label="每日饮食概览">
-      <NutritionSummary totals={totals} targets={targets} topActions={<>
+      <NutritionSummary totals={totals} targets={targets} unread={enabled && !store.loaded && !cached} topActions={<>
         <button className="button subtle small" type="button" disabled={!enabled || store.loading || Boolean(store.error)} onClick={() => openSettings("goals")}>营养目标</button>
         <button className="button outline small" type="button" onClick={() => void share()} disabled={store.loading || !rows.length}>
           <Share2 size={16} aria-hidden="true" />分享
@@ -208,13 +227,13 @@ export function NutritionView({ enabled, today, owner = "", records = [], initia
         </section>;
       })}
       {rows.filter(({ entry }) => entry.type !== "meal").map(renderRecord)}
-    </section> : !store.loading && <div className="nutrition-blank">
+    </section> : (store.loaded || !enabled) && <div className="nutrition-blank">
       <Utensils size={35} aria-hidden="true" /><p>这一天还没有记录</p>
     </div>}
     {preferences.showExerciseCard && <section className="card nutrition-exercise-card">
       <span className="tile mint"><Flame size={20} aria-hidden="true" /></span>
       <div><h3>计入运动消耗</h3><p className="muted">选中的运动消耗会加到当天目标</p></div>
-      <button className="button outline small" type="button" disabled={!enabled} onClick={() => openTool("exercise")}>选择训练</button>
+      <button className="button outline small" type="button" disabled={!canEditPlanning} onClick={() => openTool("exercise")}>选择训练</button>
     </section>}
     <div className="nutrition-bottom">
       {preferences.showToolbar && <div className="nutrition-toolstrip" aria-label="快捷工具栏">
@@ -233,6 +252,7 @@ export function NutritionView({ enabled, today, owner = "", records = [], initia
     {sheet?.kind === "record" && (isMeal(sheet.shortcut) ? <MealEditor key={sheet.id} owner={owner} meal={sheet.shortcut}
       initial={sheet.initial} initialFood={sheet.food} initialGrams={sheet.grams} initialQuery={sheet.query}
       onMealPhoto={sheet.initial ? undefined : () => { if (isMeal(sheet.shortcut)) onMealPhoto(date, sheet.shortcut); }}
+      day={date === today ? undefined : date} ready={store.loaded}
       preferAll={preferences.foodSearch === "all"} personal={personal} recent={store.recentMeals} savedPortions={portions}
       close={close} onSaveFood={keep} onSavePortions={keep} onRemoveFood={(id) => store.remove("food", id)} onLog={async (entry) => {
         await persist({ kind: "nutrition", date, id: sheet.id, entry, proteinProductId: sheet.proteinProductId }, sheet.revision); close();

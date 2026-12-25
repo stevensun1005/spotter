@@ -7,6 +7,7 @@ import { appendSet, changeSet } from "@/features/training/set-editor";
 import { hasCompletedWorkout, sessionSchema, type Session, type SetLine } from "@/features/training/model";
 import { CardioFields } from "@/features/training/cardio-fields";
 import { cardioMinutes } from "@/features/training/cardio";
+import { errorText } from "@/shared/client";
 
 export function EditLog({ original, today, cancel, save }: {
   original: Session; today: string; cancel: () => void; save: (next: Session) => Promise<void>;
@@ -46,7 +47,7 @@ export function EditLog({ original, today, cancel, save }: {
     }
     setPending(true);
     try { await save(valid.data); }
-    catch (reason) { setError(reason instanceof Error ? reason.message : "记录更新失败。"); }
+    catch (reason) { setError(errorText(reason)); }
     finally { setPending(false); }
   }
 

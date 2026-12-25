@@ -83,6 +83,9 @@ test("plan drafting is a private preview; editing is revision-checked and commit
   assert.equal(preview.blocked, 0);
   const edited = await store.reviseDraft(db, owner, { draftId: first.id, revision: first.revision, plans: [{ ...plan, minutes: 40 }] });
   await assert.rejects(store.commitDraft(db, owner, first.id, first.revision), { status: 409 });
+  // The same revision sent again after a lost reply is accepted. Another one made from the old copy is not.
+  assert.equal((await store.reviseDraft(db, owner, { draftId: first.id, revision: first.revision, plans: [{ ...plan, minutes: 40 }] })).revision, edited.revision);
+  await assert.rejects(store.reviseDraft(db, owner, { draftId: first.id, revision: first.revision, plans: [{ ...plan, minutes: 45 }] }), { status: 409 });
   const committed = await store.commitDraft(db, owner, first.id, edited.revision);
   assert.equal(committed.added, 1);
   assert.equal(committed.skipped, 0);

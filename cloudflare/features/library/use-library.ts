@@ -22,7 +22,7 @@ export function useLibrary(enabled: boolean, date?: string, body: boolean | { si
   const revision = useRef(0);
   const currentUrl = useRef(url);
   useEffect(() => { currentUrl.current = url; }, [url]);
-  const load = useCallback(async (signal?: AbortSignal) => {
+  const load = useCallback(async (signal?: AbortSignal, background = false) => {
     const generation = ++revision.current;
     if (!enabled) return;
     try {
@@ -34,7 +34,8 @@ export function useLibrary(enabled: boolean, date?: string, body: boolean | { si
       if (!signal?.aborted && generation === revision.current) setState({ url, loaded: true, rows, recentMeals, carbTraining, error: "" });
     } catch {
       if (!signal?.aborted && generation === revision.current) {
-        setState((prev) => ({ url, loaded: prev?.url === url && prev.loaded, rows: prev?.url === url ? prev.rows : [],
+        // An open form keeps its records and what was typed when only a reread in the background fails.
+        setState((prev) => background && prev?.url === url && prev.loaded ? prev : ({ url, loaded: prev?.url === url && prev.loaded, rows: prev?.url === url ? prev.rows : [],
           recentMeals: prev?.url === url ? prev.recentMeals : undefined,
           carbTraining: prev?.url === url ? prev.carbTraining : undefined, error: "云端记录读取失败，请重试。" }));
       }
@@ -47,16 +48,21 @@ export function useLibrary(enabled: boolean, date?: string, body: boolean | { si
     return () => abort.abort();
   }, [load]);
 
+  /**
+   * After a conflict the copy on this page is out of date. Without an answer the change may be stored all the same.
+   * Both read the stored records, so the page shows them and the next form starts from them.
+   */
+  function reread(reason: unknown): never {
+    if (!(reason instanceof ClientError) || reason.status === 409 || reason.status >= 500) void load(undefined, true);
+    throw reason;
+  }
+
   /** Saves one item and returns its new revision, for a form that stays open and may be saved again. */
   async function commit(item: LibraryItem, expected?: string | null, expectedOwner?: string) {
     if (!enabled) throw new Error("登录后可以保存记录。");
     const valid = libraryItem.safeParse(item);
     if (!valid.success) throw new Error("请检查字段长度、数值或视频链接。");
-    const response = await send("/api/library", { action: "save", data: valid.data, revision: expected, expectedOwner }).catch((reason) => {
-      // The copy on this page is out of date. Read the stored one, so the next form starts from it.
-      if (reason instanceof ClientError && reason.status === 409) void load();
-      throw reason;
-    });
+    const response = await send("/api/library", { action: "save", data: valid.data, revision: expected, expectedOwner }).catch(reread);
     const { updated } = await response.json() as { updated: string };
     // Another day may be open by now. It has its own request and must not be replaced by this one.
     if (currentUrl.current !== url) return updated;
@@ -73,7 +79,7 @@ export function useLibrary(enabled: boolean, date?: string, body: boolean | { si
   async function save(...input: Parameters<typeof commit>) { await commit(...input); }
 
   async function remove(kind: "template" | "nutrition" | "food", id: string, expected?: string) {
-    await send("/api/library", { action: "remove", kind, id, revision: expected });
+    await send("/api/library", { action: "remove", kind, id, revision: expected }).catch(reread);
     if (currentUrl.current !== url) return;
     revision.current++;
     setState((prev) => prev && { ...prev, rows: prev.rows.filter((row) => row.kind !== kind || row.id !== id) });

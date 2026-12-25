@@ -52,6 +52,35 @@ test("a lost reply to saving goals or a meal can be retried", async (t) => {
   assert.equal((await rows()).find((row) => row.id === id).entry.calories, 350);
 });
 
+test("deleting a template again after a lost reply succeeds, and a changed one is kept", async (t) => {
+  const { save, post } = setup(t);
+  const templates = async () => (await (await GET(request("/api/library"))).json()).rows.filter((row) => row.kind === "template");
+  const plan = { title: "推", date: day, category: "力量训练", minutes: 40, video: "", shared: false,
+    exercises: [{ name: "哑铃卧推", sets: 3, reps: 8, weight: 20, unit: "kg", seconds: 0 }] };
+  const id = crypto.randomUUID();
+  const first = await save({ kind: "template", id, plan });
+  assert.equal(first.status, 200);
+  const edited = await save({ kind: "template", id, plan: { ...plan, minutes: 50 } }, first.updated);
+  const remove = (revision) => post({ action: "remove", kind: "template", id, revision });
+  assert.equal((await remove(first.updated)).status, 409);
+  assert.equal((await templates())[0].plan.minutes, 50);
+  assert.equal((await remove(edited.updated)).status, 200);
+  assert.equal((await remove(edited.updated)).status, 200);
+  assert.deepEqual(await templates(), []);
+});
+
+test("deleting a meal that was corrected elsewhere is refused", async (t) => {
+  const { save, post, rows } = setup(t);
+  const id = crypto.randomUUID();
+  const created = await save(meal(id), null);
+  const edited = await save(meal(id, 350), created.updated);
+  const remove = (revision) => post({ action: "remove", kind: "nutrition", id, revision });
+  assert.equal((await remove(created.updated)).status, 409);
+  assert.equal((await rows()).find((row) => row.id === id).entry.calories, 350);
+  assert.equal((await remove(edited.updated)).status, 200);
+  assert.equal((await remove(edited.updated)).status, 200, "the same delete again after a lost reply");
+});
+
 test("clients that send no revision still replace the goals", async (t) => {
   const { save, rows } = setup(t);
   await save(targets(2000), null);
