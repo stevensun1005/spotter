@@ -1445,6 +1445,7 @@ final class NativeWorkoutStore: ObservableObject {
             var row = template
             row["updated"] = receipt["updated"]
             libraryRows = [row] + libraryRows.filter { $0["kind"].string != "template" || $0["id"].string != id }
+            saveSnapshot()
         }
     }
 
@@ -1454,6 +1455,7 @@ final class NativeWorkoutStore: ObservableObject {
             let receipt = try JSONDecoder().decode(NativeJSON.self, from: response)
             guard receipt["ok"].bool else { throw NativeAPIError.invalidResponse }
             libraryRows.removeAll { $0["kind"].string == "template" && $0["id"].string == id }
+            saveSnapshot()
         }
     }
 
@@ -1587,8 +1589,10 @@ final class NativeWorkoutStore: ObservableObject {
         defer { isBusy = false }
         let body: NativeJSON = .object(["action": .string("save"), "expectedOwner": .string(owner),
                                        "data": .object(["kind": .string("exercise"), "item": item])])
+        let revision = localRevision
         do {
             let response = try await api.request("/api/library", method: "POST", json: JSONEncoder().encode(body))
+            guard revision == localRevision else { return NativeWorkoutProblem.accountChanged.localizedDescription }
             let updated = try JSONDecoder().decode(NativeJSON.self, from: response)["updated"]
             let row: NativeJSON = .object(["kind": .string("exercise"), "item": item, "updated": updated])
             if let previous = libraryRows.firstIndex(where: { $0["kind"].string == "exercise" && $0["item"]["name"] == item["name"] }) {
@@ -1596,6 +1600,7 @@ final class NativeWorkoutStore: ObservableObject {
             } else {
                 libraryRows.insert(row, at: 0)
             }
+            saveSnapshot()
             return nil
         } catch { return error.localizedDescription }
     }

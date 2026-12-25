@@ -582,7 +582,6 @@ struct NativeActiveWorkoutView: View {
                 .padding(9)
                 .contentShape(Rectangle())
                 .padding(-9)
-                .contentShape(Rectangle())
         }
         .buttonStyle(.spotterPress)
         .accessibilityLabel(status.title)
@@ -1174,7 +1173,7 @@ struct NativeActiveWorkoutView: View {
             ForEach(0..<4) { row in
                 HStack(spacing: 5) {
                     padAction(leftLabels[row], selected: leftSelected[row]) { leftAction(row, target: target) }
-                        .disabled(row == 3 && timed)
+                        .disabled(row == 3 && timed && !split)
                     ForEach(0..<3) { column in
                         let value = [["1", "2", "3"], ["4", "5", "6"], ["7", "8", "9"], [".", "0", "⌫"]][row][column]
                         Button { press(value, target: target) } label: { Text(value).font(.system(size: 23, weight: .semibold)).frame(maxWidth: .infinity, minHeight: 44).background(SpotterPalette.card, in: RoundedRectangle(cornerRadius: 9)) }.buttonStyle(.spotterPress)

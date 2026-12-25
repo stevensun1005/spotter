@@ -69,6 +69,10 @@ struct NativeWorkoutSmoke {
                "Counts take whole numbers without leading zeros")
         expect(NativeSetNumberText.pressing("1", text: "10", pristine: false, field: "rpe") == nil &&
                typed(["8", ".", "5"], from: "", field: "rpe") == "8.5", "Effort stays within ten")
+        expect(NativeSetNumberText.pressing("0", text: "8", pristine: true, field: "rpe") == nil &&
+               NativeSetNumberText.pressing("3", text: "7.", pristine: false, field: "rpe") == nil &&
+               NativeSetNumberText.pressing("⌫", text: "8", pristine: true, field: "rpe") == "" &&
+               typed(["1", "0"], from: "", field: "rpe") == "10", "Effort only shows values that can be recorded")
         session.addSet(move: 0)
         expect(session.rows[0].count == 3 && session.plan.exercises[0]["sets"].number == 3, "Rows and prescription stay aligned")
         expect(!session.rows[0][2]["done"].bool, "New set is unfinished")
@@ -469,6 +473,11 @@ struct NativeWorkoutSmoke {
         swapped.raw["plan"]["exercises"] = .array(moves)
         precondition(phone.merged(with: swapped, at: started + 60_000).plan.exercises[1]["name"].string == "卧推",
                "With different exercises and as many finished sets, this device's workout is kept whole")
+        var longer = swapped
+        longer.raw["plan"]["exercises"] = .array(moves + [squat])
+        longer.raw["rows"] = .array((swapped.rows + [swapped.rows[1]]).map(NativeJSON.array))
+        precondition(phone.merged(with: longer, at: started + 60_000).rows.count == 3,
+               "With as many finished sets, the copy with more exercises is kept whole")
         swapped.setLine(move: 0, row: 2, key: "done", value: .bool(true))
         precondition(phone.merged(with: swapped, at: started + 60_000).plan.exercises[1]["name"].string == "推举",
                "With different exercises, the copy with more finished sets is kept whole")

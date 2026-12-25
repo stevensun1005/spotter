@@ -337,6 +337,8 @@ enum NativeSetNumberText {
         guard parts.count <= (allowsDecimal(field) ? 2 : 1), parts.allSatisfy({ $0.allSatisfy(\.isNumber) }),
               (parts.first?.count ?? 0) <= 5, parts.count < 2 || parts[1].count <= 2,
               (number(in: next) ?? 0) <= maximum(for: field) else { return nil }
+        // RPE 只记 1 到 10，每半分一档。
+        if field == "rpe", next == "." || number(in: next).map({ $0 < 1 || ($0 * 2).rounded() != $0 * 2 }) == true { return nil }
         return next
     }
 
@@ -571,8 +573,8 @@ struct NativeWorkoutSession: Equatable, Sendable {
         raw["clock"] = .object(["elapsed": .number(Double(elapsedMilliseconds(at: now))), "runningSince": .number(Double(now))])
     }
 
-    /// 同一场训练在两台设备上继续过：任何一边完成的组都算完成。动作不同时整份保留完成组更多的一边。
-    /// 规则和网页的 `merge-draft.ts` 相同。计时取较长的一边，是否在走以这台设备为准。
+    /// 同一场训练在两台设备上继续过：任何一边完成的组都算完成。动作不同时整份保留完成组更多的一边，
+    /// 一样多时保留动作更多的一边。规则和网页的 `merge-draft.ts` 相同。计时取较长的一边，是否在走以这台设备为准。
     func merged(with cloud: NativeWorkoutSession, at now: Int64 = Self.nowMilliseconds) -> NativeWorkoutSession {
         func moves(_ session: NativeWorkoutSession) -> [[String]] {
             session.plan.exercises.map { [$0["name"].string, $0["catalogueId"].string, NativeExerciseHistory.unit(of: $0)] }
@@ -594,7 +596,7 @@ struct NativeWorkoutSession: Equatable, Sendable {
             var exercises = plan.exercises
             for index in exercises.indices where rows.indices.contains(index) { exercises[index]["sets"] = .number(Double(rows[index].count)) }
             result.raw["plan"]["exercises"] = .array(exercises)
-        } else if cloud.completedSets > completedSets {
+        } else if cloud.completedSets > completedSets || (cloud.completedSets == completedSets && cloud.rows.count > rows.count) {
             result = cloud
         }
         result.keepClock(of: self, and: cloud, at: now)
