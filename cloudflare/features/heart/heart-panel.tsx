@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Check, HeartPulse, Upload } from "lucide-react";
+import { darkTheme, onThemeChange } from "@/shared/canvas-theme";
 import { errorText, send } from "@/shared/client";
 import type { Session } from "@/features/training/model";
 import { sources, workoutWindow, type HeartData } from "./model";
@@ -30,12 +31,13 @@ function HeartChart({ data }: { data: HeartData }) {
       graph.width = Math.round(width * scale);
       graph.height = Math.round(height * scale);
       context.scale(scale, scale);
+      const colors = darkTheme() ? { grid: "#3d4d42", average: "#93ad98", line: "#8fd6a6" } : { grid: "#d4e5d6", average: "#768f73", line: "#386c4a" };
       const values = data.samples.map((sample) => sample.bpm);
       const floor = Math.max(0, Math.min(...values) - 5);
       const ceiling = Math.max(...values) + 5;
       const px = (at: number) => 10 + ((at - data.from) / Math.max(1, data.to - data.from)) * (width - 20);
       const py = (bpm: number) => height - 9 - ((bpm - floor) / (ceiling - floor)) * (height - 18);
-      context.strokeStyle = "#d4e5d6";
+      context.strokeStyle = colors.grid;
       context.lineWidth = 1;
       for (const fraction of [.25, .5, .75]) {
         context.beginPath();
@@ -46,15 +48,15 @@ function HeartChart({ data }: { data: HeartData }) {
       if (data.average !== undefined) {
         context.setLineDash([3, 3]);
         context.beginPath();
-        context.strokeStyle = "#768f73";
+        context.strokeStyle = colors.average;
         context.moveTo(8, py(data.average));
         context.lineTo(width - 8, py(data.average));
         context.stroke();
         context.setLineDash([]);
       }
       context.beginPath();
-      context.strokeStyle = "#386c4a";
-      context.fillStyle = "#386c4a";
+      context.strokeStyle = colors.line;
+      context.fillStyle = colors.line;
       context.lineJoin = "round";
       context.lineWidth = 2;
       data.samples.forEach(({ at, bpm }, i) => {
@@ -72,7 +74,8 @@ function HeartChart({ data }: { data: HeartData }) {
     draw();
     const resize = new ResizeObserver(draw);
     resize.observe(graph);
-    return () => resize.disconnect();
+    const stopWatching = onThemeChange(draw);
+    return () => { resize.disconnect(); stopWatching(); };
   }, [data]);
   return <canvas className="heart-chart" ref={canvas} role="img" aria-label={"心率曲线，" + data.samples.length + " 个已存采样点"} />;
 }
@@ -81,7 +84,7 @@ const time = (at: number) => new Intl.DateTimeFormat("zh-CN", { hour: "2-digit",
 
 function HeartSummary({ data }: { data: HeartData }) {
   return <div className="heart-summary">
-    <div className="heart-summary-meta"><strong>{sources[data.source]}</strong><span>{time(data.from)} – {time(data.to)}</span></div>
+    <div className="heart-summary-meta"><strong>{sources[data.source]}{data.sourceName && " · " + data.sourceName}</strong><span>{time(data.from)} – {time(data.to)}</span></div>
     <div className="heart-values">
       {data.average !== undefined && <div><span>平均心率</span><strong>{data.average} <small>bpm</small></strong></div>}
       {data.maximum !== undefined && <div><span>最高心率</span><strong>{data.maximum} <small>bpm</small></strong></div>}
@@ -96,6 +99,10 @@ export function HeartPanel({ id, session, whoopResult }: { id: string; session: 
   const [whoop, setWhoop] = useState(false);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [percent, setPercent] = useState<number>();
+  // Saved heart rate may exist although it could not be read.
+  const [readFailed, setReadFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [error, setError] = useState("");
   const [result, setResult] = useState(whoopResult ? providerMessage[whoopResult] : "");
@@ -110,24 +117,24 @@ export function HeartPanel({ id, session, whoopResult }: { id: string; session: 
         const response = await fetch("/api/health?id=" + encodeURIComponent(id), { cache: "no-store", signal: abort.signal });
         if (!response.ok) throw new Error();
         const value: { data: HeartData | null; whoop: boolean } = await response.json();
-        if (!abort.signal.aborted && request === sequence) { setCurrent(value.data); setWhoop(value.whoop); }
+        if (!abort.signal.aborted && request === sequence) { setCurrent(value.data); setWhoop(value.whoop); setReadFailed(false); }
       } catch {
-        if (!abort.signal.aborted && request === sequence) setError("无法读取心率。重新打开本次记录可重试。");
+        if (!abort.signal.aborted && request === sequence) setReadFailed(true);
       } finally { if (!abort.signal.aborted && request === sequence) setLoading(false); }
     };
     const visible = () => { if (document.visibilityState === "visible") void load(); };
     void load();
     document.addEventListener("visibilitychange", visible);
     return () => { abort.abort(); document.removeEventListener("visibilitychange", visible); };
-  }, [id]);
+  }, [id, attempt]);
 
   async function importFile(file: File) {
     setBusy(true); setError(""); setResult(""); setConfirmRemove(false); setPreview(null);
     try {
       const { importHeartFile } = await import("./file-import");
-      setPreview(await importHeartFile(file, workoutWindow(session)));
+      setPreview(await importHeartFile(file, workoutWindow(session), setPercent));
     } catch (reason) { setError(errorText(reason, "无法读取心率文件，请检查格式。")); }
-    finally { setBusy(false); }
+    finally { setBusy(false); setPercent(undefined); }
   }
 
   async function save() {
@@ -135,7 +142,7 @@ export function HeartPanel({ id, session, whoopResult }: { id: string; session: 
     setBusy(true); setError(""); setResult("");
     try {
       await send("/api/health", { action: "save", id, data: preview });
-      setCurrent(preview); setPreview(null); setResult("心率已保存到你的账号。");
+      setCurrent(preview); setReadFailed(false); setPreview(null); setResult("心率已保存到你的账号。");
     } catch (reason) { setError(errorText(reason)); }
     finally { setBusy(false); }
   }
@@ -167,10 +174,12 @@ export function HeartPanel({ id, session, whoopResult }: { id: string; session: 
     {loading && <p className="muted">正在读取心率…</p>}
     {preview ? <><p className="muted">导入预览 · 仅你可见</p><HeartSummary data={preview} /></> :
       current ? <HeartSummary data={current} /> : null}
+    {readFailed && <p className="inline-error" role="alert">暂时读不到这次训练已保存的心率。 <button type="button" className="text-button" disabled={loading}
+      onClick={() => { setLoading(true); setAttempt(attempt + 1); }}>重试</button></p>}
     {error && <p className="inline-error" role="alert">{error}</p>}
     {result && <p className="muted" role="status">{result}</p>}
     {preview ? <div className="heart-actions">
-      <button type="button" className="button primary small" disabled={busy} onClick={() => void save()}><Check size={16} />{current ? "替换已保存心率" : "保存心率"}</button>
+      <button type="button" className="button primary small" disabled={busy} onClick={() => void save()}><Check size={16} />{current ? "替换已保存心率" : readFailed ? "保存并替换已有心率" : "保存心率"}</button>
       <button type="button" className="button outline small" disabled={busy} onClick={() => setPreview(null)}>取消预览</button>
     </div> : <div className="heart-actions">
       <input ref={fileInput} type="file" accept=".zip,.xml,.fit,.tcx,.csv" aria-label="选择心率文件" hidden onChange={(event) => {
@@ -184,17 +193,17 @@ export function HeartPanel({ id, session, whoopResult }: { id: string; session: 
         <><button type="button" className="button outline small" disabled={busy} onClick={() => void remove()}>确认移除</button><button type="button" className="button subtle small" disabled={busy} onClick={() => setConfirmRemove(false)}>取消</button></> :
         <button type="button" className="button subtle small" disabled={busy} onClick={() => setConfirmRemove(true)}>移除心率</button>)}
     </div>}
-    {busy && <p role="status" className="muted">正在处理心率…</p>}
+    {busy && <p role="status" className="muted">正在处理心率…{percent !== undefined && percent < 100 && " " + percent + "%"}</p>}
     {!preview && !loading && !busy && <AppleShortcut window={workoutWindow(session)} receive={(value) => {
       setPreview(value); setError(""); setResult(""); setConfirmRemove(false);
     }} fail={(message) => { setError(message); setResult(""); }} />}
     {!preview && <details className="heart-help">
       <summary>支持的设备与文件</summary>
       <ul>
-        <li>Apple Watch：可通过 iPhone 快捷指令读取心率，或在「健康」里导出 ZIP／export.xml。</li>
+        <li>Apple Watch：可通过 iPhone 快捷指令读取心率，或在「健康」里导出 ZIP，也可以选择其中的 export.xml（中文系统是 导出.xml）。</li>
         <li>Garmin：在 Garmin Connect 打开这一项活动，导出 FIT 原始文件或 TCX。</li>
         <li>WHOOP：选择导出包里的 workouts.csv，也可直接选择 ZIP。配置授权后可在这里同步单次训练的平均及最高心率。</li>
-        <li>其他设备：支持含时间和 BPM 的 FIT、TCX 或 CSV。</li>
+        <li>其他设备：支持含时间和 BPM 的 FIT、TCX 或 CSV。CSV 的时间写成 2026-12-25 18:05:00。</li>
       </ul>
       <p>网页在手机上读取文件，只上传你确认保存的心率。搭子看不到这些数据。</p>
     </details>}

@@ -90,7 +90,7 @@
   padding: 3px 1px;
   overflow-y: auto;
   scrollbar-width: thin;
-  border: 1px solid #dce7db;
+  border: 1px solid var(--line, #dce7db);
   border-radius: 11px;
   background: var(--soft, #f7faf5);
 }
@@ -103,7 +103,7 @@
   display: grid; grid-auto-flow: column; grid-auto-columns: clamp(179px, 71%, 250px); gap: 7px;
   overflow-x: auto; scrollbar-width: thin; padding: 2px 2px 5px; min-width: 0;
 }
-.catalogue-featured .catalogue-row { background: var(--soft, #f8faf6); border-color: #dbe6d9; }
+.catalogue-featured .catalogue-row { background: var(--soft, #f8faf6); border-color: var(--line, #dbe6d9); }
 .catalogue-row {
   position: relative;
   display: grid;

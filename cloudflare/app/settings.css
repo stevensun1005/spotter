@@ -70,8 +70,8 @@
 }
 :root[data-spotter-theme="dark"] {
   color-scheme: dark; --canvas: #141a17; --card: #1f2823; --text: #e7eee9; --muted: #a6b4a9; --stroke: #39463d;
-  /* Light tints and their inks are written as var(--soft, <light colour>) where they are used. Only dark surfaces set these. */
-  --mint: #2a4132; --soft: #28352c; --soft-on: #3a5140; --ink: #dbe6dc; --danger-ink: #ffb0a6; --danger-soft: #42282a;
+  /* Light tints, their inks and their borders are written as var(--soft, <light colour>) where they are used. Only dark surfaces set these. */
+  --mint: #2a4132; --soft: #28352c; --soft-on: #3a5140; --ink: #dbe6dc; --danger-ink: #ffb0a6; --danger-soft: #42282a; --line: #39463d;
 }
 :root[data-spotter-theme="dark"] :is(.dialog, .modal, .button.outline, .icon-button, .form-fields input, .form-fields select, .form-fields textarea) {
   background: var(--card); border-color: var(--stroke); color: var(--text);

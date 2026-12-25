@@ -1,17 +1,33 @@
-import { matchingSummary, sampleCollection, sourceSummary, type TimeWindow } from "./model";
+import { matchingSummary, sampleCollection, sourceSummary, timeMismatch, type TimeWindow } from "./model";
 
 export function timeValue(value: string, zone = "") {
   const cleaned = value.trim();
   if (/^\d{10,13}$/.test(cleaned)) return cleaned.length === 10 ? Number(cleaned) * 1000 : Number(cleaned);
-  const match = cleaned.match(/^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?)\s*(Z|[+-]\d{2}:?\d{2})?$/i);
+  // Spreadsheets drop the seconds and leading zeros and write the date with slashes.
+  const match = cleaned.match(/^(\d{4})([-/.])(\d{1,2})\2(\d{1,2})(?:T|\s+)(\d{1,2}):(\d{2})(?::(\d{2})(\.\d+)?)?\s*(Z|(?:UTC|GMT)Z?|(?:UTC|GMT)?[+-]\d{2}:?\d{2})?$/i);
   if (!match) return NaN;
-  const offset = (match[3] || zone.trim().replace(/^(?:UTC|GMT)(?=[+-])/i, "")).replace(/^([+-]\d{2})(\d{2})$/, "$1:$2");
+  const [, year, , month, day, hour, minute, second = "00", fraction = "", written = ""] = match;
+  const offset = (written || zone.trim()).replace(/^(?:UTC|GMT)(?=[+-])/i, "").replace(/^(?:UTC|GMT)Z?$/i, "Z").replace(/^([+-]\d{2})(\d{2})$/, "$1:$2");
   if (offset && !/^(?:Z|[+-]\d{2}:\d{2})$/i.test(offset)) return NaN;
-  return Date.parse(match[1] + "T" + match[2] + offset);
+  return Date.parse([year, month.padStart(2, "0"), day.padStart(2, "0")].join("-") + "T" + hour.padStart(2, "0") + ":" + minute + ":" +
+    second + fraction.slice(0, 4) + offset);
 }
 
+const entities: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
+const plainText = (value: string) => value.replace(/&(?:#(\d+)|#x([\da-f]+)|(\w+));/gi, (all, decimal, hex, name) =>
+  name ? entities[name] ?? all : String.fromCodePoint(Math.min(0x10ffff, decimal ? Number(decimal) : parseInt(hex, 16))));
+
+const attributes = {
+  startDate: /\bstartDate\s*=\s*(?:"([^"]*)"|'([^']*)')/,
+  value: /\bvalue\s*=\s*(?:"([^"]*)"|'([^']*)')/,
+  sourceName: /\bsourceName\s*=\s*(?:"([^"]*)"|'([^']*)')/,
+  device: /\bdevice\s*=\s*(?:"([^"]*)"|'([^']*)')/,
+};
+
 export function appleParser(window: TimeWindow) {
-  const samples = sampleCollection(window);
+  // A watch and a chest strap can both write to Apple Health. Mixed together they give an average nobody had.
+  const devices = new Map<string, { name: string; watch: boolean; samples: ReturnType<typeof sampleCollection> }>();
+  const attribute = (tag: string, pattern: RegExp) => { const match = tag.match(pattern); return match?.[1] ?? match?.[2] ?? ""; };
   const decoder = new TextDecoder();
   let tail = "";
   return {
@@ -23,12 +39,29 @@ export function appleParser(window: TimeWindow) {
       const text = partial ? input.slice(0, lastTag) : input;
       for (const tag of text.matchAll(/<Record\b([^<>]*)>/g)) {
         if (!/\btype\s*=\s*["']HKQuantityTypeIdentifierHeartRate["']/.test(tag[1])) continue;
-        const at = tag[1].match(/\bstartDate\s*=\s*["']([^"']+)["']/)?.[1];
-        const rate = tag[1].match(/\bvalue\s*=\s*["']([^"']+)["']/)?.[1];
-        if (at && rate) samples.add(timeValue(at), Number(rate));
+        const at = timeValue(attribute(tag[1], attributes.startDate));
+        const rate = attribute(tag[1], attributes.value);
+        if (!rate || !(at >= window.from && at <= window.to)) continue;
+        const source = attribute(tag[1], attributes.sourceName);
+        const device = attribute(tag[1], attributes.device);
+        const model = device.match(/hardware:([^,&]+)/)?.[1] ?? device.match(/model:([^,&]+)/)?.[1] ?? "";
+        const key = source + "\n" + model;
+        let found = devices.get(key);
+        if (!found) {
+          found = { name: plainText(source).replace(/\s+/g, " ").trim().slice(0, 160).trim(), watch: /watch/i.test(source + " " + device),
+            samples: sampleCollection(window) };
+          devices.set(key, found);
+        }
+        found.samples.add(at, Number(rate));
       }
     },
-    finish: () => samples.collect("apple"),
+    /** One device, chosen as the iPhone app does: an Apple Watch first, then the one with most readings. */
+    finish() {
+      const [best] = [...devices.values()].sort((a, b) => Number(b.watch) - Number(a.watch) || b.samples.count() - a.samples.count());
+      const data = best?.samples.collect("apple");
+      if (!data) throw timeMismatch(window);
+      return best.name ? { ...data, sourceName: best.name } : data;
+    },
   };
 }
 
@@ -42,7 +75,9 @@ export function readTcx(text: string, window: TimeWindow) {
     const value = heart && field(heart, "Value");
     if (time && value) samples.add(timeValue(time), Number(value));
   }
-  return samples.collect("tcx");
+  const data = samples.collect("tcx");
+  if (!data) throw timeMismatch(window, samples.outside());
+  return data;
 }
 
 function* csvRows(text: string) {
@@ -68,6 +103,11 @@ function* csvRows(text: string) {
   if (row.length || field) yield [...row, field];
 }
 
+/** The file has rows, but none of their times could be read. Asking to check the workout time would mislead. */
+function unreadableTime(value: string) {
+  return new Error("读不懂文件里的时间「" + value.trim().slice(0, 40) + "」。请改成 2026-12-25 18:05:00 这样的格式再导入。");
+}
+
 export function readCsv(text: string, window: TimeWindow) {
   const rows = csvRows(text.replace(/^\uFEFF/, ""));
   const header = rows.next().value?.map((key) => key.trim().toLowerCase().replace(/[^a-z0-9]+/g, "")) ?? [];
@@ -78,14 +118,36 @@ export function readCsv(text: string, window: TimeWindow) {
   const maximum = lookup("maxhr", "maxhrbpm", "maxheartrate", "maxheartratebpm", "maximumheartrate", "maximumheartratebpm", "peakhrbpm");
   const zone = lookup("timezone", "workouttimezone", "cycletimezone", "activitytimezone", "timezoneoffset");
   if (from >= 0 && to >= 0 && (average >= 0 || maximum >= 0)) {
-    const records = Array.from(rows, (row) =>
-      sourceSummary("whoop", timeValue(row[from] ?? "", row[zone]), timeValue(row[to] ?? "", row[zone]), row[average], row[maximum]));
-    return matchingSummary(window, records);
+    let unread: string | undefined;
+    const records = Array.from(rows, (row) => {
+      const start = timeValue(row[from] ?? "", row[zone]);
+      if (Number.isNaN(start) && row[from]?.trim()) unread ??= row[from] + (zone >= 0 ? " " + row[zone] : "");
+      return sourceSummary("whoop", start, timeValue(row[to] ?? "", row[zone]), row[average], row[maximum]);
+    });
+    if (unread && records.every((record) => Number.isNaN(record.from))) throw unreadableTime(unread);
+    const match = matchingSummary(window, records);
+    if (!match) throw timeMismatch(window);
+    return match;
   }
   const time = lookup("time", "timestamp", "datetime", "date", "startdate");
   const heart = lookup("heartrate", "heartratebpm", "bpm", "hr", "hrbpm", "value");
   if (time < 0 || heart < 0) throw new Error("CSV 需要 time 与 bpm 列，或 WHOOP 的训练起止时间与心率摘要。");
   const samples = sampleCollection(window);
-  for (const row of rows) samples.add(timeValue(row[time] ?? "", row[zone]), Number(row[heart]));
-  return samples.collect("csv");
+  const dateColumn = lookup("date", "day");
+  const timeColumn = lookup("time", "starttime");
+  let unread: string | undefined;
+  let read = false;
+  for (const row of rows) {
+    // Some exports keep the day and the time of day in two columns.
+    const value = timeColumn >= 0 && dateColumn >= 0 && /^\s*\d{1,2}:\d{2}/.test(row[timeColumn] ?? "")
+      ? (row[dateColumn] ?? "").trim() + " " + row[timeColumn].trim() : row[time] ?? "";
+    const at = timeValue(value, row[zone]);
+    if (!Number.isNaN(at)) read = true;
+    else if (value.trim()) unread ??= value;
+    samples.add(at, Number(row[heart]));
+  }
+  if (!read && unread) throw unreadableTime(unread);
+  const data = samples.collect("csv");
+  if (!data) throw timeMismatch(window, samples.outside());
+  return data;
 }

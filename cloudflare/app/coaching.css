@@ -1,7 +1,7 @@
 .coaching-workspace { display: grid; gap: 22px; min-width: 0; }
 .coaching-workspace .button.small, .coach-connect-dialog .button.small, .coach-send-dialog .button.small, .coach-assignment-dialog .button.small { font-size: .875rem; }
 .coaching-workspace p, .coach-connect-dialog p, .coach-send-dialog p, .coach-assignment-dialog p { line-height: 1.6; }
-.coach-intro { display: grid; gap: 17px; padding: 22px; border-color: #d6e4c8; background: var(--soft, #edf4e5); }
+.coach-intro { display: grid; gap: 17px; padding: 22px; border-color: var(--line, #d6e4c8); background: var(--soft, #edf4e5); }
 .coach-intro-copy { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 14px; }
 .coach-intro-copy .tile { width: 52px; height: 52px; border-radius: 15px; }
 .coach-intro h2 { font-size: 1.4rem; line-height: 1.35; margin-bottom: 6px; }
@@ -49,7 +49,7 @@
 .coach-progress-summary progress { width: 100%; height: 8px; border: 0; overflow: hidden; border-radius: 20px; accent-color: #7d9e54; }
 .coach-progress-summary progress::-webkit-progress-bar { background: var(--soft, #edf1e8); border-radius: 20px; }
 .coach-progress-summary progress::-webkit-progress-value { background: #9ec568; border-radius: 20px; }
-.coach-notice { display: flex; gap: 8px; align-items: start; padding: 12px 13px; border-radius: 10px; background: var(--soft, #f0f5e9); border: 1px solid #dce6d1; color: var(--ink, #4b6240); font-size: .9rem; }
+.coach-notice { display: flex; gap: 8px; align-items: start; padding: 12px 13px; border-radius: 10px; background: var(--soft, #f0f5e9); border: 1px solid var(--line, #dce6d1); color: var(--ink, #4b6240); font-size: .9rem; }
 .coach-notice.feature-stack { display: grid; }
 .coach-notice > svg { flex: none; margin-top: 2px; }
 .coach-connect-dialog { width: min(650px, calc(100% - 20px)); }
@@ -57,7 +57,7 @@
 .coach-connect-dialog label:not(.coach-option), .coach-send-dialog label, .coach-feedback label { display: grid; gap: 7px; font-size: .9rem; font-weight: 650; }
 .coach-connect-dialog input:not([type=checkbox]), .coach-send-dialog input, .coach-send-dialog select, .coach-connect-dialog textarea, .coach-send-dialog textarea, .coach-feedback textarea { width: 100%; min-width: 0; font-size: 1rem; }
 .coach-fieldset { min-width: 0; border: 0; margin: 0; }
-.coach-consent, .coach-invite-box { padding: 16px; border: 1px solid #d7e3cc; border-radius: 12px; background: var(--soft, #f5f8f0); }
+.coach-consent, .coach-invite-box { padding: 16px; border: 1px solid var(--line, #d7e3cc); border-radius: 12px; background: var(--soft, #f5f8f0); }
 .coach-invite-box input { font-family: monospace; }
 .coach-recipient { display: flex; align-items: center; gap: 9px; font-size: 1.05rem; }
 .coach-message { padding: 14px; background: var(--soft, #f5f7f1); border: 1px solid var(--stroke); border-radius: 11px; display: grid; gap: 8px; }

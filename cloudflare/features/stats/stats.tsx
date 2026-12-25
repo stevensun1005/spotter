@@ -52,7 +52,7 @@ function Trend({ selected, set, current, comparison, range, compare }: {
         <CartesianGrid vertical={false} strokeDasharray="3 3" stroke="var(--stroke)" />
         <XAxis dataKey="day" tickLine={false} axisLine={false} minTickGap={24} tick={{ fontSize: 11, fill: "var(--stats-muted)" }} />
         <YAxis tickLine={false} axisLine={false} width={36} tick={{ fontSize: 11, fill: "var(--stats-muted)" }} tickFormatter={(n: number) => new Intl.NumberFormat("zh-CN", { notation: "compact" }).format(n)} />
-        <Tooltip labelFormatter={(day) => "本期 " + day} formatter={(value, name) => [displayNumber(Number(value)) + " " + unit, name === "value" ? "本期" : "对比期同进度"]} />
+        <Tooltip contentStyle={{ background: "var(--card)", borderColor: "var(--stroke)" }} itemStyle={{ color: "var(--text)" }} labelFormatter={(day) => "本期 " + day} formatter={(value, name) => [displayNumber(Number(value)) + " " + unit, name === "value" ? "本期" : "对比期同进度"]} />
         {other && <Area type="stepAfter" dataKey="previous" stroke="var(--stats-muted)" fill="none" strokeDasharray="5 4" isAnimationActive={false} />}
         <Area type="stepAfter" dataKey="value" stroke="var(--stats-accent)" fill={"url(#" + gradient + ")"} strokeWidth={2.5} isAnimationActive={false} />
       </AreaChart></ResponsiveContainer>

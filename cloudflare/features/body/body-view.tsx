@@ -97,10 +97,10 @@ export function BodyView({ enabled, today, onProfileSaved }: {
       {rows.length > 0 && <>
         <div className="stats-chart" role="img" aria-label={details.name + "变化曲线"}><ResponsiveContainer width="100%" height="100%">
           <LineChart data={rows} margin={{ top: 15, right: 13, bottom: 0, left: -12 }}>
-            <CartesianGrid vertical={false} strokeDasharray="3 3" />
-            <XAxis dataKey="date" tickFormatter={(value) => value.slice(5)} minTickGap={24} /><YAxis domain={["auto", "auto"]} />
-            <Tooltip formatter={(value) => [showValue(Number(value)), details.name]} />
-            <Line dataKey="value" stroke="#2c6b4a" strokeWidth={2.5} isAnimationActive={false} />
+            <CartesianGrid vertical={false} strokeDasharray="3 3" stroke="var(--stroke)" />
+            <XAxis dataKey="date" tickFormatter={(value) => value.slice(5)} minTickGap={24} stroke="var(--muted)" tick={{ fill: "var(--muted)" }} /><YAxis domain={["auto", "auto"]} stroke="var(--muted)" tick={{ fill: "var(--muted)" }} />
+            <Tooltip contentStyle={{ background: "var(--card)", borderColor: "var(--stroke)" }} itemStyle={{ color: "var(--text)" }} formatter={(value) => [showValue(Number(value)), details.name]} />
+            <Line dataKey="value" stroke="var(--ink, #2c6b4a)" strokeWidth={2.5} isAnimationActive={false} />
           </LineChart>
         </ResponsiveContainer></div>
         {[...rows].reverse().slice(0, shown).map((row) => <div key={row.id} className="list-line">

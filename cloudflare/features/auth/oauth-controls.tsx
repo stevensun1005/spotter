@@ -49,6 +49,11 @@ export function OAuthControls(props: { mode: "login"; notice?: OAuthNotice; retu
       if (response.status === 401 || response.status === 403) {
         throw new Error("当前登录状态已变更。请刷新后重试。");
       }
+      if (response.status === 409) {
+        // The server says what is in the way, such as an account that is signed in already.
+        const reply = z.object({ error: z.string().min(1) }).safeParse(await response.json().catch(() => null));
+        if (reply.success) throw new Error(reply.data.error);
+      }
       if (!response.ok) throw new Error(`暂时无法启动 ${names[provider]} 登录，请稍后重试。`);
       const next = z.object({ authorizationUrl: z.string().url() }).parse(await response.json());
       if (new URL(next.authorizationUrl).origin !== providerOrigins[provider]) throw new Error();

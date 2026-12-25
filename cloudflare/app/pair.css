@@ -3,7 +3,7 @@
   gap: 12px;
   min-width: 0;
   padding: 16px;
-  border-color: #dce8d6;
+  border-color: var(--line, #dce8d6);
   background: linear-gradient(130deg, var(--soft, #f4f9ef), var(--card) 70%);
 }
 
@@ -45,7 +45,7 @@
   align-items: flex-start;
   gap: 7px;
   min-width: 0;
-  border: 1px solid #ebe6f4;
+  border: 1px solid var(--line, #ebe6f4);
   border-radius: 13px;
   padding: 10px;
   background: var(--soft, #f8f6fc);
@@ -54,7 +54,7 @@
 }
 
 .pair-today-self {
-  border-color: #e0ead7;
+  border-color: var(--line, #e0ead7);
   background: var(--soft, #f4f8f1);
 }
 

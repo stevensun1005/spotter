@@ -2,7 +2,9 @@ import { safeReturnPath } from "@/features/auth/paths";
 import { SignInForm } from "@/features/auth/sign-in-form";
 import { OAuthControls } from "@/features/auth/oauth-controls";
 import { isSpotterApp, oauthNotice } from "@/features/auth/oauth-ui";
+import { getChatGPTUser } from "@/app/chatgpt-auth";
 import { headers } from "next/headers";
+import { redirect } from "next/navigation";
 
 export const dynamic = "force-dynamic";
 
@@ -10,6 +12,8 @@ export default async function SignIn({ searchParams }: { searchParams: Promise<{
   const { return_to, auth, account_deleted } = await searchParams;
   // Absent after an unfinished Apple or Google sign-in. The tab still remembers the destination then.
   const returnTo = return_to === undefined ? undefined : safeReturnPath(return_to);
+  // Someone who is signed in already, for example through the Back button, has nothing to do here.
+  if (!account_deleted && await getChatGPTUser()) redirect(returnTo ?? "/");
   const app = isSpotterApp((await headers()).get("user-agent") ?? "");
   return <div className="app"><main className="content content-today">
     <section className="card padded feature-stack">

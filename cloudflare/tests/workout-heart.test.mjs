@@ -226,6 +226,63 @@ test("wearable adapters import heart rate within the selected workout", async ()
   await assert.rejects(importHeartFile(new File([tcx], "ride.tcx"), { from: to, to: to + 1000 }), /时间吻合/);
 });
 
+test("heart files: one device per Apple export, spreadsheet times, and errors that say what was compared", async () => {
+  const from = Date.parse("2026-11-23T20:00:00Z");
+  const window = { from, to: from + 60 * 60_000 };
+  const record = (source, device, minute, bpm) => `<Record type="HKQuantityTypeIdentifierHeartRate" sourceName="${source}" ` +
+    `device="&lt;&lt;HKDevice: 0x28${minute}aa&gt;, ${device}&gt;" startDate="2026-11-23 15:${String(minute).padStart(2, "0")}:00 -0500" value="${bpm}"/>`;
+  const strap = [1, 2, 3, 4].map((minute) => record("Strap", "name:H10, model:H10", minute, 150));
+  const watch = [1, 5].map((minute) => record("Li &amp; Co’s Apple Watch", "name:Apple Watch, model:Watch, hardware:Watch6,1", minute, 120));
+  const xml = "<HealthData>" + [strap[0], watch[0], ...strap.slice(1), watch[1]].join("") + "</HealthData>";
+
+  // The archive of a Chinese phone holds 导出.xml. The clinical copy and the Mac's hidden files are not the export.
+  const archive = zipSync({ "apple_health_export/导出.xml": strToU8(xml), "apple_health_export/导出_cda.xml": strToU8("ignored"),
+    "__MACOSX/apple_health_export/._导出.xml": strToU8("ignored") });
+  const percents = [];
+  const data = await importHeartFile(new File([archive], "导出.zip"), window, (percent) => percents.push(percent));
+  assert.deepEqual(data.samples.map((item) => item.bpm), [120, 120], "readings of the strap are not mixed in");
+  assert.equal(data.sourceName, "Li & Co’s Apple Watch");
+  assert.equal(percents.at(-1), 100);
+  assert.ok(heartSchema.safeParse(data).success);
+  const chest = await importHeartFile(new File([strap.join("") + record("Phone", "name:iPhone", 9, 90)], "导出.xml"), window);
+  assert.deepEqual([chest.samples.length, chest.sourceName], [4, "Strap"], "without a watch, the device with most readings");
+
+  const csv = async (...lines) => (await importHeartFile(new File([lines.join("\n")], "watch.csv"), window)).samples.map((item) => item.at - from);
+  assert.deepEqual(await csv("time,timezone,bpm", "2026/11/23 15:05,UTC-05:00,121"), [5 * 60_000]);
+  assert.deepEqual(await csv("time,bpm", "2026-11-23 20:05:01.123456 UTC,121"), [5 * 60_000 + 1123]);
+  assert.deepEqual(await csv("Date,Time,Timezone,Heart rate", "2026/11/23,15:06:00,-0500,122"), [6 * 60_000]);
+  await assert.rejects(csv("time,bpm", "Nov 23 3pm,121"), /读不懂文件里的时间「Nov 23 3pm」/);
+  await assert.rejects(csv("time,bpm", "2026-11-24T20:05:00Z,121", "2026-11-24T20:15:00Z,121"),
+    /时间吻合的心率。这次训练记录的时间是 11\/2[34] \d\d:00–(?:11\/24 )?\d\d:00，文件里的心率是 11\/2[45] \d\d:05–\d\d:15/);
+  await assert.rejects(importHeartFile(new File([xml], "export.xml"), { from: from - 1000, to: from - 1 }), /时间吻合/);
+});
+
+test("cardio typed in after it ended looks for heart rate over its whole length", async () => {
+  const { workoutWindow } = await import("../features/heart/model.ts");
+  const ended = Date.parse("2026-11-23T20:00:00Z");
+  const typed = { started: ended - 60_000, ended, minutes: 30, cardio: { activity: "running", durationSeconds: 1800 } };
+  assert.deepEqual(workoutWindow(typed), { from: ended - 1_800_000, to: ended });
+  assert.deepEqual(workoutWindow({ ...typed, started: ended - 2_000_000 }), { from: ended - 2_000_000, to: ended });
+  assert.deepEqual(workoutWindow({ ...typed, cardio: undefined }), { from: ended - 60_000, to: ended });
+});
+
+test("a cardio share card shows time and distance instead of zero sets", async () => {
+  const { shareSummary } = await import("../features/share/model.ts");
+  const plan = { title: "晨跑", date: "2026-11-23", category: "有氧", minutes: 30, shared: false, video: "", exercises: [] };
+  const base = { ...training.startSession({ ...plan, exercises: [{ name: "x", sets: 1, reps: 1, weight: 0, unit: "kg", seconds: 0 }] }, "p", plan.date),
+    plan, rows: [], minutes: 32 };
+  const cardio = { activity: "running", durationSeconds: 1930, distanceKm: 5.02, speedKmh: 9.4, incline: { kind: "percent", value: 1 } };
+  const log = { id: "run", kind: "log", owner: "me", data: { ...base, cardio } };
+  const run = shareSummary({ log, logs: [log], owner: "me", merge: false });
+  assert.equal(run.cardio, true);
+  assert.deepEqual(run.tiles, [{ amount: "32", label: "分钟 · 时长" }, { amount: "5.02", label: "km · 距离" }, { amount: "9.4", label: "km/h · 速度" }]);
+  assert.deepEqual(run.workouts[0].moves.map(({ name, sets }) => [name, sets]), [["跑步", ["32 分钟 10 秒", "距离 5.02 km", "速度 9.4 km/h", "坡度 1%"]]]);
+  const lifting = { ...log, id: "lift", data: { ...base, minutes: 10 } };
+  const both = shareSummary({ log, logs: [log, lifting], owner: "me", merge: true });
+  assert.equal(both.cardio, false);
+  assert.equal(both.tiles[1].label, "组 · 已完成");
+});
+
 test("workout clock excludes time away and refreshed plans preserve actual sets", async () => {
   const { pauseClock, resumeClock, workoutElapsed } = await import("../features/training/clock.ts");
   const { refreshDraftPlan } = await import("../features/training/refresh-plan.ts");
@@ -565,9 +622,7 @@ test("today's merged poster uses only the owner's completed sets and selected he
   const summary = shareSummary(scope);
   assert.deepEqual(summary.workouts.map((workout) => workout.id), ["a", "b"]);
   assert.deepEqual(summary.workouts[0].moves[0].sets, ["38.75 lb × 10 次"]);
-  assert.equal(summary.sets, 2);
-  assert.equal(summary.minutes, 24);
-  assert.ok(Math.abs(summary.volume - 775 * 0.45359237) < 0.01);
+  assert.deepEqual(summary.tiles, [{ amount: "24", label: "分钟 · 时长" }, { amount: "2", label: "组 · 已完成" }, { amount: "352", label: "kg · 容量" }]);
   assert.equal(researchedGuide(plan.exercises[0].name).muscles.triceps, 100);
   assert.equal(summary.primary.triceps, 2);
   const heart = { source: "apple", from: data.started, to: data.started + 1000, samples: [{ at: data.started, bpm: 125 }] };
@@ -605,7 +660,7 @@ test("share headings use workout slots and all volume views count logged sides o
   const expected = 160 + 152 + 160 + 80 + 160 + 80;
   assert.equal(training.sessionTotals(data).volume, expected);
   assert.equal(summarize([log], [], "all").total.volume, expected);
-  assert.equal(share.volume, expected);
+  assert.equal(share.tiles[2].amount, String(expected));
   assert.equal(exerciseHistory("绳索单臂划船", [log], "me")[0].volume, 152);
   assert.equal(exerciseHistory("绳索单臂划船", [log], "me")[0].weight, 12);
   const moves = share.workouts[0].moves;
@@ -660,7 +715,7 @@ test("share anatomy uses completed working volume, including load on both sides 
   const bodyLog = { ...log, data: { ...data, rows: data.rows.map((lines, i) =>
     lines.map((line) => ({ ...line, done: i === 4 }))) } };
   const body = shareSummary({ ...input, log: bodyLog });
-  assert.equal(body.volume, 0);
+  assert.equal(body.tiles[2].amount, "0");
   assert.equal(body.muscles.abs, 100);
   assert.ok(body.muscles.obliques < 35);
 });
