@@ -3,7 +3,7 @@ import { asDate } from "@/shared/dates";
 import { accountName } from "@/features/auth/display-name";
 import { blockedBetween } from "@/features/friends/blocks";
 
-type Membership = { connectionId: string; invite: string; creator: string; partnerId: string | null; partnerName: string | null };
+export type Membership = { connectionId: string; invite: string; creator: string; partnerId: string | null; partnerName: string | null };
 
 export const activePair = "EXISTS (SELECT 1 FROM members m JOIN members p ON p.room = m.room " +
   "WHERE m.room = ? AND m.user = ? AND p.user = ? AND p.user <> m.user)";

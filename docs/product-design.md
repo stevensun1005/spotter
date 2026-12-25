@@ -187,7 +187,7 @@ AI 教练是右下方的 48 点圆角方形按钮，外圈是四种强调色组�
 | 数据 | 接口与约束 |
 | --- | --- |
 | 账号、训练状态及训练偏好 | `/api/auth/*`、`/api/state`、`/api/workout-preferences`。服务端账号 ID 是实际归属，昵称和邮箱作显示或联系用途。切号后，待发请求带预期账号校验。登录会话在使用中续期，规则见「登录与初次使用」。头像批量读取以当前会话对每个请求账号校验关系，最多 32 个，返回 `private, no-store`。 |
-| 日程、草稿、打卡、周期 | `/api/workout`、`/api/programs`。校验 UUID、日期、时间、组次及版本，保持完成记录和下次训练的独立状态。 |
+| 日程、草稿、打卡、周期 | `/api/workout`、`/api/programs`。校验 UUID、日期、时间、组次及版本，保持完成记录和下次训练的独立状态。网页打开时每 15 秒用 `GET /api/workout?changes=1` 更新一次，并带上上次的 `ETag`：没有变化返回 304，只有本人的计划、草稿、打卡或加油变化时返回 `{ changes: { entries, removed } }`，搭子记录、模板、体型、共享设置或日期变化时返回完整状态，见 [`state-revision.ts`](../cloudflare/features/training/state-revision.ts)。网页每 10 分钟完整读取一次。不带这个参数的客户端（包括已发布的 iPhone 版本）收到的内容不变。`entries` 的每次写入都要更新 `updated`，删除计划或草稿时保留一行 `deleted-*`，否则网页收不到变化。 |
 | 饮食、常用食物、身体档案、模板和备份 | `/api/library`、`/api/data`。按账号和记录种类存储。复用 UUID 的写入可区分已处理和新增，避免从不同入口重复记。内置食物库是随代码发布的共用文件，不写入数据库。`/api/library?section=body` 可带 `since` 限定起始日期。自动碳循环的 `carb-day` 定档由读取请求写入，客户端不能保存。 |
 | 心率和私密手表摘要 | `/api/health`、`/api/health/workout-summary`。摘要用独立表，保留来源和训练时窗。删除日志时数据库级联删除手表摘要；摘要形状遵循同一段能量及心率统计。 |
 | 社交、教练及通知 | `/api/friends`、`/api/friends/engagement`、`/api/coaching`、`/api/notifications`。按当前关系和可见字段构建响应，通知发送按服务端开通范围和防重复规则执行。 |

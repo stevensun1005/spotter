@@ -20,7 +20,12 @@ export const entries = sqliteTable("entries", {
   kind: text().notNull(),
   payload: text().notNull(),
   updated: text().notNull(),
-}, (table) => [primaryKey({ columns: [table.owner, table.id] })]);
+}, (table) => [
+  primaryKey({ columns: [table.owner, table.id] }),
+  index("entries_owner_updated").on(table.owner, table.updated),
+  // Queries reach this one by writing json_extract(payload, '$.date') exactly like this.
+  index("entries_owner_kind_date").on(table.owner, table.kind, sql`json_extract(${table.payload}, '$.date')`),
+]);
 
 export const workoutHeart = sqliteTable("workout_heart", {
   owner: text().notNull(),

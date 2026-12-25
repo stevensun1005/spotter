@@ -62,6 +62,7 @@ import { blocked, openSchedule, type MovePreview, type Schedule } from "@/featur
 import { makeWorkoutTabClocks, pauseClock, resumeClock } from "@/features/training/clock";
 import { finalizeCheckin, mergePendingCheckins, type CheckinReceipt, type CheckinUpload, type QueuedCheckin } from "@/features/training/checkin-outbox";
 import { useCheckinOutbox } from "@/features/training/use-checkin-outbox";
+import { applyStateChanges, type StateChanges } from "@/features/training/state-changes";
 import { refreshDraftPlan } from "@/features/training/refresh-plan";
 import { parsePlanMove } from "@/features/exercises/move-name";
 import { PlanSequence } from "@/features/training/plan-sequence";
@@ -96,6 +97,8 @@ const pageTitles: Partial<Record<View, string>> = {
   programs: "训练周期", friends: "好友",
   coaching: "教练与学员", body: "身体数据", data: "数据导出与导入", settings: "设置",
 };
+// The page keeps its copy of the records current with small updates and reads everything again after this long.
+const fullRefreshMs = 10 * 60_000;
 const demoUser = { id: "demo", name: "我" };
 const demoPartner = { id: "demo-partner", name: "搭子" };
 
@@ -195,6 +198,7 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const queue = useRef(Promise.resolve());
   const refreshId = useRef(0);
+  const synced = useRef<{ tag: string; full: number }>(undefined);
   const [sessionRedirect, setSessionRedirect] = useState(false);
   const redirecting = useRef(false);
   const draftKey = workoutDraftsKey(viewer?.id ?? "demo");
@@ -250,18 +254,29 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
   const refresh = useCallback(async () => {
     if (!viewer || redirecting.current) return;
     const generation = ++refreshId.current;
+    const known = synced.current && Date.now() - synced.current.full < fullRefreshMs ? synced.current : undefined;
     try {
-      const response = await fetch("/api/workout", { cache: "no-store", signal: AbortSignal.timeout(10000) });
+      const response = await fetch("/api/workout?changes=1", { cache: "no-store", signal: AbortSignal.timeout(10000),
+        headers: known && { "If-None-Match": known.tag } });
       if (generation !== refreshId.current) return;
       if (response.status === 401 && requiresSignIn) { recoverSession("expired"); return; }
+      if (response.status === 304) { setCloud("云端已连接"); return; }
       if (!response.ok) throw new Error();
-      const next: State = await response.json();
+      const next = await response.json() as State | StateChanges;
       if (generation !== refreshId.current) return;
+      const tag = response.headers.get("etag");
+      if ("changes" in next) {
+        synced.current = known && tag ? { ...known, tag } : undefined;
+        setState((current) => applyStateChanges(current, next));
+        setCloud("云端已连接");
+        return;
+      }
       if (next.me.id !== viewer.id) {
         if (requiresSignIn) { recoverSession("account-changed"); return; }
         setCloud("登录账号已切换");
         return;
       }
+      synced.current = tag ? { tag, full: Date.now() } : undefined;
       setState(next);
       setCloud("云端已连接");
     } catch {

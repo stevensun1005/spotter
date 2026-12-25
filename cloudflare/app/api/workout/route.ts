@@ -12,6 +12,8 @@ import { ownTemplateJoin } from "@/features/plans/template-server";
 import { updateLog } from "@/features/history/update-log";
 import { checkinOwnerMatches, checkinProblem } from "@/features/training/checkin-outbox";
 import { syncWorkoutProteinMeal } from "@/features/training/protein-nutrition";
+import { changesFrom, parseRevisionTag, revisionTag, stateRevision } from "@/features/training/state-revision";
+import type { StateChanges } from "@/features/training/state-changes";
 import { buddyCheckins, friendCurrentDay, friendDateLimited, friendDateVisible } from "@/features/friends/server";
 import { activePair, disconnectPair, joinPair, membership, sendPairCheer, validTimeZone } from "@/features/pair/server";
 import { publicPartnerSession } from "@/features/friends/public-training";
@@ -40,8 +42,31 @@ const mutation = z.discriminatedUnion("action", [
 
 type Row = Omit<Entry, "data"> & { payload: string; templatePlan: string | null };
 
-const reply = (body: unknown, status = 200) =>
-  Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
+const reply = (body: unknown, status = 200, headers?: Record<string, string>) =>
+  Response.json(body, { status, headers: { "Cache-Control": "no-store", ...headers } });
+
+function ownEntry({ payload, templatePlan, ...row }: Row): Entry {
+  const entry = { ...row, data: JSON.parse(payload) } as Entry;
+  return entry.kind === "plan" && templatePlan ? { ...entry, data: resolvePlanTemplate(entry.data, JSON.parse(templatePlan)) } : entry;
+}
+
+// The caller's own records written since `from`. A deleted plan or draft keeps its row under another kind.
+async function ownChanges(db: D1Database, owner: string, pair: readonly [string, string, string] | null, from: string): Promise<StateChanges> {
+  const { results } = await db.prepare("SELECT e.id, e.owner, e.kind, e.payload, e.updated, json_extract(t.payload, '$.plan') AS templatePlan " +
+    "FROM entries e" + ownTemplateJoin + "WHERE e.owner = ? AND e.updated >= ? ORDER BY e.updated DESC")
+    .bind(owner, owner, from).all<Row>();
+  const entries: Entry[] = [];
+  const removed: string[] = [];
+  for (const row of results) {
+    if (row.kind === "plan" || row.kind === "draft" || row.kind === "log") entries.push(ownEntry(row));
+    else if (row.kind === "cheer") {
+      const { templatePlan: _none, payload, ...cheer } = row;
+      const { date, connection, recipient } = JSON.parse(payload) as { date: string; connection: string; recipient: string };
+      if (pair && connection === pair[0] && recipient === pair[2]) entries.push({ ...cheer, kind: "cheer", data: { date } });
+    } else removed.push(row.id);
+  }
+  return { changes: { entries, removed } };
+}
 
 export async function GET(request?: Request) {
   const user = await getChatGPTUser();
@@ -62,6 +87,17 @@ export async function GET(request?: Request) {
     return reply({ error: "训练历史的日期范围无效。" }, 400);
   }
   const historyFrom = scope === "overview" ? offsetDate(today, -62) : undefined;
+  // A client that keeps the state open asks with changes=1 and gets 304, or only its own changed records, when it can.
+  // The revision is read before the records, so a write that lands in between is picked up by the next request.
+  const revision = !history && search?.get("changes") === "1"
+    ? await stateRevision(env.DB, me, member, today, historyFrom ?? "all") : undefined;
+  const headers = revision && { ETag: revisionTag(revision) };
+  const known = revision && parseRevisionTag(request?.headers.get("if-none-match"));
+  if (revision && known?.shared === revision.shared && known.own === revision.own) {
+    return new Response(null, { status: 304, headers: { "Cache-Control": "no-store", ...headers } });
+  }
+  const from = revision && !historyFrom ? changesFrom(known, revision) : undefined;
+  if (from) return reply(await ownChanges(env.DB, me.id, pair, from), 200, headers);
   const entryDay = "json_extract(e.payload, '$.date')";
   const dateFilter = history?.success ? " AND e.kind = 'log' AND " + entryDay + " BETWEEN ? AND ?" :
     historyFrom ? " AND (e.kind <> 'log' OR " + entryDay + " >= ?)" : "";
@@ -98,17 +134,15 @@ export async function GET(request?: Request) {
   ]);
   const sharedPlanIds = new Set((partnerPlans?.results ??
     rows.results.filter((row) => row.owner === partner && row.kind === "plan")).map((row) => row.id));
-  const entries: Entry[] = rows.results.flatMap(({ payload, templatePlan, ...row }): Entry[] => {
-    const entry = { ...row, data: JSON.parse(payload) } as Entry;
+  const entries: Entry[] = rows.results.flatMap((row): Entry[] => {
+    const entry = ownEntry(row);
     const own = entry.owner === me.id;
     if (!own && !stillPaired) return [];
     if (entry.kind === "cheer") return stillPaired ? [{ ...entry, data: { date: entry.data.date } }] : [];
     if (entry.kind === "plan") {
-      if (!own) {
-        const { templateId: _privateTemplateId, ...data } = entry.data;
-        return [{ ...entry, data }];
-      }
-      return [templatePlan ? { ...entry, data: resolvePlanTemplate(entry.data, JSON.parse(templatePlan)) } : entry];
+      if (own) return [entry];
+      const { templateId: _privateTemplateId, ...data } = entry.data;
+      return [{ ...entry, data }];
     }
     if (entry.kind === "log" && !own) {
       const sharedPlanId = sharedPlanIds.has(entry.data.planId) ? entry.data.planId : "";
@@ -131,7 +165,7 @@ export async function GET(request?: Request) {
       } : {}),
     } : null,
   };
-  return reply(historyFrom ? { ...state, historyFrom, completedPlanIds: completedPlans?.results.map(({ id }) => id) ?? [] } : state);
+  return reply(historyFrom ? { ...state, historyFrom, completedPlanIds: completedPlans?.results.map(({ id }) => id) ?? [] } : state, 200, headers);
 }
 
 export const POST = api(async (request) => {
