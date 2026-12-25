@@ -13,7 +13,7 @@ import {
   cleanPlan, Dialog, draftsOrLogs, History, LogDetail, PlanFields, shortDate, Stats, VideoLink, weekdayIndex, weekdays,
   type Log,
 } from "./panels";
-import { asDate } from "@/shared/dates";
+import { asDate, momentText } from "@/shared/dates";
 import { Toast } from "@/shared/ui";
 import { useTrainingNavigation } from "@/features/training/navigation";
 import { TrainingNotice } from "@/features/training/training-notice";
@@ -35,7 +35,7 @@ import { readActivitySummary } from "@/features/ai-coach/activity-summary";
 import { CoachSheet, type CoachSheetSize } from "@/features/ai-coach/coach-sheet";
 import { ImportView } from "@/features/import/import-view";
 import { accountDeletedPath, appSessionRecoveryPath, signInPath, takeReturnPath } from "@/features/auth/paths";
-import { clearDeletedAccountBrowserData, workoutClocksKey, workoutDraftsKey } from "@/features/auth/account-browser-data";
+import { clearDeletedAccountBrowserData, workoutActivityKey, workoutClocksKey, workoutDraftsKey } from "@/features/auth/account-browser-data";
 import type { OAuthNotice } from "@/features/auth/oauth-ui";
 import type { WhoopStatus } from "@/features/heart/whoop";
 import { ExerciseDetail } from "@/features/exercises/exercise-view";
@@ -63,7 +63,8 @@ import { useLibrary } from "@/features/library/use-library";
 import { PlanActions } from "@/features/plans/plan-actions";
 import { MovePlan, ScheduleSettings } from "@/features/plans/schedule-view";
 import { blocked, openSchedule, type MovePreview, type Schedule } from "@/features/plans/schedule";
-import { makeWorkoutTabClocks, pauseClock, resumeClock, workoutElapsed } from "@/features/training/clock";
+import { checkpointClock, makeWorkoutTabClocks, pauseClock, resumeClock, workoutElapsed } from "@/features/training/clock";
+import { idleSince, makeWorkoutActivity, settleIdle } from "@/features/training/idle";
 import { finalizeCheckin, mergePendingCheckins, type CheckinReceipt, type CheckinUpload, type QueuedCheckin } from "@/features/training/checkin-outbox";
 import { useCheckinOutbox } from "@/features/training/use-checkin-outbox";
 import { applyStateChanges, type StateChanges } from "@/features/training/state-changes";
@@ -244,6 +245,7 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
   const redirecting = useRef(false);
   const draftKey = workoutDraftsKey(viewer?.id ?? "demo");
   const liveClocks = useMemo(() => makeWorkoutTabClocks(workoutClocksKey(viewer?.id ?? "demo")), [viewer?.id]);
+  const activity = useMemo(() => makeWorkoutActivity(workoutActivityKey(viewer?.id ?? "demo")), [viewer?.id]);
   const [sync, setSync] = useState("正在保存");
 
   useEffect(() => {
@@ -508,6 +510,16 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
     return [...Object.entries(pendingDrafts), ...ownDrafts.filter((item) => !pendingDrafts[item.id]).map((item) => [item.id, item.data] as const)]
       .filter(([id]) => !logs.some((log) => log.owner === me.id && log.id === id));
   }, [entries, logs, me.id, pendingDrafts]);
+  const lastRecorded = useCallback((id: string, data: Session) =>
+    activity.last(id, data, state.entries.find((entry) => entry.id === id && entry.kind === "draft" && entry.owner === me.id)?.updated),
+  [activity, state.entries, me.id]);
+  // Saving the settled copy gives it a new stamp, so its time is noted first.
+  const settle = useCallback((id: string, data: Session) => {
+    const last = lastRecorded(id, data);
+    const next = settleIdle(data, last);
+    if (next !== data) activity.touch(id, next, last);
+    return next;
+  }, [activity, lastRecorded]);
   const routeDraft = drafts.find(([id]) => id === trainingNav.id);
   const completedWorkout = logs.find((log) => log.owner === me.id && log.id === trainingNav.id);
   const profiles = library.rows.filter((item) => item.kind === "exercise").map(({ item }) => item);
@@ -612,13 +624,13 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
       if (!liveClocks.has(id)) continue;
       const live = liveClocks.restore(id, next[id] ?? data);
       if (live.clock?.runningSince != null) {
-        next[id] = { ...live };
+        next[id] = checkpointClock(settle(id, live));
         changed = true;
       }
     }
     if (changed) setPending(next);
     for (const id of workouts.keys()) if (next[id]) void flushDraft(id, next[id]);
-  }, [liveClocks, setPending, flushDraft]);
+  }, [liveClocks, setPending, flushDraft, settle]);
 
   useEffect(() => {
     if (busy) return;
@@ -627,14 +639,22 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
       if (overlay?.kind === "session") workouts.set(overlay.id, overlay.data);
       checkpointWorkouts(workouts);
     };
-    const onVisibility = () => { if (document.visibilityState === "hidden") checkpoint(); };
+    const wake = () => {
+      if (overlay?.kind !== "session") return;
+      const data = settle(overlay.id, overlay.data);
+      if (data === overlay.data) return;
+      replaceDraft(overlay.id, data);
+      setPending({ ...pendingRef.current, [overlay.id]: data });
+      void flushDraft(overlay.id, data);
+    };
+    const onVisibility = () => { if (document.visibilityState === "hidden") checkpoint(); else wake(); };
     document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("pagehide", checkpoint);
     return () => {
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("pagehide", checkpoint);
     };
-  }, [overlay, busy, drafts, liveClocks, checkpointWorkouts]);
+  }, [overlay, busy, drafts, liveClocks, checkpointWorkouts, settle, replaceDraft, setPending, flushDraft]);
 
   const close = useCallback(() => {
     if (busy) return;
@@ -647,14 +667,14 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
   useEffect(() => {
     if (trainingNav.id && routeDraft && activeSessionId !== trainingNav.id) {
       const [id, draft] = routeDraft;
-      const data = liveClocks.restore(id, refreshDraftPlan(draft, plans.find((plan) => plan.id === draft.planId)?.data));
+      const data = settle(id, liveClocks.restore(id, refreshDraftPlan(draft, plans.find((plan) => plan.id === draft.planId)?.data)));
       setWarning("");
       setSync(demo ? "本机草稿" : pendingDrafts[id] ? "草稿待同步" : "云端已保存");
       setOverlay({ kind: "session", id, data });
     } else if (!trainingNav.id && activeSessionId) {
       close();
     }
-  }, [trainingNav.id, routeDraft, activeSessionId, close, demo, pendingDrafts, plans, liveClocks]);
+  }, [trainingNav.id, routeDraft, activeSessionId, close, demo, pendingDrafts, plans, liveClocks, settle]);
 
   async function act(action: () => Promise<void>) {
     if (busy) return;
@@ -732,10 +752,20 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
 
   function upsertLocalDraft(id: string, data: Session) {
     liveClocks.remember(id, data);
-    setPending({ ...pendingRef.current, [id]: data });
+    const saved = checkpointClock(data);
+    setPending({ ...pendingRef.current, [id]: saved });
     setSync(demo ? "本机草稿" : orphanDrafts.current.has(id) ? orphanDraftSync : "草稿待同步");
     if (saveTimer.current) clearTimeout(saveTimer.current);
-    saveTimer.current = setTimeout(() => flushDraft(id, data), 420);
+    saveTimer.current = setTimeout(() => flushDraft(id, saved), 420);
+  }
+
+  /** Continues the clock, unless the workout was left open: then the owner decides whether it ended at its last set. */
+  function reopen(id: string, draft: Session) {
+    const data = settle(id, liveClocks.restore(id, draft));
+    if (idleSince(data, lastRecorded(id, data)) !== undefined) return data;
+    const next = resumeClock(data);
+    activity.touch(id, next);
+    return next;
   }
 
   function begin(item?: PlanEntry, kind?: FreeWorkoutKind) {
@@ -748,7 +778,7 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
     const id = existing?.[0] ?? crypto.randomUUID();
     const data = item
       ? existing
-        ? resumeClock(liveClocks.restore(id, refreshDraftPlan(existing[1], item.data)))
+        ? reopen(id, refreshDraftPlan(existing[1], item.data))
         : seedSessionLoads(startSession({ ...item.data, title: planDisplayTitle(item.data) }, item.id, today), loadHistory)
       : startFreeSession(today, kind);
     if (!existing || data !== existing[1]) upsertLocalDraft(id, data);
@@ -759,11 +789,20 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
 
   function resumeDraft(id: string, data: Session) {
     const latest = plans.find((plan) => plan.id === data.planId && plan.owner === me.id);
-    const next = resumeClock(liveClocks.restore(id, refreshDraftPlan(data, latest?.data)));
+    const next = reopen(id, refreshDraftPlan(data, latest?.data));
     if (next !== data) upsertLocalDraft(id, next);
     else setSync(demo ? "本机草稿" : pendingDrafts[id] ? "草稿待同步" : "云端已保存");
     open({ kind: "session", id, data: next });
     trainingNav.enter(id);
+  }
+
+  function updateSession(id: string, previous: Session, data: Session) {
+    const recorded = data.rows !== previous.rows || data.plan.exercises !== previous.plan.exercises;
+    // Recording another set in a workout that was left open means it goes on.
+    const next = recorded && idleSince(previous, lastRecorded(id, previous)) !== undefined ? resumeClock(data) : data;
+    if (recorded || next.clock !== previous.clock || next.finishedVideo !== previous.finishedVideo) activity.touch(id, next);
+    setOverlay({ kind: "session", id, data: next });
+    upsertLocalDraft(id, next);
   }
 
   async function deleteRecord(id: string, kind: "plan" | "draft", revision?: string) {
@@ -775,7 +814,7 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
       try {
         if (viewer) await post({ action: "delete", id, kind, revision });
         if (kind === "draft") {
-          liveClocks.forget(id);
+          liveClocks.forget(id); activity.forget(id);
           const next = { ...pendingRef.current };
           delete next[id]; setPending(next);
         }
@@ -789,12 +828,13 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
     });
   }
 
-  async function finishSession(id: string, data: Session) {
+  /** `endedAt` is the last recorded set of a workout that was left open. */
+  async function finishSession(id: string, data: Session, endedAt?: number) {
     await act(async () => {
-      const latest = liveClocks.restore(id, pendingRef.current[id] ?? data);
+      const latest = settle(id, liveClocks.restore(id, pendingRef.current[id] ?? data));
       const proteinProduct = trackProtein && latest.proteinShake && !latest.proteinProduct
         ? defaultWorkoutProteinProduct(proteinProducts, defaultProteinProductId) : undefined;
-      const receipt = finalizeCheckin(proteinProduct ? { ...latest, proteinProduct } : latest);
+      const receipt = { ...finalizeCheckin(proteinProduct ? { ...latest, proteinProduct } : latest, endedAt), updated: new Date().toISOString() };
       if (saveTimer.current) clearTimeout(saveTimer.current);
       let record: QueuedCheckin = { id, owner: me.id, kind: "log", ...receipt };
       let queued = false;
@@ -808,7 +848,7 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
           record = { ...record, ...saved };
         }
       }
-      liveClocks.forget(id);
+      liveClocks.forget(id); activity.forget(id);
       const next = { ...pendingRef.current };
       delete next[id];
       setPending(next);
@@ -893,8 +933,8 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
       return <AnatomySubject.Provider value={me.anatomyVariant}><Workout key={overlay.id} onExercise={setExercise} data={overlay.data} trackProtein={trackProtein}
         proteinProducts={proteinProducts} defaultProteinProductId={defaultProteinProductId} close={() => { close(); trainingNav.leave(); }}
         loadHistory={loadHistory}
-        update={(data) => { setOverlay({ ...overlay, data }); upsertLocalDraft(overlay.id, data); }}
-        finish={() => void finishSession(overlay.id, overlay.data)} error={warning} pending={busy}
+        update={(data) => updateSession(overlay.id, overlay.data, data)} lastRecorded={lastRecorded(overlay.id, overlay.data)}
+        finish={(endedAt) => void finishSession(overlay.id, overlay.data, endedAt)} error={warning} pending={busy}
         sync={cloud === signedOut ? "登录已过期，训练先保存在这个浏览器里" : sync} />{exerciseDialog}{toastNotice}</AnatomySubject.Provider>;
     }
     return <TrainingNotice loading={!draftsReady || cloud === "正在连接" || Boolean(routeDraft)}
@@ -985,7 +1025,10 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
 
             {blocked(schedule, selected) && <p className="muted">这天设为不安排训练。已有计划可移动到其他日期。</p>}
             <div className="section-head section-break"><h2>{selected === today ? "今日训练" : shortDate(selected) + "的训练"}</h2><button className="text-button" onClick={() => go("plans")}>全部计划 <ChevronRight size={15} /></button></div>
-            {selected === today && drafts.length > 0 && <section className="card plan-list">{drafts.map(([id, data]) => <div className="plan-line" key={id}><span className="tile mint"><Clock3 size={19} /></span><div><strong>{data.plan.title}</strong><small>{sessionTotals(data).sets} 组完成 · {pendingDrafts[id] && !demo ? "待同步" : "训练草稿"}</small></div><div className="plan-actions"><button className="button outline small" onClick={() => resumeDraft(id, data)}>继续</button>
+            {selected === today && drafts.length > 0 && <section className="card plan-list">{drafts.map(([id, data]) => <div className="plan-line" key={id}><span className="tile mint"><Clock3 size={19} /></span><div><strong>{data.plan.title}</strong><small>{sessionTotals(data).sets} 组完成 · {pendingDrafts[id] && !demo ? "待同步" : "训练草稿"}{(() => {
+              const since = idleSince(data, lastRecorded(id, data));
+              return since === undefined ? "" : " · 停在" + momentText(since);
+            })()}</small></div><div className="plan-actions"><button className="button outline small" onClick={() => resumeDraft(id, data)}>继续</button>
               <button className="icon-button" aria-label={"删除草稿 " + data.plan.title} onClick={() => open({ kind: "delete", itemId: id, label: data.plan.title, type: "draft" })}><Trash2 size={16} /></button></div></div>)}</section>}
             {current ? <>
               <section className={"card today-workout-card" + (current.data.durationNote ? " has-estimate" : "")}>

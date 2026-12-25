@@ -13,6 +13,8 @@ import { ExercisePicker } from "@/features/exercises/exercise-picker";
 import type { Move } from "@/features/plans/model";
 import { prescriptionText } from "@/features/plans/prescription";
 import { pauseClock, resumeClock, workoutElapsed } from "./clock";
+import { idleSince, settleIdle } from "./idle";
+import { asDate, momentText, shortDate } from "@/shared/dates";
 import { parsePlanMove } from "@/features/exercises/move-name";
 import { fromCatalogue, useCatalogue, type ExerciseChoice } from "@/features/exercises/open-gym";
 import { exerciseDemo } from "@/features/exercises/catalogue-demo";
@@ -33,12 +35,13 @@ const showTime = (seconds: number) => [Math.floor(seconds / 60), seconds % 60].m
 type Edit = SetTarget & { text: string; pristine: boolean };
 
 export function Workout({ data, update, finish, close, pending, error, sync, onExercise, trackProtein,
-  proteinProducts, defaultProteinProductId, loadHistory }: {
-  data: Session; update: (next: Session) => void; finish: () => void; close: () => void;
+  proteinProducts, defaultProteinProductId, loadHistory, lastRecorded }: {
+  data: Session; update: (next: Session) => void; finish: (endedAt?: number) => void; close: () => void;
   pending: boolean; error: string; sync: string; onExercise?: (choice: ExerciseChoice) => void; trackProtein?: boolean;
   proteinProducts?: readonly ProteinProduct[];
   defaultProteinProductId?: string;
   loadHistory: LoadHistory;
+  lastRecorded?: number;
 }) {
   const [now, setNow] = useState(() => Date.now());
   const [edit, setEdit] = useState<Edit | null>(null);
@@ -49,6 +52,7 @@ export function Workout({ data, update, finish, close, pending, error, sync, onE
   const movedFocus = useRef<SetPosition>(undefined);
   const [panel, setPanel] = useState<"settings" | "note">();
   const [confirmFinish, setConfirmFinish] = useState(false);
+  const [endNow, setEndNow] = useState(false);
   const [picker, setPicker] = useState<number>();
   useEffect(() => {
     const refresh = () => setNow(Date.now());
@@ -103,7 +107,10 @@ export function Workout({ data, update, finish, close, pending, error, sync, onE
   const total = data.rows.flat().length;
   const cardio = data.cardio;
   const unfinished = cardio ? 0 : total - done;
-  const askBeforeFinish = trackProtein || unfinished > 0;
+  // Left open for hours: the check-in should carry the day and length of the training itself.
+  const leftAt = idleSince(data, lastRecorded, now);
+  const leftMinutes = data.minutes || Math.min(720, Math.max(1, Math.round(workoutElapsed(settleIdle(data, lastRecorded, now), now) / 60_000)));
+  const askBeforeFinish = trackProtein || unfinished > 0 || leftAt !== undefined;
   const showFinish = askBeforeFinish && confirmFinish;
   const progressTotal = total + Number(Boolean(plan.video));
   const allowFinish = cardio ? cardioSeconds(cardio, elapsed) > 0 : done > 0 || data.finishedVideo;
@@ -263,7 +270,7 @@ export function Workout({ data, update, finish, close, pending, error, sync, onE
           </div>
           <button type="button" className="button primary workout-finish" aria-label={pending ? "正在保存" : "完成打卡"}
             disabled={pending || Boolean(edit) || !allowFinish}
-            onClick={() => { if (askBeforeFinish) setConfirmFinish(true); else finish(); }}>{pending ? "正在保存" : "完成"}</button>
+            onClick={() => { setEndNow(false); if (askBeforeFinish) setConfirmFinish(true); else finish(); }}>{pending ? "正在保存" : "完成"}</button>
         </div>
         <div className="workout-header-row">
           {data.planId === "" ? <label className="workout-title-field">
@@ -277,6 +284,10 @@ export function Workout({ data, update, finish, close, pending, error, sync, onE
           </div>}
         </div>
         <p className="workout-sync">{sync}</p>
+        {leftAt !== undefined && !running && <div className="workout-left-open" role="status">
+          <span>计时停在{momentText(leftAt)}的最后一次记录。练完了可以点「完成」按那时结束。</span>
+          <button type="button" className="button subtle small" disabled={pending} onClick={() => update(resumeClock(data))}>接着练</button>
+        </div>}
         {data.rest && <div className="rest-counter workout-rest-counter" aria-label="休息计时">
           <span aria-hidden={restComplete || undefined}>{rest ? data.rest.kind + " " + showTime(rest) : "休息结束"}</span>
           <button className="button subtle small" type="button" disabled={pending}
@@ -401,6 +412,11 @@ export function Workout({ data, update, finish, close, pending, error, sync, onE
     </Dialog>}
     {showFinish && <Dialog title="完成训练" onClose={() => { if (!pending) setConfirmFinish(false); }}>
       <div className="dialog-body">
+        {leftAt !== undefined && <fieldset className="workout-end-choice" disabled={pending}>
+          <legend>最后一次记录在{momentText(leftAt)}，什么时候结束的？</legend>
+          <label><input type="radio" name="workout-end" checked={!endNow} onChange={() => setEndNow(false)} /><span>{momentText(leftAt)}<small>打卡日期 {shortDate(asDate(leftAt))}，时长 {leftMinutes} 分钟</small></span></label>
+          <label><input type="radio" name="workout-end" checked={endNow} onChange={() => setEndNow(true)} /><span>现在<small>打卡日期 {shortDate(asDate(now))}，时长 {leftMinutes} 分钟</small></span></label>
+        </fieldset>}
         {unfinished > 0 && <p>还有 {unfinished} 组没做完。结束后会保存打卡，这次训练不能再接着练。</p>}
         {trackProtein && <ProteinCheck checked={data.proteinShake === true} disabled={pending} product={data.proteinProduct} products={proteinProducts}
           defaultProteinProductId={defaultProteinProductId}
@@ -408,8 +424,11 @@ export function Workout({ data, update, finish, close, pending, error, sync, onE
         {error && <p className="inline-error" role="alert">{error}</p>}
       </div>
       <div className="dialog-footer">
-        <button className="button outline" type="button" disabled={pending} onClick={() => setConfirmFinish(false)}>{unfinished > 0 ? "继续训练" : "返回训练"}</button>
-        <button className="button primary" type="button" disabled={pending} onClick={finish}><Check size={18} /> {pending ? "正在保存" : unfinished > 0 ? "结束并保存" : "保存打卡"}</button>
+        <button className="button outline" type="button" disabled={pending} onClick={() => {
+          setConfirmFinish(false);
+          if (unfinished > 0 && leftAt !== undefined && !running) update(resumeClock(data));
+        }}>{unfinished > 0 ? "继续训练" : "返回训练"}</button>
+        <button className="button primary" type="button" disabled={pending} onClick={() => finish(endNow ? undefined : leftAt)}><Check size={18} /> {pending ? "正在保存" : unfinished > 0 ? "结束并保存" : "保存打卡"}</button>
       </div>
     </Dialog>}
     {picker !== undefined && <ExercisePicker allowBlank={false} prior={data.plan.exercises[picker]} names={data.plan.exercises.map((move) => move.name)} useLoadHistory={adaptLoads}

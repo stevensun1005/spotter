@@ -19,6 +19,13 @@
 .workout-summary { flex: none; display: grid; gap: 2px; text-align: right; font-variant-numeric: tabular-nums; }
 .workout-summary strong { color: var(--ink, var(--dark)); font-size: .9rem; }
 .workout-summary small, .workout-sync { color: var(--muted); font-size: .72rem; }
+.workout-left-open { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 11px; border-radius: 10px; background: var(--soft, #f3f6f0); font-size: .85rem; line-height: 1.45; }
+.workout-left-open .button { flex: none; }
+.workout-end-choice { display: grid; gap: 8px; margin: 0 0 12px; padding: 0; border: 0; min-width: 0; }
+.workout-end-choice legend { margin-bottom: 8px; font-weight: 690; }
+.workout-end-choice label { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 8px 11px; border: 1px solid var(--stroke); border-radius: 10px; background: var(--soft, #f8faf7); }
+.workout-end-choice input:not([type=checkbox]) { width: 19px; height: 19px; min-height: 0; flex: none; margin: 0; padding: 0; accent-color: #547b3d; }
+.workout-end-choice small { display: block; margin-top: 2px; color: var(--muted); }
 .workout-header .workout-rest-counter { justify-content: space-between; border-top: 1px solid #d7e3cc; padding-top: 4px; }
 .training-page .workout-body { flex: 1; min-height: 0; background: var(--soft, #f7f9f3); border-radius: 23px 23px 0 0; overflow: auto; align-content: start; overscroll-behavior: contain; }
 .workout-actions { flex: none; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 3px; align-items: end; background: var(--soft, #fbfcf8); padding: 6px 12px max(9px, env(safe-area-inset-bottom)); border-top: 1px solid var(--stroke); }
