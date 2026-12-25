@@ -26,7 +26,7 @@ export function Toast({ text }: { text: string }) {
   }, [text]);
   return <>
     <p className="sr-only" role="status">{text}</p>
-    <div ref={toast} className="toast" aria-hidden="true" popover="manual"><Check size={17} />{text}</div>
+    <div ref={toast} className="toast" aria-hidden="true" popover="manual" hidden={!text}><Check size={17} />{text}</div>
   </>;
 }
 

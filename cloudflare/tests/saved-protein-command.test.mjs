@@ -9,7 +9,7 @@ registerHooks({ resolve(specifier, context, next) {
   if (base && existsSync(new URL(base.href + ".ts"))) return next(base.href + ".ts", context);
   return next(specifier, context);
 } });
-const { answersProteinQuestion, interpretSavedProtein, isSavedProteinCommand } = await import("../features/nutrition/saved-protein-command.ts");
+const { answersProteinQuestion, interpretSavedProtein, isSavedProteinCommand, savedProteinCommand } = await import("../features/nutrition/saved-protein-command.ts");
 const { monthDay, spokenDay, spokenDays, spokenNumber } = await import("../shared/spoken.ts");
 
 const product = { id: "p", name: "合成乳清", scoopGrams: 30, cupMl: 300, powder: { calories: 380, protein: 80, carbs: 10, fat: 2 } };
@@ -35,14 +35,16 @@ test("spoken days", () => {
     ["24号", "2026-12-24"], ["30号", "2026-11-30"], ["12月24日", "2026-12-24"], ["十二月二十四日", "2026-12-24"], ["2026年12月1日", "2026-12-01"], ["2026-12-01", "2026-12-01"]]) {
     assert.deepEqual(read(text), [date], text);
   }
-  for (const text of ["每周三", "下周五", "上上周五", "睡前", "日常"]) assert.deepEqual(read(text), [], text);
+  for (const text of ["每周三", "下周五", "上上周五", "睡前", "日常", "一周三次", "周六福", "2号套餐", "1号蛋白粉", "一日三餐"]) assert.deepEqual(read(text), [], text);
   assert.deepEqual(read("去年12月31日", "2027-01-02"), ["2026-12-31"]);
   assert.deepEqual(read("31号", "2027-01-02"), ["2026-12-31"]);
 });
 
 test("only a shake that was drunk or asked to be logged is a command", () => {
   for (const text of ["我喝了蛋白粉", "昨天和今天我喝了蛋白粉，各一杯", "记一杯蛋白粉", "记蛋白粉", "帮我加一杯蛋白粉", "再加一杯蛋白粉", "帮我记录昨天的乳清",
-    "昨天忘记记蛋白粉了，帮我补上", "刚喝完一勺 whey", "我又喝了一杯蛋白粉", "和朋友喝了一杯蛋白粉"]) assert.equal(isSavedProteinCommand(text), true, text);
+    "昨天忘记记蛋白粉了，帮我补上", "刚喝完一勺 whey", "我又喝了一杯蛋白粉", "和朋友喝了一杯蛋白粉",
+    "今天还是喝了一杯蛋白粉", "喝了一杯教练推荐的蛋白粉", "上完教练课喝了一杯蛋白粉", "练完什么都没吃，喝了一杯蛋白粉", "记得帮我记一杯蛋白粉",
+    "忘记喝晚上那杯了，早上喝了一杯蛋白粉"]) assert.equal(isSavedProteinCommand(text), true, text);
   for (const text of ["蛋白粉加牛奶好还是加水好", "我忘记喝蛋白粉了", "喝了蛋白粉肚子胀怎么办", "喝了蛋白粉多久可以吃饭", "记得喝蛋白粉", "推荐一款蛋白粉",
     "她喝了蛋白粉", "我女朋友今天喝了蛋白粉", "要不要喝蛋白粉", "准备喝了蛋白粉再练", "帮我把蛋白粉入库", "蛋白粉和增肌粉什么区别", "喝了一杯牛奶"]) {
     assert.equal(isSavedProteinCommand(text), false, text);
@@ -68,6 +70,23 @@ test("cups are counted per day", () => {
   assert.deepEqual(cups("昨天和今天各喝了一杯半蛋白粉"), { "2026-12-24": 1.5, [today]: 1.5 });
   assert.deepEqual(cups("昨天两杯，今天一杯蛋白粉"), { "2026-12-24": 2, [today]: 1 });
   assert.deepEqual(cups("我喝了两杯蛋白粉，昨天"), { "2026-12-24": 2 });
+  assert.deepEqual(cups("昨天喝了蛋白粉，今天也喝了"), { "2026-12-24": 1, [today]: 1 });
+  assert.deepEqual(cups("昨天喝了一杯1号蛋白粉"), { "2026-12-24": 1 });
+  assert.deepEqual(cups("三天前开封的蛋白粉，今天喝了一杯"), { [today]: 1 });
+});
+
+test("another drink in the same message is not a shake", () => {
+  for (const text of ["训练前喝了一杯咖啡，训练后喝了一杯蛋白粉", "喝了一杯蛋白粉，又喝了一杯咖啡", "喝了一杯蛋白粉，还喝了两杯可乐", "早上喝了两杯咖啡，练后喝了一杯蛋白粉"]) {
+    assert.deepEqual(cups(text), { [today]: 1 }, text);
+  }
+  assert.deepEqual(cups("喝了两杯咖啡味蛋白粉"), { [today]: 2 });
+  assert.deepEqual(cups("早上喝了一杯蛋白粉，中午喝了一杯咖啡，晚上又喝了一杯"), { [today]: 2 });
+});
+
+test("a clear report after a refused one is recorded, on its own", () => {
+  assert.equal(savedProteinCommand("要不要喝蛋白粉，喝了一杯蛋白粉"), "喝了一杯蛋白粉");
+  assert.equal(savedProteinCommand("喝了一杯蛋白粉"), "喝了一杯蛋白粉");
+  for (const text of ["她喝了蛋白粉，好", "别记蛋白粉，喝了一杯蛋白粉", "要不要喝蛋白粉，昨天", "我朋友喝了蛋白粉吗，喝了蛋白粉"]) assert.equal(savedProteinCommand(text), undefined, text);
 });
 
 test("days are read or asked for, and an answer ends the question", () => {

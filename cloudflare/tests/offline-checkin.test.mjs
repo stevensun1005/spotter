@@ -30,7 +30,8 @@ const {
   replayCheckin, setCheckinRejected,
 } = await import("../features/training/checkin-outbox.ts");
 const { draftSessionSchema, sessionSchema, startFreeSession, startSession } = await import("../features/training/model.ts");
-const { mergeDrafts, sameDraft } = await import("../features/training/merge-draft.ts");
+const { makeDraftSync } = await import("../features/training/draft-sync.ts");
+const { mergeDrafts, sameDraft, sameProgress } = await import("../features/training/merge-draft.ts");
 const { crossedRestDeadline, restReminderMode } = await import("../features/training/rest-reminder.ts");
 
 const owner = "member:a";
@@ -829,4 +830,30 @@ test("merging two copies of a draft keeps the sets done on either device", () =>
   const longer = session([[25], [40], [10]]);
   assert.equal(mergeDrafts(local, longer, start).rows.length, 3, "the copy with more done sets wins when exercises differ");
   assert.equal(mergeDrafts(longer, local, start).rows.length, 3);
+
+  assert.equal(sameProgress(local, merged), false);
+  assert.equal(sameProgress(merged, mergeDrafts(merged, session([[25, 0, 0], [0, 0]]), start)), true, "nothing new came from the older copy");
+});
+
+test("a reload keeps the stamp of the stored copy and the save that was still on its way", (t) => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "window");
+  const localStorage = memoryStorage();
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { localStorage } });
+  t.after(() => { if (previous) Object.defineProperty(globalThis, "window", previous); else delete globalThis.window; });
+  const data = workout(true);
+  const tab = makeDraftSync("synthetic");
+  tab.stored("one", "2026-01-01T00:00:00.000Z");
+  tab.stored("two", "2026-01-01T00:00:00.000Z");
+  tab.keep(["one"]);
+  assert.equal(tab.sending("one", data), undefined);
+  const reloaded = makeDraftSync("synthetic");
+  assert.equal(reloaded.base("one"), "2026-01-01T00:00:00.000Z");
+  assert.equal(reloaded.base("two"), undefined, "only unsaved workouts are kept");
+  assert.equal(sameDraft(reloaded.sending("one", workout(false)), data), true);
+  reloaded.stored("one", "2026-01-01T00:00:01.000Z");
+  assert.equal(reloaded.sending("one", data), undefined, "that save was answered");
+  reloaded.keep([]);
+  assert.equal(localStorage.getItem("synthetic"), null);
+  localStorage.setItem("broken", "{\"one\":3,\"two\":null}");
+  assert.equal(makeDraftSync("broken").base("one"), undefined);
 });

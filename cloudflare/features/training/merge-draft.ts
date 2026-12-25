@@ -29,3 +29,8 @@ export function sameDraft(a: Session, b: Session) {
   const [one, two] = [draftSessionSchema.safeParse(a), draftSessionSchema.safeParse(b)];
   return one.success && two.success && JSON.stringify(one.data) === JSON.stringify(two.data);
 }
+
+/** Whether two copies show the same exercises, sets and note. */
+export function sameProgress(a: Session, b: Session) {
+  return moveKey(a) === moveKey(b) && a.note === b.note && JSON.stringify(a.rows) === JSON.stringify(b.rows);
+}

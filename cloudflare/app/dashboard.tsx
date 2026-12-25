@@ -38,7 +38,7 @@ import type { PlanAssistantMode } from "@/features/ai-coach/mode-tabs";
 import { readActivitySummary } from "@/features/ai-coach/activity-summary";
 import { CoachSheet, type CoachSheetSize } from "@/features/ai-coach/coach-sheet";
 import { accountDeletedPath, appSessionRecoveryPath, signInPath, takeReturnPath } from "@/features/auth/paths";
-import { clearDeletedAccountBrowserData, workoutActivityKey, workoutClocksKey, workoutDraftsKey } from "@/features/auth/account-browser-data";
+import { clearDeletedAccountBrowserData, workoutActivityKey, workoutClocksKey, workoutDraftsKey, workoutDraftSyncKey } from "@/features/auth/account-browser-data";
 import type { OAuthNotice } from "@/features/auth/oauth-ui";
 import type { WhoopStatus } from "@/features/heart/whoop";
 import { ExerciseDetail } from "@/features/exercises/exercise-view";
@@ -70,7 +70,8 @@ import { idleSince, makeWorkoutActivity, settleIdle } from "@/features/training/
 import { finalizeCheckin, mergePendingCheckins, type CheckinReceipt, type CheckinUpload, type QueuedCheckin } from "@/features/training/checkin-outbox";
 import { useCheckinOutbox } from "@/features/training/use-checkin-outbox";
 import { applyStateChanges, type StateChanges } from "@/features/training/state-changes";
-import { mergeDrafts, sameDraft } from "@/features/training/merge-draft";
+import { makeDraftSync } from "@/features/training/draft-sync";
+import { mergeDrafts, sameDraft, sameProgress } from "@/features/training/merge-draft";
 import { refreshDraftPlan } from "@/features/training/refresh-plan";
 import { parsePlanMove } from "@/features/exercises/move-name";
 import { PlanSequence } from "@/features/training/plan-sequence";
@@ -239,9 +240,6 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
   const [pendingDrafts, setPendingDrafts] = useState<Record<string, Session>>({});
   const pendingRef = useRef<Record<string, Session>>({});
   const deletedDrafts = useRef(new Set<string>());
-  // The stored copy each draft in this tab was last saved to or loaded from.
-  const draftBase = useRef(new Map<string, string>());
-  const lastSent = useRef(new Map<string, Session>());
   // Drafts deleted on another device that already have done sets. They stay in this browser until finished or deleted here.
   const orphanDrafts = useRef(new Set<string>());
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -254,6 +252,7 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
   const draftKey = workoutDraftsKey(viewer?.id ?? "demo");
   const liveClocks = useMemo(() => makeWorkoutTabClocks(workoutClocksKey(viewer?.id ?? "demo")), [viewer?.id]);
   const activity = useMemo(() => makeWorkoutActivity(workoutActivityKey(viewer?.id ?? "demo")), [viewer?.id]);
+  const draftSync = useMemo(() => makeDraftSync(workoutDraftSyncKey(viewer?.id ?? "demo")), [viewer?.id]);
   const [sync, setSync] = useState("正在保存");
 
   useEffect(() => {
@@ -280,7 +279,8 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
       const snapshots = Object.fromEntries(Object.entries(next).map(([id, data]) => [id, pauseClock(data, now)]));
       localStorage.setItem(draftKey, JSON.stringify(snapshots));
     } catch { /* Browser storage may be disabled. */ }
-  }, [draftKey]);
+    draftSync.keep(Object.keys(next));
+  }, [draftKey, draftSync]);
 
   const recoverSession = useCallback((status: "expired" | "account-changed") => {
     const { pathname, search, hash } = window.location;
@@ -371,12 +371,11 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
       if (redirecting.current || !navigator.onLine || hasQueuedCheckin(id) || deletedDrafts.current.has(id) ||
         orphanDrafts.current.has(id) || pendingRef.current[id] !== data) return;
       setSync("正在保存");
-      const previous = lastSent.current.get(id);
-      lastSent.current.set(id, snapshot);
+      const previous = draftSync.sending(id, snapshot);
       try {
-        const response = await post({ action: "draft", id, data: snapshot, expectedOwner: viewer.id, base: draftBase.current.get(id) ?? "" });
+        const response = await post({ action: "draft", id, data: snapshot, expectedOwner: viewer.id, base: draftSync.base(id) ?? "" });
         const { updated } = await response.json() as { updated: string };
-        draftBase.current.set(id, updated);
+        draftSync.stored(id, updated);
         // A refresh that started before this save would put the older copy back. Ask again instead.
         if (refreshing.current) void refresh();
         if (pendingRef.current[id] === data) {
@@ -396,11 +395,14 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
         if (code === "draft_conflict" && current && latest) {
           // Continued on another device since this copy was loaded. Keep the done sets of both and save the result.
           // When the stored copy is one this tab sent without seeing the answer, only the save has to be repeated.
-          const own = previous && sameDraft(previous, current.data);
-          const merged = own ? latest : mergeDrafts(latest, current.data);
-          draftBase.current.set(id, current.updated);
+          const own = previous && sameDraft(previous, current.data) || sameDraft(pauseClock(latest), current.data);
+          // The copy in storage has its clock stopped. This tab knows whether it is running.
+          const mine = own ? latest : liveClocks.restore(id, latest);
+          const merged = own ? latest : mergeDrafts(mine, current.data);
+          draftSync.stored(id, current.updated);
           setPending({ ...pendingRef.current, [id]: merged });
-          if (!own) { replaceDraft(id, merged); setToast("已合并另一台设备上的训练进度"); }
+          if (!own) replaceDraft(id, merged);
+          if (!own && !sameProgress(mine, merged)) setToast("已合并另一台设备上的训练进度");
           flushDraftRef.current(id, merged);
         } else if (code === "draft_deleted" && latest && sessionTotals(latest).sets > 0) {
           orphanDrafts.current.add(id);
@@ -415,7 +417,7 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
         }
       }
     });
-  }, [viewer, setPending, refresh, hasQueuedCheckin, liveClocks, requiresSignIn, replaceDraft]);
+  }, [viewer, setPending, refresh, hasQueuedCheckin, liveClocks, requiresSignIn, replaceDraft, draftSync]);
   const flushDraftRef = useRef(flushDraft);
   useEffect(() => { flushDraftRef.current = flushDraft; }, [flushDraft]);
 
@@ -426,9 +428,9 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
     for (const entry of state.entries) {
       // A draft with unsaved changes here goes through the conflict check when it is saved.
       if (entry.kind !== "draft" || entry.owner !== viewer.id || pendingRef.current[entry.id]) continue;
-      const known = draftBase.current.get(entry.id);
+      const known = draftSync.base(entry.id);
       if (known !== undefined && entry.updated <= known) continue;
-      draftBase.current.set(entry.id, entry.updated);
+      draftSync.stored(entry.id, entry.updated);
       const open = openSession.current;
       if (known === undefined || open?.id !== entry.id) continue;
       // The open workout was continued on another device. Show its sets and keep this tab's clock going.
@@ -436,7 +438,7 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
       replaceDraft(entry.id, { ...entry.data, clock: { elapsed: Math.max(workoutElapsed(open.data, now), workoutElapsed(entry.data, now)),
         runningSince: open.data.clock?.runningSince == null ? null : now } });
     }
-  }, [viewer, state.entries, replaceDraft]);
+  }, [viewer, state.entries, replaceDraft, draftSync]);
 
   useEffect(() => {
     let drafts: Record<string, Session> = {};
@@ -524,7 +526,7 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
   // Saving the settled copy gives it a new stamp, so its time is noted first.
   const settle = useCallback((id: string, data: Session) => {
     const last = lastRecorded(id, data);
-    const next = settleIdle(data, last);
+    const next = settleIdle(data, last, Date.now(), activity.elapsed(id, data));
     if (next !== data) activity.touch(id, next, last);
     return next;
   }, [activity, lastRecorded]);
@@ -924,11 +926,11 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
 
   const exerciseOwner = !exerciseSelection?.owner || exerciseSelection.owner === me.id ? me
     : exerciseSelection.owner === partnerWithDetails?.id ? partnerWithDetails : undefined;
-  const exerciseDialog = exercise && exerciseOwner && <ExerciseDetail key={exerciseOwner.id + ":" + (exercise.catalogueId ?? exercise.name) + (libraryReady ? "" : ":unread")}
+  const exerciseDialog = exercise && exerciseOwner && <ExerciseDetail key={exerciseOwner.id + ":" + (exercise.catalogueId ?? exercise.name)}
     choice={exercise} close={() => setExercise(undefined)} maxFormula={display.maxFormula} sex={exerciseOwner.anatomyVariant ?? null}
     canSeePersonalDemo={viewer?.id === exerciseOwner.id}
     select={(choice) => setExerciseSelection({ choice, owner: exerciseOwner.id })} profiles={profiles} names={exerciseNames} logs={logs} owner={exerciseOwner.id}
-    save={async (item) => {
+    ready={libraryReady} save={async (item) => {
       if (!libraryReady) { void library.load(); throw new Error("还没有读到这个动作已保存的资料，请稍后再试。"); }
       await library.save({ kind: "exercise", item });
     }} addToPlan={trainingNav.id ? undefined : planExercise} />;

@@ -12,18 +12,32 @@ const grams = new RegExp(amount + "\\s*(?:克|g)(?!(?:[a-z]|\\s*(?:的)?(?:牛�
 const milliliters = new RegExp(amount + "\\s*(?:m\\s*l|毫升)", "iu");
 const each = /各|每次|都/u;
 const timesOfDay = /早上|早晨|今早|上午|中午|下午|傍晚|晚上|今晚|昨晚|前晚|睡前|(?:训)?练前|(?:训)?练后|运动前|运动后/gu;
-const noLogging = /[?？]|(?:要不要|是否|还是|哪[个款种]|什么|为啥|怎么|多久|推荐|增加|能不能|可不可以|会不会|会胖|是不是|有没有|该不该|几杯|多少|可以吗|好吗|吗$|(?:打算|准备|想要?)喝|没喝|没有喝|不喝|忘记喝|忘了喝|记得|别记|不要记|不用记|已经记|喝过了吗)/u;
-const otherPeople = /(?<![和跟与同])(?:他|她|朋友|同事|教练|老婆|老公|对象|搭子|室友|妈妈?|爸爸?|孩子|儿子|女儿)[^,，。;；]{0,6}喝/u;
+const noLogging = /[?？]|(?:要不要|是否|还是(?!(?:又|再|照常|照样)?喝[了完])|哪[个款种]|(?<!没[吃喝练做])什么(?![都也])|为啥|怎么|多久|推荐(?!的)|能不能|可不可以|会不会|会胖|是不是|有没有|该不该|几杯|多少|可以吗|好吗|吗$|(?:打算|准备|想要?)喝|没喝|没有喝|不喝|忘[记了]喝(?![^,，。;；]*[,，。;；].*喝[了完])|记得(?!(?:[帮给替]我)?[记加录])|别记|不要记|不用记|已经记|喝过了吗)/u;
+const otherPeople = /(?<![和跟与同])(?:他|她|朋友|同事|教练|老婆|老公|对象|搭子|室友|妈妈?|爸爸?|孩子|儿子|女儿)[^,，。;；我的课]{0,6}喝/u;
 const unclearDay = (text: string) => vagueDay.test(text) || futureDay.test(text);
 const drank = /喝(?:了|完)|刚喝|饮用/u;
-const logs = new RegExp("(?<![忘日笔标])记(?!得|住|忆|性|者)|录(?!像|音|取|制)|(?:帮我|给我|再|多)\\s*加|加\\s*" + spokenNumeral + "\\s*[杯勺]", "u");
+const logs = new RegExp("(?<![忘日笔标])记(?!得|住|忆|性|者)|录(?!像|音|取|制)|(?:帮我|给我|再|多)\\s*加|(?<!增)加\\s*" + spokenNumeral + "\\s*[杯勺]", "u");
+const powderName = /蛋白粉|乳清|\bwhey\b/iu;
 const nameKey = (name: string) => name.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
 
 /** Whether one message on its own says that the person drank a protein shake or asks to log one. */
 export function isSavedProteinCommand(message: string) {
   const note = message.normalize("NFKC").trim().replace(/[。.！!]$/u, "");
   return !noLogging.test(note) && !otherPeople.test(note) && !/(?:仓库|入库)/u.test(note) &&
-    (drank.test(note) || logs.test(note)) && /蛋白粉|乳清|\bwhey\b/i.test(note);
+    (drank.test(note) || logs.test(note)) && powderName.test(note);
+}
+
+/**
+ * The part of a message to record, if any. Installed iPhone apps add what is typed next to a sentence that was refused, so the
+ * last part counts when it names an amount on its own and nothing before it says not to record.
+ */
+export function savedProteinCommand(message: string) {
+  if (isSavedProteinCommand(message)) return message;
+  const at = message.lastIndexOf("，");
+  const [refused, next] = [message.slice(0, Math.max(at, 0)), message.slice(at + 1)];
+  // 朋友说，喝了一杯蛋白粉 is one sentence. A refused one named the powder itself.
+  return powderName.test(refused) && next.search(cups) >= 0 && isSavedProteinCommand(next) &&
+    !/别记|不要记|不用记|已经记|没喝|没有喝|不喝/u.test(refused) ? next : undefined;
 }
 
 /** Whether a message answers the question asked about a shake: its day, amount or liquid. */
@@ -46,10 +60,17 @@ type Serving = { day: string; cups: number };
 type Recipe = { servings: Serving[]; powderGrams: number; liquidMl: number; mixer: ProteinProduct["mixer"]; estimated: boolean };
 const numeric = (match: RegExpMatchArray | null) => match ? spokenNumber(match[1]) + (match[2] ? 0.5 : 0) : undefined;
 
-/** Cups in one part of the message that belongs to a single day. */
+// 一杯咖啡, 一杯温水. A cup that also names the powder is a shake: 两杯咖啡味蛋白粉.
+const otherDrink = /^[^,，。;；!！]{0,6}?(?:奶|水|茶|汁|酒|汤|咖啡|美式|拿铁|摩卡|豆浆|可乐|雪碧|饮料|红牛|肌酸|氮泵|粥)/u;
+const shake = /^[^,，。;；!！]*(?:蛋白|乳清|\bwhey\b|[冲泡])/iu;
+
+/** Cups of the shake in one part of the message that belongs to a single day. */
 function cupsIn(text: string) {
-  const found = [...text.matchAll(cups)].filter((match, index) =>
-    !index || !/^\s*的?[^,，。]{0,4}(?:奶|水)/u.test(text.slice((match.index ?? 0) + match[0].length)));
+  const all = [...text.matchAll(cups)];
+  const found = all.filter((match, index) => {
+    const after = text.slice((match.index ?? 0) + match[0].length, all[index + 1]?.index);
+    return shake.test(after) || !otherDrink.test(after);
+  });
   if (!found.length) return;
   const first = numeric(found[0]) ?? 1;
   if (found.length === 1) {
@@ -77,8 +98,14 @@ export function interpretSavedProtein(text: string, today: string, product: Prot
   if (answer && (unclearDay(remaining) || matches.length === 1)) byDay.set(spokenDay(answer, today), cupsIn(remaining) ?? 1);
   else if (!matches.length) byDay.set(today, cupsIn(note) ?? 1);
   else {
-    const found = matches.map((match, index) => ({ day: spokenDay(match, today),
-      cups: cupsIn(note.slice(match.index, matches[index + 1]?.index)) }));
+    const parts = matches.map((match, index) => {
+      const text = note.slice(match.index, matches[index + 1]?.index);
+      return { day: spokenDay(match, today), cups: cupsIn(text), rest: text.slice(match[0].length).replace(timesOfDay, "") };
+    });
+    // 三天前开封的蛋白粉，今天喝了一杯: only the days on which something was drunk count.
+    const drunk = parts.filter(({ cups, rest }, index) => cups !== undefined || /[喝记加录补]/u.test(rest) ||
+      index < parts.length - 1 && /^[和跟与及、,，\s]*$/u.test(rest));
+    const found = drunk.length ? drunk : parts;
     // 昨天和今天各喝了一杯半: the amount after the last day holds for the days before it.
     const shared = matches.length === 1 ? cupsIn(note) : each.test(remaining) ? found.at(-1)?.cups : undefined;
     for (const { day, cups } of found) byDay.set(day, (byDay.get(day) ?? 0) + (cups ?? (byDay.has(day) ? 0 : shared ?? 1)));

@@ -3,7 +3,7 @@ import type { MealEntry } from "@/features/library/model";
 import { proteinWarehouse } from "@/features/training/protein";
 import { HttpError } from "@/server/http";
 import type { SavedProteinReceipt, SavedProteinRequest } from "./coach-protein-save";
-import { interpretSavedProtein, isSavedProteinCommand, selectSavedProtein } from "./saved-protein-command";
+import { interpretSavedProtein, savedProteinCommand, selectSavedProtein } from "./saved-protein-command";
 
 type StoredMeal = { id: string; payload: string; updated: string };
 type MealPayload = { id: string; date: string; entry: MealEntry; proteinProductId?: string; sourceWorkoutId?: string };
@@ -18,7 +18,8 @@ const candidateMeal = "owner=? AND kind='nutrition' AND day=? AND json_extract(p
 export async function recordSavedProtein(owner: string, request: SavedProteinRequest): Promise<SavedProteinReceipt> {
   if (owner !== request.expectedOwner) throw new HttpError(403, "登录账号已切换，请重新打开对话。");
   // Installed iPhone apps send any sentence that mentions 喝了 or 记 and a protein powder, so this answer must not look like a failure.
-  if (!isSavedProteinCommand(request.text) && !request.productId) {
+  const text = savedProteinCommand(request.text) ?? (request.productId ? request.text : undefined);
+  if (text === undefined) {
     return { status: "clarify", final: true, message: "没有记录。喝过之后可以说「喝了一杯蛋白粉」。想聊别的，请先发「取消」。" };
   }
   const db = env.DB;
@@ -28,11 +29,11 @@ export async function recordSavedProtein(owner: string, request: SavedProteinReq
   ).bind(owner).first<{ payload: string }>();
   const products = warehouse ? proteinWarehouse.parse(JSON.parse(warehouse.payload)).products : [];
   if (!products.length) return { status: "clarify", final: true, message: "蛋白粉仓库还没有配方。请先拍包装营养表或填写一款配方。" };
-  const product = selectSavedProtein(products, request.text, request.productId);
+  const product = selectSavedProtein(products, text, request.productId);
   if (!product) return { status: "choose", products: products.map(({ id, name }) => ({ id, name })) };
   const powder = product.powder;
   if (!powder) return { status: "clarify", final: true, message: "「" + product.name + "」还缺包装营养表。拍背标或在仓库补齐后即可记餐。" };
-  const recipe = interpretSavedProtein(request.text, request.localDate, product);
+  const recipe = interpretSavedProtein(text, request.localDate, product);
   if (typeof recipe === "string") return { status: "clarify", message: recipe };
   const recipeLabel = product.name.slice(0, 96) + "（估算）";
   const records: Reply["records"] = [];

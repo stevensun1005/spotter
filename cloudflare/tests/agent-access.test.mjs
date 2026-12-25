@@ -241,3 +241,16 @@ test("the owner can dismiss a draft, and expired drafts leave the list", async (
   assert.deepEqual((await store.listDrafts(db, owner)).map(({ title }) => title), ["Saved"]);
   await assert.rejects(store.dismissDraft(db, owner, saved.id), { status: 409 });
 });
+
+test("a refused draft names the fields of the plan that was sent", async () => {
+  const { agentInputProblem } = await import("../features/agent-access/validation.ts");
+  const { z } = await import("zod");
+  const draft = z.union([model.stagePlansInput, model.reviseDraftInput, model.dismissDraftInput]);
+  const problem = (input) => agentInputProblem(draft.safeParse(input).error);
+  const wrong = { requestId: crypto.randomUUID(), profileRef: await agentProfileRef(owner),
+    plans: [{ ...plan, minutes: "35", exercises: [{ ...plan.exercises[0], sets: "3", reps: "8", weight: "15" }] }] };
+  const told = problem(wrong);
+  for (const field of ["plans[0].minutes", "plans[0].exercises[0].sets", "plans[0].exercises[0].weight"]) assert.ok(told.includes(field + "：应为数字"), told);
+  assert.doesNotMatch(told, /dismiss|draftId/);
+  assert.match(problem({ action: "dismiss", profileRef: wrong.profileRef }), /^请修改后重试：draftId：缺少这一项。$/);
+});

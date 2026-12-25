@@ -91,3 +91,17 @@ test("a copy saved without a connection keeps its time after the tab is gone", (
   const paused = { ...data, clock: { elapsed: minute, runningSince: null } };
   assert.strictEqual(checkpointClock(paused, morning), paused);
 });
+
+test("time that was already saved after the last set is taken off again", (t) => {
+  browser(t);
+  const activity = makeWorkoutActivity("synthetic");
+  const data = workout();
+  activity.touch("one", data, lastSet);
+  // The page was looked at two hours after the last set. Hiding it moved all of that into the stored time.
+  const checkpointed = checkpointClock(data, lastSet + 2 * hour);
+  const paused = { ...checkpointed, clock: { ...checkpointed.clock, runningSince: null } };
+  assert.equal(workoutElapsed(settleIdle(paused, activity.last("one", paused), morning, activity.elapsed("one", paused))), 100 * minute);
+  assert.equal(workoutElapsed(settleIdle(paused, lastSet, morning)), 100 * minute, "no longer than from the start to the last set");
+  const shorter = { ...paused, clock: { elapsed: 40 * minute, runningSince: null } };
+  assert.strictEqual(settleIdle(shorter, lastSet, morning), shorter, "a clock that was paused earlier keeps its time");
+});

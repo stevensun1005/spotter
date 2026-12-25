@@ -34,6 +34,8 @@ type ExerciseDetailProps = {
   choice: ExerciseChoice; close: () => void; select: (choice: ExerciseChoice) => void; profiles: ExerciseProfile[]; names: string[];
   logs: TrainingEntry[]; owner: string; save: (profile: ExerciseProfile) => Promise<void>; addToPlan?: (choice: ExerciseChoice, row?: CatalogEntry) => void;
   maxFormula?: MaxFormula; sex?: AnatomyVariant | null; canSeePersonalDemo: boolean;
+  /** False until the saved notes, guides and classifications of this account have been read. */
+  ready: boolean;
 };
 
 function PersonalExerciseDemo({ name }: { name: string }) {
@@ -75,7 +77,7 @@ export function ExerciseDetail({ close, ...props }: ExerciseDetailProps) {
   </Dialog>;
 }
 
-function ExerciseVariantContent({ choice, select, profiles, names, logs, owner, save, addToPlan, item, data, maxFormula, sex, canSeePersonalDemo }: Omit<ExerciseDetailProps, "close"> & {
+function ExerciseVariantContent({ choice, select, profiles, names, logs, owner, save, addToPlan, item, data, maxFormula, sex, canSeePersonalDemo, ready }: Omit<ExerciseDetailProps, "close"> & {
   item: CatalogEntry | undefined; data: ReturnType<typeof useCatalogue>["data"];
 }) {
   const { name, catalogueId } = choice;
@@ -104,7 +106,8 @@ function ExerciseVariantContent({ choice, select, profiles, names, logs, owner, 
   const equipmentText = reference?.equipment || (equipment ? equipment.join("、") : guide?.equipment ?? "自定义动作");
   const cadence = exerciseTempo(choice, item, choice.trainingCategory);
   const [tab, setTab] = useState<typeof sections[number]["id"]>("guide");
-  const [note, setNote] = useState(profile.note);
+  const [typedNote, setNote] = useState<string>();
+  const note = typedNote ?? profile.note;
   const [label, setLabel] = useState("");
   const [url, setUrl] = useState("");
   const [version, setVersion] = useState("");
@@ -147,7 +150,7 @@ function ExerciseVariantContent({ choice, select, profiles, names, logs, owner, 
           )}><Plus size={15} /> 加入计划</button>}
           <button type="button" className="button outline small" aria-pressed={profile.pinned} disabled={busy} onClick={() => void update({ ...profile, pinned: !profile.pinned })}><Pin size={15} /> {profile.pinned ? "取消置顶" : "置顶"}</button>
         </div></div>
-        {classification && <ClassificationEditor current={classification} stored={profile.classification}
+        {ready && classification && <ClassificationEditor current={classification} stored={profile.classification}
           equipment={equipmentOptions([...(data?.rows ?? []), classification])} busy={busy}
           save={(next) => void update({ ...profile, classification: next })} />}
         <section className="card padded feature-stack"><h3>动作步骤</h3>
@@ -162,12 +165,12 @@ function ExerciseVariantContent({ choice, select, profiles, names, logs, owner, 
         </section>
         <MuscleBreakdown weights={weights} sex={sex} emptyLabel={reference && !Object.keys(reference.muscles).length
           ? "此动作以放松和呼吸练习为主。" : undefined} />
-        {!item && !reference && !guide && <GuideEditor value={profile.guide} busy={busy}
+        {ready && !item && !reference && !guide && <GuideEditor value={profile.guide} busy={busy}
           save={(next) => void update({ ...profile, guide: { ...next, muscles: Object.fromEntries(
             Object.entries(next.muscles).map(([key, value]) => [key, value === 100 ? 100 : 40])) } })} />}
         <section className="card padded feature-stack">
-          <div className="section-head"><h3>置顶备注</h3><button type="button" className="button outline small" disabled={busy || note === profile.note} onClick={() => void update({ ...profile, note })}>保存备注</button></div>
-          <textarea aria-label="置顶备注" value={note} maxLength={2000} rows={2} onChange={(event) => setNote(event.target.value)} placeholder="记下座椅档位、握距或动作提示" />
+          <div className="section-head"><h3>置顶备注</h3><button type="button" className="button outline small" disabled={busy || !ready || note === profile.note} onClick={() => void update({ ...profile, note }, () => setNote(undefined))}>保存备注</button></div>
+          <textarea aria-label="置顶备注" value={note} disabled={!ready} maxLength={2000} rows={2} onChange={(event) => setNote(event.target.value)} placeholder={ready ? "记下座椅档位、握距或动作提示" : "正在读取已保存的备注…"} />
         </section>
         <section className="card padded feature-stack">
           <div className="section-head"><h3>自定义视频</h3><button type="button" className="button outline small" disabled={busy || profile.videos.length >= 8} onClick={() => setAddingVideo(!addingVideo)}><Plus size={16} /> {addingVideo ? "取消" : "添加视频"}</button></div>

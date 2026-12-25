@@ -33,6 +33,8 @@ export function monthDay(month: number, day: number, today: string) {
 }
 
 const count = "[0-9一二两三四五六七八九十]{1,3}";
+// 24号中午, 24号，: a bare number names a day only where a sentence goes on about a day. 2号套餐 and 1号蛋白粉 are names.
+const afterDay = "(?=\\s*(?:$|[\\s,，。.;；!！?？、~]|[和跟到在的我也就还又是早晚夜吃喝练训补记]|那天|当天|中午|上午|下午|午[餐饭]|傍晚|凌晨|睡前|运动|加餐))";
 /**
  * Days that can be placed on the calendar: 大前天, 昨晚, 3天前, 上周五, 周三, 24号, 12月24日, 去年12月31日, 2026-12-24.
  * Use it with matchAll and pass each match to `spokenDay`.
@@ -42,8 +44,8 @@ export const spokenDays = new RegExp([
   "(?<yearWord>[去今]年)?\\s*(?<month>" + count + ")\\s*月\\s*(?<day>" + count + ")\\s*[日号]?",
   "(?<daysAgo>" + count + ")\\s*天前",
   "(?<relative>大前|(?<![睡饭餐练训])前)[天晚]|(?<near>[昨今])[天日晚早夜]",
-  "(?:(?<week>(?<!上)上|[这本])个?|(?<![每上下这本个]))(?:周|星期|礼拜)(?<weekday>[一二三四五六日天])",
-  "(?<dayOfMonth>" + count + ")\\s*[号日](?!常)",
+  "(?:(?<week>(?<!上)上|[这本])个?|(?<![每上下这本个" + "0-9一二两三四五六七八九十]))(?:周|星期|礼拜)(?<weekday>[一二三四五六日天])(?!福)",
+  "(?<dayOfMonth>" + count + ")\\s*[号日]" + afterDay,
 ].join("|"), "gu");
 
 /** Words for a day that nobody can place without asking. */

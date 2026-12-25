@@ -27,10 +27,15 @@ function reason(issue: z.ZodIssue): string {
   return /\p{Script=Han}/u.test(issue.message) ? issue.message : "格式不对";
 }
 
-/** One branch of a union is usually the intended one: the branch with the fewest problems. */
+const otherAction = (issue: z.ZodIssue) => issue.path.length === 0 && issue.code === "unrecognized_keys" && issue.keys.includes("action") ||
+  issue.path.length === 1 && issue.path[0] === "action" && issue.code === "invalid_literal";
+
+/** One branch of a union is usually the intended one: the one for the action that was sent, or else the one with the fewest problems. */
 const issuesOf = (error: z.ZodError): z.ZodIssue[] => error.issues.flatMap((issue) => {
   if (issue.code !== "invalid_union") return [issue];
-  const branches = issue.unionErrors.map(issuesOf);
+  const all = issue.unionErrors.map(issuesOf);
+  const intended = all.filter((branch) => !branch.some(otherAction));
+  const branches = intended.length ? intended : all;
   return branches.reduce((best, next) => next.length < best.length ? next : best);
 });
 

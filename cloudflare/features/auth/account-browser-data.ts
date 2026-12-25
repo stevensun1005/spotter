@@ -2,6 +2,10 @@ export function workoutDraftsKey(owner: string) {
   return `spotter-drafts:${owner}`;
 }
 
+export function workoutDraftSyncKey(owner: string) {
+  return `spotter-draft-sync:${owner}`;
+}
+
 export function workoutClocksKey(owner: string) {
   return `spotter-workout-clocks:${owner}`;
 }
@@ -14,7 +18,7 @@ export function clearDeletedAccountBrowserData(owner: string, browser: Pick<Wind
   if (!owner) return;
   try {
     const local = browser.localStorage;
-    const accountKeys = [workoutDraftsKey(owner), workoutActivityKey(owner), `spotter:nutrition-cache:${owner}`,
+    const accountKeys = [workoutDraftsKey(owner), workoutDraftSyncKey(owner), workoutActivityKey(owner), `spotter:nutrition-cache:${owner}`,
       `spotter:workout-reminder:${owner}`, `spotter:workout-reminder-delivered:${owner}`,
       `spotter:anthropic-sharing:v1:${owner}`, `spotter:nutrition-preferences:${owner}`,
       `spotter:account-workout:${encodeURIComponent(owner)}`];
