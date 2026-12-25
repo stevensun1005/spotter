@@ -362,16 +362,19 @@ struct NativeNutritionCarbCycleSettings: View {
         if let stages = savedPlan?.cut {
             record["cut"] = stages.map { ["date": $0.date, "calories": $0.calories] }
         }
-        if let cycle {
-            var cycleRecord: [String: Any] = ["days": cycle.days, "grams": cycle.grams]
-            if let basis = cycle.basis { cycleRecord["basis"] = basis.rawValue }
-            if let automatic = cycle.auto { cycleRecord["auto"] = ["overrides": automatic.overrides] }
-            record["carbCycle"] = cycleRecord
-        }
+        if let cycle { record["carbCycle"] = cycle.record }
+        var body: [String: Any] = ["action": "save", "expectedOwner": owner, "data": record]
+        // 减脂规划存在同一条里，带上版本，免得盖掉网页刚改的内容。
+        if let revision = savedPlan?.updated { body["revision"] = revision }
         do {
-            try await api.spotterSend("/api/library", body: ["action": "save", "expectedOwner": owner, "data": record])
+            try await api.spotterSend("/api/library", body: body)
             NotificationCenter.default.post(name: .spotterNativeNutritionUpdated, object: nil)
             dismiss()
-        } catch { self.error = error.localizedDescription }
+        } catch {
+            self.error = error.localizedDescription
+            if (error as? NativeAPIError)?.statusCode == 409 {
+                NotificationCenter.default.post(name: .spotterNativeNutritionUpdated, object: nil)
+            }
+        }
     }
 }

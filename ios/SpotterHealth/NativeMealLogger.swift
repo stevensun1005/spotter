@@ -1312,9 +1312,9 @@ struct NativeMealLogger: View {
             }
         case .basket:
             NativeMealBasketSheet(items: $basket, saveTemplate: guiding ? nil : {
+                // 篮子关完再弹出命名框，同时进行时 iOS 会漏掉它。
+                queuedTemplate = true
                 sheet = nil
-                templateName = ""
-                savingTemplate = true
             })
         case .custom(let draft):
             NativeCustomFoodEditor(api: api, owner: owner, draft: draft, existing: personal.filter { $0.id != draft.id }.map(\.name), locked: guiding,
@@ -1376,6 +1376,12 @@ struct NativeMealLogger: View {
     }
 
     private func openQueuedCover() {
+        if queuedTemplate {
+            queuedTemplate = false
+            templateName = ""
+            savingTemplate = true
+            return
+        }
         if let next = queuedSheet {
             queuedSheet = nil
             sheet = next
@@ -2143,7 +2149,7 @@ private struct NativeCustomFoodEditor: View {
                 }
                 if draft.barcodePortion == nil {
                     Section {
-                        numberField("这次吃了多少克（选填）", $draft.consumed)
+                        numberField("这次吃了（g）", $draft.consumed, placeholder: "选填")
                     } footer: {
                         Text("填写后保存时会同时加入这一餐。")
                     }
@@ -2233,12 +2239,12 @@ private struct NativeCustomFoodEditor: View {
         numberField("蛋白质（g）", $draft.protein)
         numberField("碳水（g）", $draft.carbs)
         numberField("脂肪（g）", $draft.fat)
-        numberField("热量（千卡，留空自动估算）", $draft.calories)
+        numberField("热量（千卡）", $draft.calories, placeholder: "留空自动估算")
     }
 
-    private func numberField(_ title: String, _ value: Binding<String>) -> some View {
+    private func numberField(_ title: String, _ value: Binding<String>, placeholder: String = "未填") -> some View {
         LabeledContent(title) {
-            TextField("未填", text: value).keyboardType(.decimalPad).multilineTextAlignment(.trailing)
+            TextField(placeholder, text: value).keyboardType(.decimalPad).multilineTextAlignment(.trailing)
                 .foregroundStyle(SpotterPalette.ink).accessibilityLabel(title)
         }
     }

@@ -152,6 +152,7 @@ struct NativeCatalogueSmoke {
         precondition(preferences.add("  家庭  "))
         precondition(preferences.gym.name == "家庭" && preferences.catalogueGear.isEmpty)
         precondition(!preferences.add(" goodlife "))
+        precondition(!preferences.canAdd(String(repeating: "💪", count: 21)), "The server counts UTF-16 units")
         preferences.toggleAll()
         precondition(preferences.allSelected && preferences.catalogueGear.isEmpty, "Selecting all equipment must not hide unlisted equipment")
         precondition(preferences.gym.gear.count == NativeGymPreferences.equipment.count)

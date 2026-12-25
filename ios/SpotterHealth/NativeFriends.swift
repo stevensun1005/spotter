@@ -339,6 +339,11 @@ struct NativeFriends: View {
         .onChange(of: widgetBuddyRequest?.id) { id in
             if id != nil { Task { await openRequestedWidgetDay() } }
         }
+        // 点通知也一样。单参数 onChange 运行的是上一次 body 的闭包，要用传进来的值。
+        .onChange(of: notificationRequest) { item in
+            guard let item else { return }
+            Task { await openNotificationDestination(item) }
+        }
         .onAppear {
             isOnScreen = true
             presentRequestedBuddySearch()
@@ -899,7 +904,7 @@ struct NativeFriends: View {
                 if results.isEmpty {
                     let hasBuddy = data?.friends.contains(where: \.buddy) == true
                     SecondaryNotice(message: inviteKind == .buddy
-                        ? (hasBuddy ? "你已有训练搭子，每人同时只能有 1 位，所以搜不到其他人。"
+                        ? (hasBuddy ? "你已有训练搭子，每人同时只能有 1 位，所以搜不到其他人。要换搭子，先在搭子资料右上角「⋯」里解除。"
                                     : "暂无匹配用户。请核对用户名，或请对方开启用户名搜索。对方已有搭子时也搜不到。")
                         : "暂无匹配用户。请核对用户名、请对方开启用户名搜索，或使用邀请码。")
                 }
@@ -1466,6 +1471,7 @@ private struct SecondaryFriendDetail: View {
     @State private var saved: SecondaryFriend.Sharing?
     @State private var busy = false
     @State private var showRemove = false
+    @State private var showUnpair = false
     @State private var blockTarget: NativeSocialSafetyTarget?
     @State private var reportTarget: NativeSocialSafetyTarget?
     @State private var showDatePicker = false
@@ -1531,7 +1537,9 @@ private struct SecondaryFriendDetail: View {
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     SpotterMenu {
-                        if !friend.buddy {
+                        if friend.buddy {
+                            Button("解除搭子", systemImage: "person.2.slash", role: .destructive) { showUnpair = true }
+                        } else {
                             Button("删除好友", systemImage: "person.crop.circle.badge.minus", role: .destructive) {
                                 showRemove = true
                             }
@@ -1565,6 +1573,32 @@ private struct SecondaryFriendDetail: View {
                 Button("确认删除", role: .destructive) { Task { await mutate(["action": "remove", "id": friend.id], remove: true) } }
                 Button("取消", role: .cancel) {}
             } message: { Text("删除后，你和\(displayName)的好友关系会解除，好友页的分享也会停止。") }
+            .alert("解除搭子关系？", isPresented: $showUnpair) {
+                Button("确认解除", role: .destructive) { Task { await unpair() } }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("解除后，你和\(displayName)不再是搭子，搭子身份带来的训练和饮食访问会结束。如果你们也互加了好友，原有的好友分享设置仍然适用。")
+            }
+    }
+
+    private struct PairState: Decodable { let room: NativeJSON? }
+
+    private func unpair() async {
+        guard !busy else { return }
+        busy = true
+        actionError = nil
+        defer { busy = false }
+        do {
+            let data = try await api.request("/api/workout?scope=overview", method: "GET", json: nil, for: owner)
+            let room = try JSONDecoder().decode(PairState.self, from: data).room ?? .null
+            // 已在别处解除或换了搭子时，只重读名单。
+            if room["partner"]["id"].string == friend.id {
+                let body = ["action": "disconnect", "partner": friend.id, "connection": room["connectionId"].string]
+                _ = try await api.request("/api/workout", method: "POST", json: JSONEncoder().encode(body), for: owner)
+            }
+            await changed()
+            dismiss()
+        } catch { actionError = error.localizedDescription }
     }
 
     private var profileCard: some View {

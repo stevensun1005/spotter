@@ -519,6 +519,8 @@ struct NativeCoachView: View {
         }
         .onChange(of: photoChoice) { choice in
             guard let choice else { return }
+            // 先清空，读取失败后还能再选同一张。
+            photoChoice = nil
             Task {
                 do {
                     guard let input = try await choice.loadTransferable(type: Data.self),
@@ -1681,6 +1683,10 @@ struct NativeCoachView: View {
         let command = input.precomposedStringWithCompatibilityMapping
         // 同一句还报了别的吃的，交给整餐估算。「吃了一勺蛋白粉」仍按仓库配方记。
         let otherFood = "(?i)吃(?:了|的|过)(?![^，,。；;、和跟加喝]{0,16}(?:蛋白粉|乳清|whey))"
+            // 「记录午餐：鸡胸肉沙拉和一杯蛋白粉」：餐次后面先写了别的。
+            + "|(?:餐|饭|夜宵|宵夜)(?:是|有|[:：])\\s*(?:喝(?:了|完了)?\\s*)?(?![^，,。；;、和跟加喝]{0,16}(?:蛋白粉|乳清|whey))[^\\s,，。;；喝]"
+            // 「一杯蛋白粉和两个鸡蛋」：别的写在后面。
+            + "|(?:蛋白粉|乳清|whey)\\s*(?:和|跟|加|、|,|，|还有|以及|外加)+\\s*(?:还?吃了)?[一二两三四五六七八九十半几\\d.]+\\s*(?:个|根|片|碗|块|只|颗|盘|串|包|条)"
         guard command.range(of: otherFood, options: .regularExpression) == nil else { return false }
         let noLogging = "[？?]|要不要|是否|怎么|如何|在哪|几杯|多少|可以吗|好吗|吗[。！!]?$|不想喝|没喝|不喝|别记|不要记|不用记|已经记|喝过了吗|仓库|入库"
         return command.range(of: noLogging, options: .regularExpression) == nil &&

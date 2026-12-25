@@ -21,6 +21,16 @@ private struct CoachingAssignmentRow: Decodable, Identifiable {
     let status: String
     /// 旧服务端不返回它。
     let relationshipActive: Bool?
+    /// 只有已接受、关系还在的计划才有。旧服务端不返回它。
+    let progress: Progress?
+
+    struct Progress: Decodable { let total: Int; let completed: Int; let inProgress: Int }
+
+    var progressLabel: String {
+        guard status == "accepted", let progress, progress.total > 0 else { return "" }
+        let active = progress.inProgress > 0 ? "，进行中 \(progress.inProgress) 堂" : ""
+        return " · 已完成 \(progress.completed) / \(progress.total) 堂" + active
+    }
 
     /// 关系结束后，还没确认的计划不能再接收。
     var isPending: Bool { status == "pending" && relationshipActive != false }
@@ -351,7 +361,7 @@ struct NativeCoachingView: View {
             ForEach(values) { item in
                 VStack(alignment: .leading, spacing: 7) {
                     Text(item.title).font(.headline)
-                    Text("\(item.viewerRole == "student" ? item.coachName : item.studentName) · \(item.startDate) · \(item.sessionCount) 堂 · \(item.statusLabel)")
+                    Text("\(item.viewerRole == "student" ? item.coachName : item.studentName) · \(item.startDate) · \(item.sessionCount) 堂 · \(item.statusLabel)\(item.progressLabel)")
                         .font(.caption).foregroundStyle(.secondary)
                     if !item.note.isEmpty { Text(item.note).font(.subheadline) }
                     if item.viewerRole == "student", item.isPending {
@@ -403,7 +413,8 @@ struct NativeCoachingView: View {
         } catch {
             failure = (error as? LocalizedError)?.errorDescription ?? "教练功能暂时无法同步。请检查网络后重试。"
             // 对方已先处理时服务端会拒绝，读一次最新状态，页面不再停在旧按钮上。
-            if refresh, !(error is URLError) { try? await loadHome() }
+            let refused = [403, 404, 409].contains((error as? NativeAPIError)?.statusCode ?? 0)
+            if refresh || refused, !(error is URLError) { try? await loadHome() }
         }
     }
 }

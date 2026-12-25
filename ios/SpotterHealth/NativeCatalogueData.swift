@@ -64,7 +64,8 @@ struct NativeGymPreferences: Codable, Equatable {
 
     func canAdd(_ name: String) -> Bool {
         let label = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        return (1...40).contains(label.count) && profiles.count < 12 &&
+        // 服务器按 UTF-16 计长度。
+        return (1...40).contains(label.utf16.count) && profiles.count < 12 &&
             !profiles.contains { $0.name.caseInsensitiveCompare(label) == .orderedSame }
     }
 

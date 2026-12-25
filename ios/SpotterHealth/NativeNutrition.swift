@@ -1256,6 +1256,7 @@ struct NativeNutritionDetail: View {
             }
         case .goals, .goalEstimate:
             NativeNutritionGoalEstimator(api: api, owner: owner, savedTargets: payload.rows.first { $0.kind == "targets" },
+                                         nutritionPlan: payload.rows.first { $0.kind == "nutrition-plan" },
                                          logs: logs ?? [], plannedWorkouts: plannedWorkouts, onBodyProfileSaved: onBodyProfileSaved)
         case .cycle:
             NativeNutritionCarbCycleSettings(api: api, owner: owner, date: date, payload: payload) {
@@ -2659,7 +2660,9 @@ private struct NativeNutritionProtein: View {
                     if let current { serving(current).id(current.id).transition(.opacity) }
                 } else if error == nil {
                     Text("仓库暂时没有营养资料完整的配方。").foregroundStyle(.secondary)
-                    NavigationLink { NativeProteinView(api: api, owner: owner) } label: { Text("打开蛋白粉仓库") }
+                    NavigationLink {
+                        NativeProteinView(api: api, owner: owner).onDisappear { Task { await load() } }
+                    } label: { Text("打开蛋白粉仓库") }
                     Button("刷新仓库") { Task { await load() } }.foregroundStyle(SpotterPalette.accent)
                 }
             }

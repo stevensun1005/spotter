@@ -297,6 +297,7 @@ struct NativeProgramPlanEditor: View {
             for field in ["title", "video", "durationNote"] where updated[field] != .null {
                 updated[field] = .string(updated[field].string.trimmingCharacters(in: .whitespacesAndNewlines))
             }
+            if updated["video"] != .null { updated["video"] = .string(NativePlanImport.videoLink(in: updated["video"].string)) }
             updated["exercises"] = .array(try moves.map { move in
                 var fields = move.object
                 for field in ["name", "block", "station", "cue", "tempo"] {

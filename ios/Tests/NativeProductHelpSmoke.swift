@@ -25,6 +25,7 @@ struct NativeProductHelpSmoke {
         precondition(help.reply(to: "好友怎么加？")?.contains("联系人") == true)
         precondition(help.reply(to: "怎么给好友加备注？")?.contains("备注仅自己可见") == true)
         precondition(help.reply(to: "怎么移除搭子备注？")?.contains("移除备注") == true)
+        precondition(help.reply(to: "怎么换搭子？")?.contains("解除搭子") == true)
         precondition(help.reply(to: "怎么拉黑好友？")?.contains("权限设置 → 黑名单") == true)
         precondition(help.reply(to: "在哪里举报用户？")?.contains("选「举报」或「拉黑」") == true)
         precondition(help.reply(to: "怎么提高平均心率？", previousQuestion: "官方模板在哪？") == nil)
@@ -101,6 +102,10 @@ struct NativeProductHelpSmoke {
             "帮我排一个每周三练的增肌计划，家里只有哑铃",
             "给我一份四周增肌计划",
             "能帮我安排一周的训练吗",
+            "帮我排一个新计划",
+            "重新排一个计划",
+            "帮我重新排一份增肌计划",
+            "我想重新安排训练",
         ] {
             precondition(NativeCoachPlanRequest.matches(question), "Expected a plan request for \(question)")
             precondition(help.reply(to: question) == nil, "Plan requests are not help questions: \(question)")
@@ -139,17 +144,21 @@ struct NativeProductHelpSmoke {
             "我要记午餐",
             "午餐吃了面",
             "卧推怎么加重量？",
+            "重新排了训练计划",
+            "重新安排饮食计划",
         ] {
             precondition(!NativeCoachPlanRequest.matches(question), "Expected ordinary chat for \(question)")
         }
         for (note, answering) in [
             ("今天练腿，午餐吃了一碗牛肉面，帮我记一下", false), ("午餐吃了一碗牛肉面，帮我记一下", true),
             ("吃了两个鸡蛋", true), ("中午吃了一碗牛肉面", true), ("记录晚饭：米饭和鱼", true),
+            ("午餐吃了牛肉面，之后喝了杯咖啡", true), ("吃了饭团", true), ("晚饭吃了饭和排骨", true),
         ] {
             precondition(NativeCoachPlanRequest.reportsMeal(note, answeringPlan: answering), "Expected a meal report for \(note)")
         }
         for note in ["帮我排一个增肌计划，记得避开晚饭时间", "给我排一个减脂计划，我晚饭吃得少", "晚饭吃了很多，帮我排个减脂计划",
-                     "三天，吃完晚饭之后", "晚饭吃完再练，每周三天", "不要给我写饮食计划，帮我制定下周的训练计划", "三天，家里有哑铃"] {
+                     "三天，吃完晚饭之后", "晚饭吃完再练，每周三天", "不要给我写饮食计划，帮我制定下周的训练计划", "三天，家里有哑铃",
+                     "吃了晚饭再去健身房", "晚上吃了饭才有时间", "刚吃了饭，一小时后可以"] {
             precondition(!NativeCoachPlanRequest.reportsMeal(note, answeringPlan: !NativeCoachPlanRequest.matches(note)), "Expected a plan message for \(note)")
         }
         for (note, earlier, days) in [("帮我排一个四周的增肌计划", nil, 28), ("每周三天，下周一开始", 28, 28), ("给我安排下周训练", nil, 14),

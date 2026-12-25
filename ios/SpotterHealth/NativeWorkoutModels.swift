@@ -349,7 +349,16 @@ enum NativePlanImport {
         return !integer || exact.rounded() == exact
     }
 
-    private static func validVideo(_ value: String) -> Bool {
+    /// B 站「复制链接」会带上标题，只留下其中受支持的链接。没有时原样返回，由保存前的检查提示。
+    static func videoLink(in input: String) -> String {
+        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !validVideo(text) else { return text }
+        return captures(#"https://[^\s<>\"，。；）]+"#, in: text).map {
+            $0[0].replacingOccurrences(of: #"[\])!?，。；,;]+$"#, with: "", options: .regularExpression)
+        }.first(where: validVideo) ?? text
+    }
+
+    static func validVideo(_ value: String) -> Bool {
         guard value.utf16.count <= 1200, let url = URLComponents(string: value),
               url.scheme?.lowercased() == "https", url.user == nil, url.password == nil, let host = url.host?.lowercased() else { return false }
         return videoHosts.contains(host)
@@ -367,7 +376,7 @@ enum NativePlanImport {
         return textLines(raw).filter {
             !$0.contains("https://") && $0.rangeOfCharacter(from: .decimalDigits) != nil
                 && $0.range(of: #"组|次|[×xX*]\s*\d|\d\s*(?:kg|lbs?|公斤|千克|磅|秒|sets?|reps?)"#, options: [.regularExpression, .caseInsensitive]) != nil
-                && prescribed($0) == nil
+                && (prescribed($0).map(isPartlyRead) ?? true)
         }
     }
 
@@ -393,12 +402,27 @@ enum NativePlanImport {
     private static func prescribed(_ line: String) -> [String]? {
         let plain = wholeSeconds(line)
         // 「卧推 每组8次 4组」「平板支撑 90秒×3组」：次数写在组数前面。
-        let reordered = plain.replacingOccurrences(of: #"(?:每组\s*)?(\d{1,3}(?:\s*[-–~～至]\s*\d{1,3})?)\s*(次|秒|分钟)\s*[×xX*，,、]?\s*(\d{1,2})\s*组"#,
+        let reordered = plain.replacingOccurrences(of: #"(?:每组\s*)?(?<![\d×xX*.])(\d{1,3}(?:\s*[-–~～至]\s*\d{1,3})?)\s*(次|秒|分钟(?=\s*[×xX*]))\s*[×xX*，,、]?\s*(\d{1,2})\s*组(?!间)"#,
                                                    with: " $3组×$1$2", options: .regularExpression)
         for text in [plain, reordered] {
-            if let fields = captures(prescription, in: text).first, (1...30).contains(Int(fields[2]) ?? 0) { return fields }
+            if let fields = captures(prescription, in: text).first, readable(fields) { return fields }
         }
         return nil
+    }
+
+    /// 「12×4组」是次数在前，「4组，60秒休息」的秒数是休息，「每个动作3组12次」是说明。
+    private static func readable(_ fields: [String]) -> Bool {
+        guard (1...30).contains(Int(fields[2]) ?? 0) else { return false }
+        let timed = !fields[5].isEmpty && fields[5] != "次"
+        let misread = timed ? #"^\s*(?:组(?!间)|(?:组间)?(?:休息|间歇|歇)(?!\s*[:：约]*\s*\d))"# : #"^\s*组(?!间)"#
+        return fields[6].range(of: misread, options: .regularExpression) == nil
+            && fields[1].range(of: #"^(?:每个|以下|以上|所有|全部)动作|^热身$|(?<![颈胸体身头肩])前$"#, options: .regularExpression) == nil
+    }
+
+    /// 只读出了一部分：后面还有别的动作，或次数是递减的。
+    private static func isPartlyRead(_ fields: [String]) -> Bool {
+        if let last = Int(fields[4]), last < Int(fields[3]) ?? 0 { return true }
+        return fields[6].range(of: #"[\p{Han}A-Za-z)）]\s*\d{1,2}\s*(?:组\s*[×xX*，,、/]?\s*(?:每组)?\s*|[×xX*]\s*)\d"#, options: .regularExpression) != nil
     }
 
     /// 「1分30秒」「1.5分钟」换成秒，组次和休息只认一个整数。
@@ -431,19 +455,26 @@ enum NativePlanImport {
                 name = leading[3].trimmingCharacters(in: separators)
                 weight = [leading[0], leading[1], leading[2]]
             }
+            var detail = fields[6]
+            // 「卧推（60kg）4×8」「哑铃卧推（每手20kg）4×10」：重量写在括号里。
+            if weight == nil, let inside = captures(#"^(.*?\S)\s*[(（]([^()（）\d]*)(\d+(?:\.\d+|,\d)?)\s*(kg|lbs?|公斤|千克|磅)([^()（）\d]*)[)）]$"#, in: name).first {
+                name = inside[1].trimmingCharacters(in: separators)
+                weight = [inside[0], inside[3], inside[4]]
+                detail += " " + inside[2] + inside[5]
+            }
             let unit = weight?[2].lowercased() ?? NativePreferenceKey.newMoveUnit
             var move = NativePreferenceKey.newMove(name: name, sets: Int(fields[2]) ?? 0,
                                                     reps: timed ? 0 : Int(fields[3]) ?? 0,
                                                     unit: unit.hasPrefix("lb") || unit == "磅" ? "lb" : "kg")
             move["weight"] = .number(weight.flatMap { Double($0[1].replacingOccurrences(of: ",", with: ".")) } ?? 0)
             if timed { move["seconds"] = .number((Double(fields[3]) ?? 0) * (minutesPerSet ? 60 : 1)) }
-            if !timed, let maximum = Double(fields[4]) { move["repsMax"] = .number(maximum) }
+            if !timed, let maximum = Double(fields[4]), maximum >= (Double(fields[3]) ?? 0) { move["repsMax"] = .number(maximum) }
             if let rest = captures(#"(?:休息|间歇|歇|rest)\s*[:：]?\s*(\d{1,3})(?:\s*[-–~～至]\s*\d{1,3})?\s*(秒|s\b|分|min)"#, in: fields[6]).first {
                 let inMinutes = rest[2] == "分" || rest[2].lowercased() == "min"
                 move["restSeconds"] = .number(min(600, (Double(rest[1]) ?? 0) * (inMinutes ? 60 : 1)))
             }
             // 「每手 20kg」决定训练量怎么算，留在备注里。「每侧 10 次」说的是次数，不算。
-            if let side = captures("每手|单手|每侧(?:重量|配重|负重)|[/／]手", in: fields[6]).first {
+            if let side = captures("每手|单手|每侧(?:重量|配重|负重)|[/／]手", in: detail).first {
                 move["cue"] = .string(side[0].hasPrefix("每侧") ? "每侧重量" : "每手")
             } else if line.range(of: "每[侧边]|[/／][侧边]", options: .regularExpression) != nil {
                 move["cue"] = .string("每侧分别做")
@@ -457,12 +488,17 @@ enum NativePlanImport {
         }
         // 标题写在第一个动作之前。没识别的动作行不当标题。
         let headings = moves.isEmpty ? others : Array(lines.prefix { prescribed($0) == nil })
-        let title = headings.first {
-            !$0.contains("https://") && !$0.contains("|") &&
-                $0.range(of: #"\d\s*(?:组|kg|lbs?|公斤|千克|磅)|组间|休息"#, options: [.regularExpression, .caseInsensitive]) == nil
+        let clauseMarks = CharacterSet(charactersIn: "，,。；;（）()")
+        let title = headings.first { line in
+            // 「推日（组间休息90秒）」「推日 5个动作 共18组」是标题，「每个动作组间休息90秒」不是。
+            let lead = line.components(separatedBy: clauseMarks).first { !$0.isEmpty } ?? line
+            return !line.contains("https://") && !line.contains("|") && lead.range(of: "组间|休息", options: .regularExpression) == nil &&
+                line.range(of: #"(?<![共\d]|共\s)\d+\s*(?:组|kg|lbs?|公斤|千克|磅)"#, options: [.regularExpression, .caseInsensitive]) == nil
         }.map { $0.limited(toUTF16: 100) }
         // 只看动作以外的文字，「平板支撑 3×1 分钟」不是整场时长。写明「总时长」的优先，休息、热身和拉伸的分钟数不算。
-        let other = others.filter { $0.range(of: "休息|间歇|热身|拉伸|放松", options: .regularExpression) == nil }
+        let other = others.filter { $0.range(of: "^[^，,。；;（）()]*(?:组间|休息|间歇|热身|拉伸|放松)", options: .regularExpression) == nil }
+            .flatMap { $0.components(separatedBy: clauseMarks) }
+            .filter { $0.range(of: "休息|间歇|热身|拉伸|放松", options: .regularExpression) == nil }
         let minutes = (captures(#"(?:时长|用时|全程|共)\s*[:：约]*\s*(\d{1,3})\s*(?:分钟|min\b)"#, in: others.joined(separator: "\n")).first
             ?? captures(#"(\d{1,3})\s*(?:分钟|min\b)"#, in: other.joined(separator: "\n")).first).flatMap { Double($0[1]) } ?? 0
         var seen: Set<String> = []

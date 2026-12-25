@@ -1053,6 +1053,7 @@ private struct NativeEquipmentPreferences: View {
                 Text("添加健身房").font(.subheadline.weight(.bold))
                 HStack(spacing: 9) {
                     TextField("名称", text: $name)
+                        .onChange(of: name) { name = $0.limited(toUTF16: 40) }
                         .padding(.horizontal, 10)
                         .frame(minHeight: 37)
                         .secondaryCard(radius: 10)

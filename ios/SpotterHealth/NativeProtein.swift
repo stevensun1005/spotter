@@ -327,8 +327,10 @@ struct NativeProteinEditor: View {
             }
         }
         .onChange(of: selectedPhoto) { photo in
+            guard let photo else { return }
+            // 先清空，读取失败后还能再选同一张。
+            selectedPhoto = nil
             Task {
-                guard let photo else { return }
                 if let data = try? await photo.loadTransferable(type: Data.self) { await recognize(data) }
                 else { labelNotice = .init(text: "暂时无法读取照片。你可以重选或手动填写。", failed: true) }
             }

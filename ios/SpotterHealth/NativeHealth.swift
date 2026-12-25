@@ -284,6 +284,8 @@ struct NativeHeartView: View {
         .accessibilityElement(children: .combine)
     }
 
+    private static let cloudReadFailure = "无法读取云端心率。轻点同步按钮重试。"
+
     private var heartCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
@@ -307,12 +309,15 @@ struct NativeHeartView: View {
         .padding(spotterCardPadding)
         .spotterCard()
         .task(id: entry.id) {
-            defer { loading = false }
-            do { try await loadCloud() }
-            catch is CancellationError { }
-            catch { message = "无法读取云端心率。轻点同步按钮重试。" }
+            // 滑出屏幕会取消这次读取，滑回来时会重新读。
+            defer { if !Task.isCancelled { loading = false } }
+            do {
+                try await loadCloud()
+                if message == Self.cloudReadFailure { message = nil }
+            } catch {
+                if !Task.isCancelled, stored == nil { message = Self.cloudReadFailure }
+            }
         }
-        .onDisappear { operation?.cancel() }
         .confirmationDialog("替换这次训练已保存的心率？", isPresented: $confirmsReplacement, titleVisibility: .visible) {
             Button("确认替换", role: .destructive) {
                 if let window { perform { try await loadHealth(window) } }

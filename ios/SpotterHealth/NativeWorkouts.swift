@@ -905,7 +905,7 @@ struct NativeWorkoutView: View {
                     tile(isFollowAlong(entry.data) ? "play.rectangle" : "dumbbell", size: 34)
                     VStack(alignment: .leading, spacing: 4) {
                         Text(plan.displayTitle).spotterText(14, .bold).lineLimit(2)
-                        Text([shortDay(entry.day), plan.weekDay, plan.category,
+                        Text([entry.owner == store.owner ? "" : "搭子共享", shortDay(entry.day), plan.weekDay, plan.category,
                               entry.durationMinutes > 0 ? "\(entry.durationMinutes) 分钟" : ""].filter { !$0.isEmpty }.joined(separator: " · "))
                             .spotterText(12).foregroundStyle(SpotterPalette.muted)
                     }

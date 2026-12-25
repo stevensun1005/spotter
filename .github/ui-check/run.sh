@@ -37,13 +37,17 @@ xcrun simctl keychain "$UDID" add-root-cert "$UI_WORK/cert.pem"
 xcrun simctl install "$UDID" "$APP" && echo installed
 xcrun simctl privacy "$UDID" grant photos app.spotter.health
 rm -rf /tmp/ui-shots
+xcrun simctl ui "$UDID" appearance dark
+(xcodebuild build-for-testing -project .github/ui-check/UICheck.xcodeproj -scheme UICheck -destination "id=$UDID" -derivedDataPath work/ui-derived
+ xcodebuild test-without-building -project .github/ui-check/UICheck.xcodeproj -scheme UICheck -destination "id=$UDID" -derivedDataPath work/ui-derived -only-testing:UICheck/Tour/testDark) > "$OUT/test-dark.log" 2>&1
+xcrun simctl ui "$UDID" appearance light
 SHOTS=/tmp/ui-shots xcodebuild test -project .github/ui-check/UICheck.xcodeproj -scheme UICheck -destination "id=$UDID" \
-  -derivedDataPath work/ui-derived -resultBundlePath "$OUT/result.xcresult" ${UI_ONLY:+$UI_ONLY} > "$OUT/test.log" 2>&1
-grep -E "error:|Test Case|UICHECK|TEST" "$OUT/test.log" | cut -c1-400 | head -400
+  -derivedDataPath work/ui-derived -resultBundlePath "$OUT/result.xcresult" -skip-testing:UICheck/Tour/testDark > "$OUT/test.log" 2>&1
+cat "$OUT/test-dark.log" "$OUT/test.log" | grep -E "error:|Test Case|UICHECK|TEST" | cut -c1-400 | head -400
 tail -40 "$UI_WORK/worker.log" > "$OUT/worker-tail.log"; grep -cE " (4|5)[0-9][0-9] " "$UI_WORK/worker.log"
 grep -E " (4|5)[0-9][0-9] " "$UI_WORK/worker.log" | sort | uniq -c | head -20
 mkdir -p "$OUT/shots"; cp -R /tmp/ui-shots/. "$OUT/shots/" 2>/dev/null; ls -la "$OUT/shots" | head -80
-for f in "$OUT"/shots/*.png; do sips -Z 900 -s format jpeg -s formatOptions 45 "$f" --out "${f%.png}.jpg" >/dev/null 2>&1 && rm "$f"; done
+for f in "$OUT"/shots/*.png; do sips -Z 900 -s format jpeg -s formatOptions 40 "$f" --out "${f%.png}.jpg" >/dev/null 2>&1 && rm "$f"; done
 # Synthetic screens only. Printed so that they can be read from the job log.
 for f in "$OUT"/shots/*.jpg; do echo "IMG-BEGIN $(basename "$f")"; base64 -i "$f" | fold -w 4000; echo "IMG-END"; done
 rm -rf "$OUT/result.xcresult"

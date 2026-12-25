@@ -70,6 +70,9 @@ struct NativeProgramSmoke {
         precondition(imported.sessions.allSatisfy { $0.phaseId == imported.phases[0].id && $0.plan["programId"].string == imported.id })
         precondition(Set(imported.sessions.map(\.id)).isDisjoint(with: program.sessions.map(\.id)))
         precondition(imported.sessions.map { $0.plan["date"] } == program.sessions.map { $0.plan["date"] })
+        let saveable = try imported.copied()
+        precondition(saveable.id != imported.id && saveable.title == imported.title + "（副本）" && saveable.sessions.count == imported.sessions.count &&
+            saveable.sessions.allSatisfy { $0.phaseId == saveable.phases[0].id && $0.plan["programId"].string == saveable.id }, "A copy has its own IDs")
         let validLeap = NativeTrainingProgram.date("2028-02-29")
         precondition(validLeap != nil && NativeTrainingProgram.date("2027-02-29") == nil)
         print("PASS native program draft, stable copy IDs, weekly progression, protected load rules, and Cloudflare JSON")

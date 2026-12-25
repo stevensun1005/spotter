@@ -228,6 +228,9 @@ struct NativeBodyData: View {
     @State private var ready = false
     @State private var busy = false
     @State private var message: String?
+    /// 上次读取失败时显示的文字。读到以后只撤掉这一句，保存结果保留。
+    @State private var loadFailure: String?
+    @State private var shownRecords = 30
     @State private var profileMessage: String?
     @State private var removal: NativeBodyLibrary.Record?
     @State private var selected = "weight"
@@ -363,7 +366,7 @@ struct NativeBodyData: View {
         VStack(alignment: .leading, spacing: 10) {
             Text("记录身体测量").font(.headline)
             SpotterMenuPicker("测量项目", selection: $selected, options: Self.metrics.map { ($0.id, $0.name) })
-            .onChange(of: selected) { _ in clearReading() }
+            .onChange(of: selected) { _ in clearReading(); shownRecords = 30 }
             DatePicker("测量日期", selection: $date, in: ...max(date, .now), displayedComponents: .date)
             field(metric.unit.isEmpty ? metric.name : "\(metric.name)（\(metric.unit)）", $reading)
             HStack {
@@ -404,32 +407,43 @@ struct NativeBodyData: View {
                 .foregroundStyle(SpotterPalette.adaptive(0x2c6b4a, 0x9cdab5))
                 .frame(height: 155)
                 .accessibilityLabel(metric.name + "变化曲线")
-                ForEach(Array(data.suffix(30).reversed())) { record in
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(format(record.value, metric.unit)).fontWeight(.semibold)
-                            Text(record.day).font(.caption).foregroundStyle(SpotterPalette.muted)
-                        }
-                        Spacer()
-                        Button("编辑") {
-                            date = record.date
-                            editing = record.id
-                            reading = format(record.value, "")
-                            message = nil
-                            showMeasurement()
-                        }
-                        .buttonStyle(.spotterControl).disabled(busy)
-                        .accessibilityLabel("编辑 " + record.day + " " + metric.name)
-                        Button { removal = record } label: {
-                            Image(systemName: "trash").frame(width: 44, height: 44).contentShape(Rectangle())
-                        }
-                        .buttonStyle(.spotterPress).foregroundStyle(SpotterPalette.muted).disabled(busy)
-                        .accessibilityLabel("删除 " + record.day + " " + metric.name)
-                    }
+                recordList(data, showMeasurement: showMeasurement)
+                if data.count > shownRecords {
+                    Button("显示更多") { shownRecords += 60 }.buttonStyle(.spotterControl)
+                        .accessibilityLabel("显示更多" + metric.name + "记录")
                 }
             }
         }
         .padding(14).spotterCard()
+    }
+
+    private func recordList(_ data: [NativeBodyLibrary.Record], showMeasurement: @escaping () -> Void) -> some View {
+        // 这张卡随输入刷新，记录多时只画看得见的行。
+        LazyVStack(alignment: .leading, spacing: 10) {
+            ForEach(Array(data.suffix(shownRecords).reversed())) { record in
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(format(record.value, metric.unit)).fontWeight(.semibold)
+                        Text(record.day).font(.caption).foregroundStyle(SpotterPalette.muted)
+                    }
+                    Spacer()
+                    Button("编辑") {
+                        date = record.date
+                        editing = record.id
+                        reading = format(record.value, "")
+                        message = nil
+                        showMeasurement()
+                    }
+                    .buttonStyle(.spotterControl).disabled(busy)
+                    .accessibilityLabel("编辑 " + record.day + " " + metric.name)
+                    Button { removal = record } label: {
+                        Image(systemName: "trash").frame(width: 44, height: 44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.spotterPress).foregroundStyle(SpotterPalette.muted).disabled(busy)
+                    .accessibilityLabel("删除 " + record.day + " " + metric.name)
+                }
+            }
+        }
     }
 
     private func field(_ label: String, _ value: Binding<String>, type: UIKeyboardType = .decimalPad) -> some View {
@@ -474,7 +488,8 @@ struct NativeBodyData: View {
             library = decoded
             // 第一次读到内容时总要填入，不管是谁触发的读取。
             let fillsProfile = updateProfile || !ready
-            if !ready { message = nil }
+            if !ready || (loadFailure != nil && message == loadFailure) { message = nil }
+            loadFailure = nil
             ready = true
             let values = profile?["values"] ?? .null
             let cm = values["heightCm"].number
@@ -491,7 +506,9 @@ struct NativeBodyData: View {
         } catch is CancellationError {
             return false
         } catch {
+            guard !Task.isCancelled else { return false }
             message = error.localizedDescription
+            loadFailure = message
             return false
         }
     }

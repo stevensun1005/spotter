@@ -509,6 +509,22 @@ struct NativeWorkoutSmoke {
                styles.exercises.map { $0["reps"].number } == [8, 10, 0, 10, 10, 5, 5, 8, 10], "Repetitions may come before the sets or per side")
         expect(styles.exercises.map { $0["targetRpe"].number } == [0, 0, 0, 0, 0, 8, 0, 7.5, 0] && styles.exercises[8]["weight"].number == 60 &&
                styles.exercises[3]["cue"].string == "每侧分别做" && !NativeWorkoutSession.isPerSideLoad(styles.exercises[3]), "An RPE target is kept, and reps per side do not double the load")
+        expect(NativePlanImport.videoLink(in: "【15分钟全身燃脂-哔哩哔哩】 https://b23.tv/abC123") == "https://b23.tv/abC123" &&
+               NativePlanImport.videoLink(in: " b23.tv/abc ") == "b23.tv/abc", "The shared text of a video keeps only its link")
+        let partly = "卧推4×8，60kg；飞鸟3×12，10kg\n深蹲5×5"
+        let descending = try pasted("卧推4×12-10-8-6\n深蹲 5×5")
+        let misread = "深蹲 5×5\n卧推12×4组\n划船 4组，60秒休息\n每个动作3组12次\n热身2组15次\n弯举前2组12次，后2组8次\n胸部训练 60分钟，20组"
+        expect(NativePlanImport.unreadLines(partly).count == 1 && descending.exercises.map { $0["reps"].number } == [12, 5] &&
+               descending.exercises[0]["repsMax"] == .null && NativePlanImport.unreadLines("卧推4×12-10-8-6").count == 1, "A line that was only partly read is listed")
+        let kept = try pasted(misread)
+        let inFront = try pasted("高位下拉颈前 4×12\n平板支撑 3×60秒 组间休息30秒")
+        expect(kept.exercises.map { $0["name"].string } == ["深蹲"] && NativePlanImport.unreadLines(misread).count >= 5 &&
+               inFront.exercises.count == 2 && inFront.exercises[1]["seconds"].number == 60, "Rest notes and instructions are not exercises")
+        let bracket = try pasted("卧推（60kg）4×8\n哑铃卧推（每手20kg）4×10\n卧推（宽握）4×8")
+        expect(bracket.exercises.map { $0["name"].string } == ["卧推", "哑铃卧推", "卧推（宽握）"] && bracket.exercises.map { $0["weight"].number } == [60, 20, 0] &&
+               bracket.exercises[1]["cue"].string == "每手", "A weight in brackets is read as the weight")
+        let heading = try pasted("胸部训练 60分钟（组间休息90秒）\n卧推 4×8")
+        expect(heading.title == "胸部训练 60分钟（组间休息90秒）" && heading.raw["minutes"].number == 60, "A rest note in brackets keeps the heading")
         let titles = try ["深蹲日\n深蹲 5×5 100kg\n最后拉伸10分钟", "5×5 力量计划\n深蹲 5×5", "深蹲 5×5\n最后拉伸10分钟"].map { try pasted($0).title }
         expect(titles == ["深蹲日", "5×5 力量计划", "导入的力量训练"], "The heading above the first exercise is the title")
         let videos = try NativePlanImport.parse("https://b23.tv/test\nhttps://b23.tv/test", today: "2026-11-24")

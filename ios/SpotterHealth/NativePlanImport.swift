@@ -102,7 +102,7 @@ struct NativePlanImportView: View {
         VStack(alignment: .leading, spacing: 10) {
             Text("核对 \(previews.count) 堂训练").font(.headline)
             if !unread.isEmpty {
-                Label("这 \(unread.count) 行没有识别成动作。如果是动作，请点开训练手动补上：" + unread.prefix(5).joined(separator: "；") + (unread.count > 5 ? "…" : ""),
+                Label("这 \(unread.count) 行没有识别，或只识别了一部分。请核对，缺的动作可以点开训练手动补上：" + unread.prefix(5).joined(separator: "；") + (unread.count > 5 ? "…" : ""),
                       systemImage: "exclamationmark.circle")
                     .font(.footnote).foregroundStyle(SpotterPalette.muted)
             }

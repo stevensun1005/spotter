@@ -174,6 +174,10 @@ struct NativeNutritionGoalEstimator: View {
     @State private var saving = false
     @State private var saveError: String?
 
+    /// 网页的减脂规划和碳循环存在同一条里。
+    private let nutritionPlan: NutritionPayload.Row?
+    @State private var cutStopped = false
+    @State private var cutError: String?
     @State private var showsBodyProfile = false
     @State private var bodyData: NativeNutritionGoalBody?
     @State private var intake: [String: Double]?
@@ -192,12 +196,13 @@ struct NativeNutritionGoalEstimator: View {
     @State private var healthAccessFailed = false
     @State private var healthRevision = 0
 
-    init(api: NativeAPI, owner: String, savedTargets: NutritionPayload.Row?, logs: [NativeWorkoutEntry],
+    init(api: NativeAPI, owner: String, savedTargets: NutritionPayload.Row?, nutritionPlan: NutritionPayload.Row? = nil, logs: [NativeWorkoutEntry],
          plannedWorkouts: [NativeWorkoutEntry]? = nil,
          onBodyProfileSaved: @escaping @MainActor (NativeAnatomyVariant?) -> Void) {
         self.api = api
         self.owner = owner
         self.savedTargets = savedTargets
+        self.nutritionPlan = nutritionPlan
         self.plannedWorkouts = plannedWorkouts
         self.onBodyProfileSaved = onBodyProfileSaved
         let trained = logs.filter { $0.owner == owner }.map(\.day)
@@ -270,6 +275,7 @@ struct NativeNutritionGoalEstimator: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
+                    if let stage = activeCut { cutCard(stage) }
                     profileCard(resolved)
                     settingsCard(schedule: schedule)
                     if let estimate = resolved.estimate, let input = resolved.input {
@@ -755,6 +761,39 @@ struct NativeNutritionGoalEstimator: View {
         .padding(.vertical, 9)
         .frame(maxWidth: .infinity)
         .background(SpotterPalette.background.shadow(.drop(color: SpotterPalette.deep.opacity(0.08), radius: 12, y: -5)))
+    }
+
+    /// 减脂规划生效时，今天的热量用的是它，不是这里保存的目标。
+    private var activeCut: NutritionPayload.Row.Stage? {
+        guard !cutStopped, let stages = nutritionPlan?.cut else { return nil }
+        return stages.filter { $0.date <= today }.max { $0.date < $1.date }
+    }
+
+    private func cutCard(_ stage: NutritionPayload.Row.Stage) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("减脂规划正在生效：\(stage.date) 起每天 \(amount(stage.calories)) 千卡。它会替换这里保存的热量，三大营养素按比例换算。")
+                .font(.footnote).fixedSize(horizontal: false, vertical: true)
+            Button("停用减脂规划") { Task { await stopCut() } }.buttonStyle(.spotterControl)
+            if let cutError { Text(cutError).font(.footnote).foregroundStyle(SpotterPalette.danger) }
+        }
+        .padding(14).frame(maxWidth: .infinity, alignment: .leading).spotterCard(radius: 20)
+    }
+
+    private func stopCut() async {
+        guard !saving else { return }
+        saving = true
+        cutError = nil
+        defer { saving = false }
+        var record: [String: Any] = ["kind": "nutrition-plan"]
+        if let cycle = nutritionPlan?.carbCycle { record["carbCycle"] = cycle.record }
+        var body: [String: Any] = ["action": "save", "expectedOwner": owner, "data": record]
+        if let revision = nutritionPlan?.updated { body["revision"] = revision }
+        do {
+            try await api.spotterSend("/api/library", body: body)
+            cutStopped = true
+        } catch { cutError = error.localizedDescription }
+        // 没存上多半是别处刚改过，也重读一次。
+        NotificationCenter.default.post(name: .spotterNativeNutritionUpdated, object: nil)
     }
 
     private func saveTargets(_ values: [String: Double], estimateInput: NativeNutritionGoalInput? = nil) async -> String? {

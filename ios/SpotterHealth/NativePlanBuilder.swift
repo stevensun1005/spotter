@@ -685,6 +685,7 @@ struct NativePlanEditorPanel: View {
         if draft.plan["title"].string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             draft.plan["title"] = .string("未命名" + kindName)
         }
+        draft.plan["video"] = .string(NativePlanImport.videoLink(in: draft.plan["video"].string))
         if let reviewed {
             do { try NativePlanImport.validate(draft.plan); reviewed(draft); dismiss() }
             catch { self.error = error.localizedDescription }
@@ -693,6 +694,11 @@ struct NativePlanEditorPanel: View {
         guard let store else { return }
         guard !moves.isEmpty || !draft.plan["video"].string.isEmpty else {
             error = "请至少添加一个动作或跟练视频。"
+            return
+        }
+        let video = draft.plan["video"].string
+        guard video.isEmpty || NativePlanImport.validVideo(video) else {
+            error = "跟练视频只支持 https 开头的 B 站或 YouTube 链接。请点「更多」修改或清空。"
             return
         }
         if thenStart, store.active != nil {

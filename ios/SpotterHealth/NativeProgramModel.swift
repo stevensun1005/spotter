@@ -345,21 +345,35 @@ struct NativeTrainingProgram: Codable, Equatable, Identifiable {
             source = try JSONDecoder().decode(Self.self, from: JSONEncoder().encode(envelope["program"]))
         }
         try source.validate()
-        source.id = newID()
-        let phaseIDs = Dictionary(uniqueKeysWithValues: source.phases.map { ($0.id, newID()) })
-        source.phases = source.phases.map { phase in
-            var copy = phase
-            copy.id = phaseIDs[phase.id] ?? newID()
-            return copy
-        }
-        source.sessions = source.sessions.map { original in
-            var copy = original
-            copy.id = newID()
-            let phaseID = original.phaseId.flatMap { phaseIDs[$0] }
-            return source.link(copy, phaseID: phaseID)
-        }
+        source.renewIDs()
         try source.validate()
         return source
+    }
+
+    /// 内容相同、编号全新的一份，用来把没能保存的修改另存。
+    func copied() throws -> Self {
+        var copy = self
+        copy.renewIDs()
+        let suffix = "（副本）"
+        while copy.title.utf16.count + suffix.utf16.count > 100 { copy.title.removeLast() }
+        copy.title += suffix
+        try copy.validate()
+        return copy
+    }
+
+    private mutating func renewIDs() {
+        id = Self.newID()
+        let phaseIDs = Dictionary(uniqueKeysWithValues: phases.map { ($0.id, Self.newID()) })
+        phases = phases.map { phase in
+            var copy = phase
+            copy.id = phaseIDs[phase.id] ?? Self.newID()
+            return copy
+        }
+        sessions = sessions.map { original in
+            var copy = original
+            copy.id = Self.newID()
+            return link(copy, phaseID: original.phaseId.flatMap { phaseIDs[$0] })
+        }
     }
 
     private mutating func sortSessions() { sessions.sort { ($0.week, $0.day) < ($1.week, $1.day) } }

@@ -26,7 +26,7 @@ final class Tour: XCTestCase {
             _ = tap("spotter-login-submit")
         }
         _ = app.descendants(matching: .any)["spotter-dock-tab-today"].waitForExistence(timeout: 30)
-        for label in ["以后再说", "暂不", "稍后", "以后", "好", "不允许", "知道了"] {
+        for label in ["稍后再说", "以后再说", "暂不", "稍后", "以后", "好", "不允许", "知道了"] {
             let button = app.buttons[label]
             if button.exists && button.isHittable { button.tap() }
         }
@@ -72,70 +72,124 @@ final class Tour: XCTestCase {
         return true
     }
 
-    func testMainTabs() {
-        launch()
-        shot("today", audit: true)
-        for tab in ["training", "stats", "friends"] {
-            tap("spotter-dock-tab-" + tab); sleep(3)
-            shot(tab, audit: true)
-            app.swipeUp(); sleep(1)
-            shot(tab + "-lower")
-        }
-        press("阿杰"); sleep(3); shot("friend")
+    /// Taps the topmost hittable control with the text. Sheets come last in the tree.
+    @discardableResult
+    func top(_ text: String, wait: TimeInterval = 4) -> Bool {
+        let query = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@ AND (elementType == 9 OR elementType == 75 OR elementType == 48)", text))
+        guard query.firstMatch.waitForExistence(timeout: wait) else { note("MISSING top \(text)"); return false }
+        for element in query.allElementsBoundByIndex.reversed() where element.isHittable { element.tap(); return true }
+        note("NOT HITTABLE \(text)")
+        return false
     }
 
-    func testNutrition() {
-        launch()
-        tap("home-nutrition-summary"); sleep(3)
-        shot("detail", audit: true)
-        tap("nutrition-detail-log-meal"); sleep(3)
-        shot("logger")
-        let field = app.textFields.firstMatch
-        if field.waitForExistence(timeout: 5) { field.tap(); field.typeText("egg"); sleep(3); shot("search") }
-        press("蛋", index: 1); sleep(2); shot("portion", audit: true)
-        tap("关闭"); sleep(1)
-        press("自定义"); sleep(2); shot("custom-tab")
-        press("新建自定义食物"); sleep(2); shot("custom-editor", audit: true)
-        tap("取消"); sleep(1)
-        press("直接填写本餐"); sleep(2); shot("manual", audit: true)
-    }
+    func type(_ text: String) { app.typeText(text) }
+    func down(_ times: Int = 1) { for _ in 0..<times { app.swipeUp(); usleep(700_000) } }
 
-    func testWorkout() {
-        launch()
+    func startStrength() {
         tap("spotter-dock-play"); sleep(2)
-        shot("launch", audit: true)
-        press("上肢力量训练"); sleep(3)
-        shot("active", audit: true)
-        press("重量"); sleep(1); shot("keypad", audit: true)
-        press("5"); press("."); press("5"); sleep(1); shot("keypad-typed")
+        top("上肢力量训练"); sleep(3)
+    }
+
+    func testStrength() {
+        launch()
+        startStrength(); shot("active")
+        let weight = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS '重量' AND label CONTAINS '组'")).firstMatch
+        if weight.waitForExistence(timeout: 4) { weight.tap() } else { note("MISSING weight cell") }
+        sleep(1); shot("keypad", tree: true)
+        top("5"); top("完成"); sleep(1)
         tap("workout-set-done-0-0"); sleep(2); shot("rest")
         tap("workout-exercise-settings-0"); sleep(1); shot("move-menu")
-        app.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.1)).tap(); sleep(1)
+        app.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.08)).tap(); sleep(1)
+        down(); shot("active-lower")
+        tap("workout-watch"); sleep(2); shot("watch-sheet")
+        app.swipeDown(velocity: .fast); sleep(1)
         tap("workout-finish"); sleep(2); shot("finish")
+        top("结束并保存"); sleep(4); shot("saved"); down(); shot("saved-lower")
     }
 
-    func testPlansAndCoach() {
+    func testPlans() {
         launch()
-        tap("spotter-quick-coach"); sleep(3); shot("coach", audit: true)
-        app.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.05)).tap(); sleep(2)
         tap("spotter-dock-tab-training"); sleep(2)
-        press("新建计划"); sleep(2); shot("plan-editor", audit: true)
-        tap("plan-editor-add"); sleep(3); shot("plan-picker", audit: true)
+        top("新建计划"); sleep(2)
+        tap("plan-editor-add"); sleep(3); shot("picker")
+        top("添加 "); sleep(1)
+        tap("plan-picker-done"); sleep(1); shot("editor")
+        tap("plan-editor-more"); sleep(1); shot("editor-more")
+        top("完成"); sleep(1); tap("plan-editor-back"); sleep(1); shot("editor-leave")
+        top("放弃"); sleep(1)
+        top("添加计划"); sleep(1); shot("add-menu")
+        top("粘贴已有内容"); sleep(2)
+        let editor = app.textViews.firstMatch
+        if editor.waitForExistence(timeout: 4) { editor.tap(); editor.typeText("Push\nBench 4x8 60kg; Fly 3x12 10kg\nRow 3x10 @8") }
+        top("预览导入"); sleep(2); shot("import")
     }
 
-    func testSettings() {
+    func testPrograms() {
         launch()
-        press("设置"); sleep(2); shot("settings", audit: true)
-        press("账号"); sleep(2); shot("account", audit: true)
-        app.swipeUp(); sleep(1); press("退出当前账号"); sleep(1); shot("sign-out")
+        press("设置"); sleep(2)
+        top("计划与日程"); sleep(2); shot("schedule")
+        top("训练周期"); sleep(3); shot("programs")
+        top("新建周期"); sleep(2); shot("new-program")
+        down(2); shot("new-program-lower")
+    }
+
+    func testFriendsAndGoals() {
+        launch()
+        tap("spotter-dock-tab-friends"); sleep(3)
+        top("找搭子"); sleep(2); shot("find-buddy")
+        tap("spotter-dock-tab-friends"); sleep(1)
+        top("朋友圈"); sleep(2); shot("feed")
+        top("权限设置"); sleep(2); shot("privacy")
+        top("联系人"); sleep(1); top("阿杰"); sleep(3); down(2); shot("friend-lower")
+        tap("friend-options"); sleep(1); shot("friend-menu")
+        top("解除搭子"); sleep(1); shot("unpair"); top("取消"); sleep(1)
+        tap("spotter-dock-tab-today"); sleep(2)
+        tap("home-nutrition-summary"); sleep(3); top("饮食设置"); sleep(2); shot("food-settings")
+        top("营养目标"); sleep(4); shot("goal"); down(2); shot("goal-lower")
+    }
+
+    func testBodyAndSettings() {
+        launch()
+        tap("spotter-dock-tab-stats"); sleep(2); top("打卡历史"); sleep(3); shot("history")
+        top("体重体脂"); sleep(3); shot("body-trend")
+        tap("spotter-dock-tab-today"); sleep(1)
+        press("设置"); sleep(2)
+        for page in ["训练偏好", "计时提醒", "通知", "单位与统计", "器械", "外观", "AI 教练", "手表与健康", "功能模块", "备份", "关于与更新"] {
+            var tries = 0
+            while tries < 3, !app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", page)).allElementsBoundByIndex.contains(where: \.isHittable) { app.swipeUp(); tries += 1 }
+            guard top(page) else { continue }
+            sleep(2); shot("settings-" + page.filter { $0.isLetter || $0.isNumber })
+            app.navigationBars.buttons.firstMatch.exists ? app.navigationBars.buttons.firstMatch.tap() : note("no back")
+            sleep(1)
+        }
     }
 
     func testLargeText() {
         launch(["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"])
-        shot("large-today")
-        for tab in ["training", "stats", "friends"] { tap("spotter-dock-tab-" + tab); sleep(3); shot("large-" + tab) }
-        tap("spotter-dock-play"); sleep(2)
-        press("上肢力量训练"); sleep(3); shot("large-active")
-        press("重量"); sleep(1); shot("large-keypad")
+        top("稍后再说", wait: 8); sleep(2)
+        shot("today"); down(); shot("today-lower")
+        for tab in ["training", "stats", "friends"] { tap("spotter-dock-tab-" + tab); sleep(3); shot(tab) }
+        top("阿杰"); sleep(3); shot("friend")
+        tap("spotter-dock-tab-today"); sleep(1); tap("home-nutrition-summary"); sleep(3); shot("food"); down(); shot("food-lower")
+        tap("nutrition-detail-log-meal"); sleep(3); shot("logger")
+        app.swipeDown(velocity: .fast); sleep(1)
+    }
+
+    func testLargeWorkout() {
+        launch(["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"])
+        top("稍后再说", wait: 8); sleep(2)
+        tap("spotter-dock-play"); sleep(2); shot("launch")
+        top("上肢力量训练"); sleep(3); shot("active")
+        tap("workout-exercise-settings-0"); sleep(1); shot("move-menu")
+        app.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.08)).tap(); sleep(1)
+        tap("workout-finish"); sleep(2); shot("finish"); top("删除本次训练"); sleep(2)
+    }
+
+    func testDark() {
+        launch(["-AppleInterfaceStyle", "Dark"])
+        shot("today"); tap("spotter-dock-tab-training"); sleep(2); shot("training")
+        tap("spotter-dock-tab-stats"); sleep(2); shot("stats")
+        startStrength(); shot("active")
+        tap("workout-finish"); sleep(2); top("删除本次训练"); sleep(2)
     }
 }

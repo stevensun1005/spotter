@@ -359,6 +359,7 @@ struct NativeAccountAvatarEditor: View {
         } catch {
             note = "无法读取这张照片，请选择其他照片。"
             hasError = true
+            self.selectedPhoto = nil // 允许再选同一张
         }
     }
 

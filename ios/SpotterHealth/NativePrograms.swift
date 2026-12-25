@@ -20,6 +20,8 @@ struct NativeProgramsView: View {
     @State private var message: String?
     @State private var issue: String?
     @State private var templateIssue: String?
+    /// 已经发出、还没收到结果的编排偏好。
+    @State private var sentRules: NativeProgramRules?
 
     private var service: NativeProgramService { .init(api: api, owner: owner) }
 
@@ -54,7 +56,7 @@ struct NativeProgramsView: View {
                     NativeProgramImport(save: create)
                 case .rules:
                     NativeProgramRulesEditor(value: rules.rules) { next in
-                        rules = try await service.saveRules(next, revision: rules.revision)
+                        try await storeRules(next)
                         message = "编排偏好已保存。"
                     }
                 case .edit(let record):
@@ -125,6 +127,25 @@ struct NativeProgramsView: View {
         } catch {
             templateIssue = "暂时无法读取个人模板。你可以填写自定义训练。"
         }
+    }
+
+    private func storeRules(_ next: NativeProgramRules) async throws {
+        let sent = sentRules
+        sentRules = next
+        do {
+            rules = try await service.saveRules(next, revision: rules.revision)
+        } catch let error as NativeAPIError where error.statusCode == 409 {
+            // 上次可能已经存上，只是没收到结果。也可能在别处改过。
+            let latest = try await service.load().rules
+            rules = latest
+            if latest.rules != next {
+                guard latest.rules == sent else {
+                    throw NativePlanImport.Problem("编排偏好已在别处更新。再点「保存偏好」会以这里填写的内容为准。")
+                }
+                rules = try await service.saveRules(next, revision: latest.revision)
+            }
+        }
+        sentRules = nil
     }
 
     private func create(_ program: NativeTrainingProgram) async throws {
@@ -296,6 +317,8 @@ private struct NativeTrainingProgramEditor: View {
     @State private var message: String?
     @State private var document: NativeProgramDocument?
     @State private var exporting = false
+    /// 云端的周期已在别处改过，这里的修改存不进去。
+    @State private var outdated = false
 
     init(draft: NativeTrainingProgram, record: NativeProgramRecord? = nil, rules: NativeProgramRules, store: NativeWorkoutStore?,
          templates: [NativeProgramTemplate], service: NativeProgramService, closeTitle: String = "全部周期",
@@ -324,8 +347,6 @@ private struct NativeTrainingProgramEditor: View {
                 summary
                 weekPicker
                 weekContent
-                if let issue { Text(issue).font(.footnote).foregroundStyle(SpotterPalette.danger) }
-                if let message { Label(message, systemImage: "checkmark.circle").font(.footnote).foregroundStyle(accent.tint) }
             }.padding(14)
         }
         .background(SpotterPalette.background.ignoresSafeArea()).foregroundStyle(SpotterPalette.ink)
@@ -369,6 +390,19 @@ private struct NativeTrainingProgramEditor: View {
             }
 
             if busy { ProgressView().accessibilityLabel("正在处理周期") }
+            // 放在保存按钮下面，一周训练多时也看得到。
+            if let issue { Text(issue).font(.footnote).foregroundStyle(SpotterPalette.danger) }
+            if let message { Label(message, systemImage: "checkmark.circle").font(.footnote).foregroundStyle(accent.tint) }
+            if outdated {
+                Text("云端的周期已在别处改过。").font(.footnote).foregroundStyle(SpotterPalette.muted)
+                if dirty {
+                    Button("把我的修改另存为新周期") { Task { await act { try await saveAsNew() } } }
+                        .buttonStyle(.spotterControl).disabled(busy)
+                }
+                Button("打开最新版本") {
+                    if dirty { confirm = .reload } else { Task { await act { try await reload() } } }
+                }.buttonStyle(.spotterControl).disabled(busy)
+            }
         }.frame(maxWidth: .infinity, alignment: .leading).padding(14).spotterCard()
     }
 
@@ -526,8 +560,21 @@ private struct NativeTrainingProgramEditor: View {
         }
         self.record = newest
         change(newest.program)
+        outdated = false
         didSave(newest)
         message = "已读取云端版本。"
+    }
+
+    private func saveAsNew() async throws {
+        let original = record?.id
+        let saved = try await service.save(try draft.copied(), revision: nil)
+        record = saved
+        change(saved.program)
+        outdated = false
+        // 列表里的原周期还是旧版本，读一次最新的。
+        if let newest = try? await service.load().programs.first(where: { $0.id == original }) { didSave(newest) }
+        didSave(saved)
+        message = "已另存为新的周期草稿，原来的周期没有改动。"
     }
 
     private func exportDraft() {
@@ -566,7 +613,10 @@ private struct NativeTrainingProgramEditor: View {
         message = nil
         defer { busy = false }
         do { try await action() }
-        catch { issue = error.localizedDescription }
+        catch {
+            if record != nil, (error as? NativeAPIError)?.statusCode == 409 { outdated = true }
+            issue = error.localizedDescription
+        }
     }
 
     private enum Sheet: Identifiable {
