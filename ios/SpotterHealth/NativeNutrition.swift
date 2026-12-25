@@ -1132,7 +1132,7 @@ struct NativeNutritionDetail: View {
         return LazyVStack(alignment: .leading, spacing: 16) {
             if dailyRows.isEmpty {
                 VStack(spacing: 8) {
-                    Image("NutritionLunch").renderingMode(.template)
+                    Image("NutritionLunch").renderingMode(.template).accessibilityHidden(true)
                     Text("这一天还没有记录").font(.subheadline)
                 }
                 .foregroundStyle(SpotterPalette.muted)
@@ -1163,6 +1163,7 @@ struct NativeNutritionDetail: View {
                     .frame(width: 19, height: 19).frame(width: 40, height: 40)
                     .foregroundStyle(SpotterPalette.accent)
                     .background(SpotterPalette.wash, in: RoundedRectangle(cornerRadius: 12))
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(name).font(.subheadline.weight(.bold)).fixedSize(horizontal: false, vertical: true)
                     Text(recordDetail(entry)).font(.subheadline).foregroundStyle(SpotterPalette.muted)
@@ -2414,15 +2415,20 @@ private struct NativeNutritionEditor: View {
         mealMacros.map { nutritionCalories(protein: $0.protein, carbs: $0.carbs, fat: $0.fat) }
     }
 
+    private func fail(_ message: String) {
+        error = message
+        spotterAnnounce(message)
+    }
+
     private func save() async {
-        guard let entry = entryPayload else { error = "请检查名称、数值和单位。"; return }
-        guard quickItem == nil else { error = "请先重试上方所选的最近食物，或关闭后重新打开。"; return }
+        guard let entry = entryPayload else { fail("请检查名称、数值和单位。"); return }
+        guard quickItem == nil else { fail("请先重试上方所选的最近食物，或关闭后重新打开。"); return }
         await save(entry)
     }
 
     private func save(_ entry: [String: Any], quickName: String? = nil) async {
         guard !busy else { return }
-        guard isEditing || date <= spotterDay() else { error = "未来日期不能记录饮食。"; return }
+        guard isEditing || date <= spotterDay() else { fail("未来日期不能记录饮食。"); return }
         busy = true
         error = nil
         defer { busy = false }
@@ -2439,7 +2445,7 @@ private struct NativeNutritionEditor: View {
             NotificationCenter.default.post(name: .spotterNativeNutritionUpdated, object: nil)
             dismiss()
         } catch {
-            self.error = error.localizedDescription
+            fail(error.localizedDescription)
             reloadDiaryIfChanged(error)
         }
     }

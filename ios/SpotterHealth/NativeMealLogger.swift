@@ -1873,6 +1873,7 @@ private struct NativeFoodPortionSheet: View {
         }
         .buttonStyle(.spotterPress)
         .accessibilityLabel(label)
+        .accessibilityValue(amount + " " + (portion?.name ?? "克"))
     }
 
     private var amountTitle: String {
@@ -1925,8 +1926,8 @@ private struct NativeMealBasketSheet: View {
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                             HStack(spacing: 0) {
-                                small("减少 \(item.name)", "minus") { step(item.id, -1) }
-                                small("增加 \(item.name)", "plus") { step(item.id, 1) }
+                                small("减少 \(item.name)", "minus") { step(item.id, -1) }.accessibilityValue(item.amountText)
+                                small("增加 \(item.name)", "plus") { step(item.id, 1) }.accessibilityValue(item.amountText)
                                 small("移除 \(item.name)", "trash") {
                                     let id = item.id
                                     withAnimation(motion) { items.removeAll { $0.id == id } }
@@ -2276,14 +2277,14 @@ private struct NativeCustomFoodEditor: View {
             dismiss()
         } catch {
             // 内容固定，400 只会来自还没更新、不认识这个操作的服务器。
-            self.error = (error as? NativeAPIError)?.statusCode == 400 ? "服务器还不支持删除食物，请以后再试。" : error.localizedDescription
+            fail((error as? NativeAPIError)?.statusCode == 400 ? "服务器还不支持删除食物，请以后再试。" : error.localizedDescription)
         }
     }
 
     private func save() async {
         guard !busy, !locked, !quantityOutOfRange, let facts = per100g, (1...100).contains(name.utf16.count) else { return }
         if existing.contains(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) {
-            error = "「我的食物」里已有这个名称。可以加上品牌或口味来区分。"
+            fail("「我的食物」里已有这个名称。可以加上品牌或口味来区分。")
             return
         }
         busy = true
@@ -2318,7 +2319,12 @@ private struct NativeCustomFoodEditor: View {
             if let portion { food.portions = [portion] }
             saved(food, consumedGrams, portion)
             dismiss()
-        } catch { self.error = error.localizedDescription }
+        } catch { fail(error.localizedDescription) }
+    }
+
+    private func fail(_ message: String) {
+        error = message
+        spotterAnnounce(message)
     }
 }
 
@@ -2573,13 +2579,16 @@ enum NativeLabelReader {
         // 「每份 | 每100克」两列并排时，读到的是第一列，按每份处理。
         if let first = text.range(of: "(?:每|per|pour)\\s*100", options: [.regularExpression, .caseInsensitive]),
            text[..<first.lowerBound].range(
-               of: "(?:每份|每食用份量|食用分量|per\\s+serv(?:e|ing)|par\\s+portion)(?:[^\\d]{0,28}|\\s*[(（]\\s*\\d+(?:[.,]\\d+)?\\s*(?:g|克|ml|毫升)\\s*[)）]\\s*)$",
+               of: "(?:(?:每份|每食用份量|食用分量|per\\s+serv(?:e|ing)|par\\s+portion)(?:[^\\d]{0,28}|\\s*[(（][^)）\\n]{1,24}[)）]\\s*|[ \\t]*\\d+(?:[.,]\\d+)?[ \\t]*(?:g|克|ml|毫升)[ \\t|/]*)"
+                   + "|per\\s+\\d+(?:[.,]\\d+)?\\s*(?:g|ml)\\s+serv(?:e|ing)\\s*)$",
                options: [.regularExpression, .caseInsensitive]) != nil {
             reading.per100g = false
             reading.per100ml = false
         }
         reading.servingGrams = match("[(（]\\s*" + number + "\\s*(?:g|克)\\s*[)）]")
-            ?? match("(?:serving size|portion|每份|份量)[^\\d\\n]{0,24}" + number + "\\s*(?:g|克)")
+            // 「每份 每100克」后一列的 100 不是每份重量。
+            ?? match("(?:serving size|per\\s+serv(?:e|ing)|portion|每份|份量)(?:(?!每|per(?![a-z])|pour)[^\\d\\n]){0,24}" + number + "\\s*(?:g|克)")
+            ?? match("per\\s+" + number + "\\s*g\\s+serv(?:e|ing)")
         reading.calories = match("calories[^\\d\\n]{0,8}" + number) ?? match(number + "\\s*(?:kcal|千卡|大卡)")
             ?? match(number + "\\s*(?:kj|千焦)").map { ($0 / 4.184 * 10).rounded() / 10 }
         reading.fat = match("(?:total\\s+fat|(?<!saturated\\s)(?<!trans\\s)fat|lipides|(?<!反式)(?<![饱飽]和)脂\\s*肪)[^\\d\\n]{0,18}" + number + "\\s*(?:g|克)")

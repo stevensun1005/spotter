@@ -386,6 +386,8 @@ struct NativeCoachView: View {
     @State private var showPhotoPicker = false
     @State private var camera = false
     @State private var showGuide = false
+    /// 发送前的对话行数和有没有待核对的餐食，回复到了只读新增的部分。
+    @State private var beforeRequest = (lines: 0, mealDraft: false)
     private var planMode: Bool {
         get { session.planMode }
         nonmutating set { session.planMode = newValue }
@@ -493,6 +495,10 @@ struct NativeCoachView: View {
         .environment(\.colorScheme, .dark)
         .nativeGuideLayer(.coachPanel)
         .interactiveDismissDisabled(isNutritionPhoto && session.busy)
+        .onChange(of: error) { message in
+            if let message { spotterAnnounce(message) }
+        }
+        .onChange(of: session.busy, perform: announceResult)
         .onChange(of: editingMessage) { focused in
             if focused && compact { onExpand?() }
         }
@@ -1560,7 +1566,7 @@ struct NativeCoachView: View {
             }
             return
         }
-        switch NativeCoachWeight.read(input, pending: session.weightPrompt) {
+        switch NativeCoachWeight.read(input, pending: session.weightPrompt, today: spotterDay()) {
         case .ask(let question, let pending):
             answerWeight(input, question)
             session.weightPrompt = pending
@@ -1613,6 +1619,22 @@ struct NativeCoachView: View {
             let plans = !meal && (planMode || startsPlan || revises)
             submit(plans ? .plan : .chat, fresh: plans && startsPlan)
         }
+    }
+
+    /// 旁白读出这次请求新增的回复。出错时另外读错误。
+    private func announceResult(_ busy: Bool) {
+        if busy {
+            beforeRequest = (session.lines.count, session.mealDraft != nil)
+            return
+        }
+        guard error == nil else { return }
+        var spoken = session.lines.dropFirst(beforeRequest.lines).filter { $0.role != "user" && $0.role != "local-user" }
+            .compactMap { line -> String? in
+                guard line.content.isEmpty else { return line.content }
+                return line.receipt == nil ? nil : "已记入饮食"
+            }
+        if !beforeRequest.mealDraft, session.mealDraft != nil { spoken.append("餐食估算好了，请核对后记入") }
+        spotterAnnounce(spoken.joined(separator: "。"))
     }
 
     private var latestMealReceipt: MealReceipt? {
@@ -2781,6 +2803,7 @@ private struct NativePlanQuestions: View {
     @Environment(\.spotterAccent) private var accent
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @Environment(\.spotterReduceMotion) private var reduceMotion
+    @AccessibilityFocusState private var focusesTitle: Bool
     @State private var goal: String
     @State private var venue = "gym"
     @State private var frequency = 3
@@ -2891,6 +2914,7 @@ private struct NativePlanQuestions: View {
                             VStack(alignment: .leading, spacing: 5) {
                                 Text("第 \(step + 1) 步 · \(labels[step])").font(.caption.weight(.semibold)).foregroundStyle(accent.fill)
                                 Text(titles[step]).font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                                    .accessibilityFocused($focusesTitle)
                                 Text(details[step]).font(.subheadline).foregroundStyle(CoachColors.muted)
                             }
                             Spacer(minLength: 0)
@@ -2913,6 +2937,8 @@ private struct NativePlanQuestions: View {
                 }
                 .onChange(of: step) { _ in
                     scroll.scrollTo("guide-top", anchor: .top)
+                    // 旁白的焦点留在「下一步」上，再点一下就会跳过没听到的一步。
+                    focusesTitle = true
                 }
             }
             footer

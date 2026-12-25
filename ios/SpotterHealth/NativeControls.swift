@@ -13,6 +13,12 @@ private struct SpotterScaledText: ViewModifier {
     }
 }
 
+/// 旁白读出一句结果或提示。没开旁白时什么也不做。
+@MainActor func spotterAnnounce(_ text: String) {
+    guard !text.isEmpty else { return }
+    UIAccessibility.post(notification: .announcement, argument: text)
+}
+
 extension View {
     func spotterText(_ size: CGFloat, _ weight: Font.Weight = .regular, limit: CGFloat = 1.35) -> some View {
         modifier(SpotterScaledText(size: size, weight: weight, limit: limit))

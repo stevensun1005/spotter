@@ -1524,6 +1524,7 @@ struct SpotterNativeButtonStyle: ButtonStyle {
 func tile(_ symbol: String, size: CGFloat = 40, color: Color? = nil) -> some View {
     Image(systemName: symbol).font(.system(size: size * 0.45, weight: .semibold)).frame(width: size, height: size)
         .foregroundStyle(color ?? SpotterPalette.accent).background((color ?? SpotterPalette.accent).opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
+        .accessibilityHidden(true)
 }
 
 private func nativeIconButton(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {

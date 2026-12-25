@@ -672,12 +672,17 @@ struct NativePlanEditorPanel: View {
         NativePlanDraftRecovery.save(copy, store)
     }
 
+    private func fail(_ message: String) {
+        error = message
+        spotterAnnounce(message)
+    }
+
     private func commit(thenStart: Bool = false) async {
         focusedField = nil
         // 名称已经输入、还没点「+」的动作也算在内。
         if !typedMoveName.isEmpty {
             guard moves.count < 30 else {
-                error = "一个\(kindName)最多 30 个动作。请清空「手动输入动作名称」再保存。"
+                fail("一个\(kindName)最多 30 个动作。请清空「手动输入动作名称」再保存。")
                 return
             }
             addManualMove()
@@ -688,33 +693,33 @@ struct NativePlanEditorPanel: View {
         draft.plan["video"] = .string(NativePlanImport.videoLink(in: draft.plan["video"].string))
         if let blank = moves.firstIndex(where: { $0["name"].string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
             openedMove = blank
-            error = "请填写第 \(blank + 1) 个动作的名称，或删除这个动作。"
+            fail("请填写第 \(blank + 1) 个动作的名称，或删除这个动作。")
             return
         }
         if let reviewed {
             do { try NativePlanImport.validate(draft.plan); reviewed(draft); dismiss() }
-            catch { self.error = error.localizedDescription }
+            catch { fail(error.localizedDescription) }
             return
         }
         guard let store else { return }
         guard !moves.isEmpty || !draft.plan["video"].string.isEmpty else {
-            error = "请至少添加一个动作或跟练视频。"
+            fail("请至少添加一个动作或跟练视频。")
             return
         }
         let video = draft.plan["video"].string
         guard video.isEmpty || NativePlanImport.validVideo(video) else {
-            error = "跟练视频只支持 https 开头的 B 站或 YouTube 链接。请点「更多」修改或清空。"
+            fail("跟练视频只支持 https 开头的 B 站或 YouTube 链接。请点「更多」修改或清空。")
             return
         }
         if thenStart, store.active != nil {
-            error = "已有进行中的训练。先结束或删除它，再开始新的训练。"
+            fail("已有进行中的训练。先结束或删除它，再开始新的训练。")
             return
         }
         busy = true; defer { busy = false }
         if draft.isTemplate {
             do { try await store.saveTemplate(id: draft.id, data: draft.plan, revision: draft.revision) }
             catch {
-                self.error = error.localizedDescription
+                fail(error.localizedDescription)
                 if (error as? NativeAPIError)?.statusCode == 409 || draft.revision == nil {
                     Task {
                         await store.load()
@@ -728,7 +733,7 @@ struct NativePlanEditorPanel: View {
                 return
             }
         } else if let message = await store.savePlan(id: draft.id, data: draft.plan, revision: draft.revision) {
-            error = message
+            fail(message)
             // 计划可能在别处变更过：另外读一次最新内容，不让编辑页跟着等。
             // 新计划的编号由这里生成。云端已有同一编号，说明上次其实存上了，下次保存按修改处理。
             Task {

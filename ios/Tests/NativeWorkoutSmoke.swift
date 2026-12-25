@@ -117,7 +117,22 @@ struct NativeWorkoutSmoke {
                recovered.raw["date"].string == NativeWorkoutSession.day(lastSet), "A forgotten workout is saved on the day it was done")
         var cardioDraft = forgotten
         cardioDraft.data = NativeWorkoutSession.free(cardio: .running, now: started).raw
-        expect(cardioDraft.idleSince(now: morning) == nil, "Long cardio is never treated as forgotten")
+        expect(cardioDraft.idleSince(now: morning) == nil && cardioDraft.idleSince(now: morning, needsSet: false) == nil,
+               "Long cardio is never treated as forgotten")
+        // 开练后没做就放下：计时停在开始时，结束时的提醒仍只看完成过组的训练。
+        let fresh = trial.restarting(at: started)
+        var untouched = NativeWorkoutEntry(id: id, owner: "synthetic-owner", kind: "draft",
+                                           updated: Date(timeIntervalSince1970: Double(started) / 1_000).formatted(.iso8601), data: fresh.raw)
+        expect(untouched.idleSince(now: morning) == nil && untouched.settleIdleClock(now: morning) &&
+               (untouched.session?.elapsedMilliseconds(at: morning) ?? -1) < 1_000, "A workout left before its first set does not count the hours away")
+        // 上传的草稿带着已走的时间，另一台设备只认 `elapsed`。
+        var synced = forgotten
+        synced.data["clock"] = .object(["elapsed": .number(60_000), "runningSince": .number(Double(started + 60_000))])
+        let uploaded = synced.checkpointedData(at: lastSetAt)["clock"]
+        expect(uploaded["elapsed"].number == 3_600_000 && uploaded["runningSince"].number == Double(lastSetAt) &&
+               NativeWorkoutSession(raw: synced.checkpointedData(at: lastSetAt)).elapsedMilliseconds(at: lastSetAt + 5_000) == synced.session?.elapsedMilliseconds(at: lastSetAt + 5_000),
+               "An uploaded draft holds the time trained so far")
+        expect(entry.checkpointedData(at: morning) == entry.data, "A finished workout is uploaded as it is")
         // 中途停了很久：心率只读结束前的一段。普通停顿不裁剪。
         var split = entry
         split.data["ended"] = .number(Double(started + 12 * 3_600_000))
@@ -532,7 +547,7 @@ struct NativeWorkoutSmoke {
                "A rest or a recovery next to the sets is not the exercise")
         let qualified = try pasted("哑铃卧推（上斜，20kg）4×10\n弓步蹲 左右各10次 3组\n弓步蹲 每腿10次×3组\n侧平板 每侧30秒×3组\n腿举 4×10 每侧40kg\n前平举/侧平举 3×12\n杠铃卧推（每侧20kg）4×8")
         expect(qualified.exercises.map { $0["name"].string } == ["哑铃卧推（上斜）", "弓步蹲", "弓步蹲", "侧平板", "腿举", "前平举/侧平举", "杠铃卧推"] &&
-               qualified.exercises.map { $0["cue"].string } == ["", "每侧分别做", "每侧分别做", "每侧分别做", "", "", ""] &&
+               qualified.exercises.map { $0["cue"].string } == ["", "每侧分别做", "每侧分别做", "每侧分别做", "每侧重量", "", "每侧重量"] &&
                qualified.exercises[0]["weight"].number == 20 && qualified.exercises[3]["seconds"].number == 30,
                "Other words in the bracket stay in the name, and plates per side are not one-sided work")
         let toFailure = "俯卧撑 3×力竭\n卧推 4×8 最后一组力竭\n双杠臂屈伸 3xAMRAP\n引体向上 3×做到力竭"
@@ -601,7 +616,31 @@ struct NativeWorkoutSmoke {
         }
         let ranges = try pasted("深蹲 4x8 60-80kg\n深蹲 60-80kg 4x8\n深蹲 4x8 RPE8 - 60kg\n深蹲 4x8 @8 - 60kg\n深蹲 4x8 休息 90 - 60kg\n深蹲 4x8 60kg-80kg\n深蹲 4x8 60kg 休息60-90秒")
         expect(ranges.exercises.allSatisfy { $0["name"].string == "深蹲" && $0["weight"].number == 60 }, "The lower end of a load range is used")
-        let eachHand = try pasted("哑铃卧推 每只手10kg 4x10\n哑铃卧推 单只10kg 4x10\n哑铃卧推 4x10 每只手10kg")
+        let workingLoads = try pasted("卧推 4×8 每周加2.5kg，起始60kg\n卧推 4×8 60kg 热身20kg\n卧推 4×8 热身20kg，正式60kg\n卧推 4×8 上次57.5kg 今天60kg\n卧推 4×8（热身后）60kg\n卧推（60-80kg）4×8\n卧推 60-70kg×8×4\n卧推 60kg-70kg 4×8\n卧推 RPE8 - 60kg 4×8\n卧推 @8 60kg 4×8")
+        expect(workingLoads.exercises.allSatisfy { $0["name"].string == "卧推" && $0["weight"].number == 60 && $0["sets"].number == 4 }, "The load of the working sets is used")
+        expect(workingLoads.exercises.suffix(2).allSatisfy { $0["targetRpe"].number == 8 }, "An effort before the load is kept")
+        let notLoads = try pasted("卧推 4×8 每周加2.5kg\n卧推（最大120kg）4×8\n引体向上（体重70kg）4×8\n卧推 最大120kg 4×8")
+        expect(notLoads.exercises.allSatisfy { $0["weight"].number == 0 } && notLoads.exercises[1]["name"].string == "卧推（最大120kg）", "A maximum or a step is not today's load")
+        let earlyEfforts = try pasted("深蹲 RPE8 4×8\n深蹲（RPE 8）4×8\n深蹲 4×8 60kg 8 RPE\n深蹲 RPE8-9 4×8")
+        expect(earlyEfforts.exercises.allSatisfy { $0["name"].string == "深蹲" && $0["targetRpe"].number == 8 }, "An effort is not part of the name")
+        let added = try pasted("引体向上（+10kg）4×8\n引体向上 +10kg 4×8\n（二）引体向上 4×8 10kg")
+        expect(added.exercises.allSatisfy { $0["name"].string == "引体向上" && $0["weight"].number == 10 }, "Added weight and list marks are not part of the name")
+        let plates = try pasted("腿举 每侧40kg 4×10\n腿举 4×10 单侧40kg\n腿举（每侧40kg）4×10")
+        expect(plates.exercises.allSatisfy { $0["name"].string == "腿举" && $0["cue"].string == "每侧重量" && NativeWorkoutSession.isPerSideLoad($0) }, "Plates on each side both count")
+        let plainSeconds = try pasted("深蹲 4×8 休息 90\n深蹲 4×8 休息时间：90秒\n深蹲 4×8 组间休息时间90秒\n深蹲 4×8 休息大约90秒\n深蹲 4×8 组间歇息90秒")
+        expect(plainSeconds.exercises.allSatisfy { $0["restSeconds"].number == 90 }, "Rest is read with or without its unit")
+        let notMoves = "推日\n第1周：4×8\n备注：卧推 4×8 不要锁死\n深蹲 4×8"
+        expect(NativePlanImport.unreadLines(notMoves) == ["第1周：4×8", "备注：卧推 4×8 不要锁死"] && (try? pasted(notMoves))?.title == "推日", "A week or a note is not an exercise")
+        let stacked = try pasted("胸腿日\n1. **杠铃深蹲**\n- 目标肌群：股四头肌\n- 组数：4组 × 8次\n- 休息：90秒\n2. **卧推**\n- 4×10 60kg\nA1. 高位下拉\n组数：3组×12次")
+        expect(stacked.title == "胸腿日" && stacked.exercises.map { $0["name"].string } == ["杠铃深蹲", "卧推", "A1 高位下拉"] &&
+               stacked.exercises[0]["restSeconds"].number == 90 && stacked.exercises[1]["weight"].number == 60, "A name above its sets is one exercise")
+        let halfMinutes = try pasted("平板支撑 3×1-1.5分钟\n平板支撑 3×60秒 休息时间90秒")
+        expect(halfMinutes.exercises.allSatisfy { $0["seconds"].number == 60 } && halfMinutes.exercises[1]["restSeconds"].number == 90, "Half minutes of a hold are read")
+        let workingSets = try pasted("| 动作（中文） | 英文名称 | 热身组数 | 正式组数 | 次数 |\n|-|-|-|-|-|\n| 1. 卧推 | Bench Press | 2 | 4 | 6 |\n| 1.5倍宽握卧推 | Wide Bench | 2 | 4 | 6 |")
+        expect(workingSets.exercises.map { $0["name"].string } == ["卧推", "1.5倍宽握卧推"] && workingSets.exercises.allSatisfy { $0["sets"].number == 4 && $0["reps"].number == 6 }, "The movement and its working sets are used")
+        let boxes = try pasted("[ ] 深蹲 4x8 60kg\n[x] 卧推 4x8 50kg")
+        expect(boxes.exercises.map { $0["name"].string } == ["深蹲", "卧推"], "A list that starts with a check box is not JSON")
+        let eachHand = try pasted("哑铃卧推 每只手10kg 4x10\n哑铃卧推 单只10kg 4x10\n哑铃卧推 4x10 每只手10kg\n哑铃卧推 10kg单只 4x10\n哑铃卧推 10kg每只手 4x10\n哑铃卧推（10kg/手）4x10\n哑铃卧推 10-12kg/手 4x10")
         expect(eachHand.exercises.allSatisfy { $0["name"].string == "哑铃卧推" && $0["weight"].number == 10 && NativeWorkoutSession.isPerSideLoad($0) }, "One hand can be written in several ways")
         let eachLeg = try pasted("Lunge 3x10 each leg\nPallof press 3x12 per side\nSide plank 3x30s (each side)\nBench 3x8 60 per side\nBench 3x8 60kg per side")
         expect(eachLeg.exercises.map { $0["cue"].string == "每侧分别做" } == [true, true, true, false, false], "English sides stay in the note, plates per side do not")

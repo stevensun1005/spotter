@@ -55,7 +55,7 @@ struct NativeWatchWorkoutSnapshot: Codable, Equatable, Sendable {
         let name: String
         let unit: String
         let isTimed: Bool
-        let sets: [Set]
+        var sets: [Set]
         var block: String? = nil
         var tempo: String? = nil
         var allowsSeparateSides: Bool? = nil
@@ -75,9 +75,18 @@ struct NativeWatchWorkoutSnapshot: Codable, Equatable, Sendable {
     let restElapsedDeadlineMilliseconds: Int?
     let restLabel: String?
     let next: Position?
-    let exercises: [Exercise]
+    var exercises: [Exercise]
     var activeSetTimer: TimedSet? = nil
     var timeBasedFinish: Bool? = nil
+
+    /// 去掉只供参考的「上次」，用来比较训练进度有没有变。
+    var withoutPrevious: Self {
+        var copy = self
+        for move in copy.exercises.indices {
+            for row in copy.exercises[move].sets.indices { copy.exercises[move].sets[row].previous = nil }
+        }
+        return copy
+    }
 
     func setRemainingSeconds(at now: Date = .now) -> Int? {
         activeSetTimer.map { max(0, $0.elapsedDeadlineMilliseconds - elapsed(at: now) + 999) / 1_000 }

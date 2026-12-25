@@ -178,6 +178,7 @@ struct NativeProductHelpSmoke {
             ("今天中午吃了牛肉面", true), ("今天吃了两个包子", true), ("昨晚吃了烧烤", true), ("早餐是两个鸡蛋", true),
             ("午餐吃了牛肉面，之后喝了杯咖啡", true), ("吃了饭团", true), ("晚饭吃了饭和排骨", true),
             ("刚吃了早饭，两个包子一杯豆浆", true), ("吃了晚饭 牛肉面一碗", true), ("刚吃了早饭，包子两个，豆浆一杯", true),
+            ("今天中午在食堂吃了面", true), ("夜宵吃了烧烤", true), ("和朋友吃了火锅", true), ("晚上回家吃了一碗面", true), ("记一下夜宵：烧烤", false),
         ] {
             precondition(NativeCoachPlanRequest.reportsMeal(note, answeringPlan: answering), "Expected a meal report for \(note)")
         }
@@ -185,7 +186,7 @@ struct NativeProductHelpSmoke {
                      "三天，吃完晚饭之后", "晚饭吃完再练，每周三天", "不要给我写饮食计划，帮我制定下周的训练计划", "三天，家里有哑铃",
                      "吃了晚饭再去健身房", "晚上吃了饭才有时间", "刚吃了饭，一小时后可以",
                      "今天吃了什么", "午餐吃了多少合适", "晚饭是练完再吃", "一周三天，早餐是固定时间", "晚餐是七点", "午餐是12点", "早餐是在公司吃",
-                     "刚吃了饭，两个半小时后可以", "吃了晚饭，可以做五个动作", "吃了饭，有两只哑铃"] {
+                     "刚吃了饭，两个半小时后可以", "在减脂期间吃了很多鸡胸肉", "在网上看到有人只吃了鸡胸肉", "和以前一样吃了很多", "吃了晚饭，可以做五个动作", "吃了饭，有两只哑铃"] {
             precondition(!NativeCoachPlanRequest.reportsMeal(note, answeringPlan: !NativeCoachPlanRequest.matches(note)), "Expected a plan message for \(note)")
         }
         for (note, earlier, days) in [("帮我排一个四周的增肌计划", nil, 28), ("每周三天，下周一开始", 28, 28), ("给我安排下周训练", nil, 14),
@@ -201,7 +202,8 @@ struct NativeProductHelpSmoke {
                      "训练后喝了一杯蛋白粉，吃了根香蕉", "晚饭有点晚，喝了一杯蛋白粉", "早餐吃过了，记一杯蛋白粉", "drank 记一下 WHEY",
                      "今天的蛋白粉喝完了", "喝了别人送的蛋白粉一杯", "喝了一杯蛋白粉，深蹲做了五个",
                      "每天一杯蛋白粉，今天也喝了", "喝了一杯蛋白粉，上周买的", "喝了一杯以前买的蛋白粉", "练完喝了蛋白粉，不对，是两杯", "这个周末喝了一杯蛋白粉",
-                     "没吃什么，喝了一杯蛋白粉"] {
+                     "没吃什么，喝了一杯蛋白粉", "最近没怎么练，今天喝了一杯蛋白粉", "训练以前喝了一杯蛋白粉", "像平时一样喝了一杯蛋白粉", "没什么胃口，喝了一杯蛋白粉",
+                     "刚练完没多久，喝了一杯蛋白粉", "最近每天喝了一杯蛋白粉，今天也喝了一杯"] {
             precondition(NativeCoachDrinkRequest.matches(note, mealLogging: true), "Expected a saved shake for \(note)")
         }
         for note in ["喝了一杯蛋白粉和两个鸡蛋", "早上吃了两个鸡蛋，喝了一杯蛋白粉", "记录午餐：鸡胸肉沙拉和一杯蛋白粉", "吃了饭团，喝了一杯蛋白粉",
@@ -209,7 +211,8 @@ struct NativeProductHelpSmoke {
                      "蛋白粉怎么喝？", "没喝蛋白粉", "喝了一杯牛奶", "把蛋白粉加入仓库",
                      "蛋白粉喝完了，要买新的", "不想记蛋白粉", "蛋白粉先不记", "查看蛋白粉记录", "取消蛋白粉记录", "撤销刚才记的蛋白粉",
                      "刚才的蛋白粉记错了，是两勺", "喝了一杯蛋白粉和香蕉", "记午餐：蛋白粉一杯、鸡蛋两个",
-                     "这周喝了三次蛋白粉", "这周每天都喝了蛋白粉", "每次练完都喝了蛋白粉", "我以前喝了很多蛋白粉", "刚才记录的蛋白粉不对", "喝了蛋白粉，晚上吃什么"] {
+                     "这周喝了三次蛋白粉", "这周每天都喝了蛋白粉", "每次练完都喝了蛋白粉", "我以前喝了很多蛋白粉", "刚才记录的蛋白粉不对", "喝了蛋白粉，晚上吃什么",
+                     "喝了半年蛋白粉没什么效果", "喝了蛋白粉没什么用", "最近每天喝了一杯蛋白粉"] {
             precondition(!NativeCoachDrinkRequest.matches(note, mealLogging: true), "Expected no saved shake for \(note)")
         }
         precondition(NativeCoachDrinkRequest.matches("喝了一杯蛋白粉和两个鸡蛋", mealLogging: false), "Without meal logging the shake is still saved")
@@ -242,6 +245,34 @@ struct NativeProductHelpSmoke {
             ("电子秤显示72.4", asked, 72.4, nil), ("秤显示72.4", asked, 72.4, nil), ("应该是72.4", asked, 72.4, nil), ("i'm 72.4kg", asked, 72.4, nil), ("i am 160 lb", asked, 72.57, nil),
         ] as [(String, Weight.Pending?, Double, Int?)] {
             precondition(Weight.read(note, pending: pending) == .record(kg: kg, date: nil, dayOffset: offset), "Expected \(kg) kg for \(note), got \(Weight.read(note, pending: pending))")
+        }
+        // 今天是 2026-12-25，周五。
+        for (note, pending, kg, date) in [
+            ("记上周三的体重72.1kg", nil, 72.1, "2026-12-16"), ("记体重72.1kg，周三称的", nil, 72.1, "2026-12-23"), ("24号称的80.5kg，记体重", nil, 80.5, "2026-12-24"),
+            ("记30号的体重80kg", nil, 80, "2026-11-30"), ("记体重 12月24日 72.1kg", nil, 72.1, "2026-12-24"), ("记体重 12 月 24 日 72.1kg", nil, 72.1, "2026-12-24"),
+            ("记二十四号的体重80kg", nil, 80, "2026-12-24"), ("记去年12月24日体重72kg", nil, 72, "2025-12-24"), ("记2025年12月24日的体重72kg", nil, 72, "2025-12-24"),
+            ("上周三 80.5kg", Weight.Pending(dateRequired: true), 80.5, "2026-12-16"), ("24号 80.5", asked, 80.5, "2026-12-24"),
+            ("记体重80kg，周三练腿", nil, 80, nil), ("记体重72.1kg 周三练腿", nil, 72.1, nil), ("记体重80kg，比上周三轻了", nil, 80, nil),
+        ] as [(String, Weight.Pending?, Double, String?)] {
+            let reply = Weight.read(note, pending: pending, today: "2026-12-25")
+            precondition(reply == .record(kg: kg, date: date, dayOffset: nil), "Expected \(kg) kg on \(date ?? "today") for \(note), got \(reply)")
+        }
+        guard case .record(_, let newYear, _) = Weight.read("记12月31日体重72kg", today: "2027-01-05") else { preconditionFailure("A day without its year is placed") }
+        precondition(newYear == "2026-12-31", "Early in January 12月31日 is the one just past")
+        for note in ["上周三", "上周三称的"] {
+            guard case .ask(_, let day) = Weight.read(note, pending: Weight.Pending(dateRequired: true), today: "2026-12-25") else { preconditionFailure("Only the amount is missing") }
+            precondition(day == Weight.Pending(date: "2026-12-16", assumeKg: true), "The day is kept for the next answer: \(note)")
+        }
+        guard case .ask(_, let morning) = Weight.read("前天早上", pending: Weight.Pending(dateRequired: true)) else { preconditionFailure("A day alone answers the question") }
+        precondition(morning == Weight.Pending(dayOffset: -2, assumeKg: true))
+        for note in ["记上周的体重80kg", "记上上周三的体重72kg", "记下周三的体重80kg", "记一下20号和21号的体重80kg", "记周一和周二的体重80kg", "记三十一号的体重80kg"] {
+            guard case .ask(_, let day) = Weight.read(note, today: "2026-12-25") else { preconditionFailure("Expected a question about the day for \(note)") }
+            precondition(day.dateRequired, "No day is guessed for \(note)")
+        }
+        for (note, offset) in [("记体重72.4kg 昨晚睡觉前", -1), ("记体重 72.4kg 昨天跑步后", -1), ("孩子3岁了，记体重72.4kg", nil), ("老公今天10点回家，记体重72.4kg", nil)] as [(String, Int?)] {
+            let reply = Weight.read(note, today: "2026-12-25")
+            if let offset { precondition(reply == .record(kg: 72.4, date: nil, dayOffset: offset), "Expected yesterday for \(note), got \(reply)") }
+            else if case .cancel = reply { preconditionFailure("A number beside a family member is not a weight: \(note)") }
         }
         precondition(Weight.read("80.5kg", pending: Weight.Pending(dayOffset: -1)) == .record(kg: 80.5, date: nil, dayOffset: -1), "The day said earlier is kept")
         precondition(Weight.read("记一下 2026-11-23 体重 80.5kg") == .record(kg: 80.5, date: "2026-11-23", dayOffset: nil))

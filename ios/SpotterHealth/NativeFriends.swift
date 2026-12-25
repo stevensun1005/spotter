@@ -1088,6 +1088,7 @@ struct NativeFriends: View {
 
     private func closeDialog() { dialog = nil; notice = nil; error = false }
     private func report(_ text: String, failure: Bool = false) {
+        spotterAnnounce(text)
         withAnimation(motion) {
             notice = text
             error = failure
@@ -1444,6 +1445,7 @@ struct SecondaryBuddyAppointments: View {
     }
 
     private func report(_ message: String, failure: Bool = false) {
+        spotterAnnounce(message)
         withAnimation(motion) {
             notice = message
             failed = failure

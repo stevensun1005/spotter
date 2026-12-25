@@ -518,7 +518,7 @@ struct NativeSpotterStats: View {
         SecondaryMusclePanel(entries: current.entries, subjectFigure: store.anatomyVariant(for: selection.audience.subject),
                              personalMuscles: store.personalMuscles(for: selection.audience.subject))
             .id(selection.audience.subject)
-        SecondaryPerformance(entries: current.entries, compared: former?.entries, metric: $performanceMetric) { selectedWorkout = $0 }
+        SecondaryPerformance(request: statistics.request, entries: current.entries, compared: former?.entries, metric: $performanceMetric) { selectedWorkout = $0 }
     }
 
     private var periodChoice: Binding<Period> {
@@ -1065,6 +1065,7 @@ private struct SecondaryActivityCalendar: View {
 }
 
 private struct SecondaryPerformance: View {
+    let request: SecondaryStatistics.Request
     let entries: [NativeWorkoutEntry]
     let compared: [NativeWorkoutEntry]?
     @Binding var metric: Metric
@@ -1082,10 +1083,34 @@ private struct SecondaryPerformance: View {
         let entry: NativeWorkoutEntry
     }
 
+    private struct Key: Equatable {
+        let request: SecondaryStatistics.Request
+        let metric: Metric
+        let formula: String
+    }
+    private final class Ranking {
+        var key: Key?
+        var current: [Result] = []
+        var prior: [String: Result]?
+    }
+    @State private var saved = Ranking()
+
+    /// 一年几百次训练算一遍要几十毫秒。统计、指标和 1RM 公式都没变时用上次算好的。
+    private func ranking() -> Ranking {
+        let key = Key(request: request, metric: metric, formula: oneRepMax)
+        if saved.key != key {
+            let linked = linkedIDs
+            saved.prior = compared.map { results($0, linked: linked) }
+            saved.current = results(entries, linked: linked).values.sorted { $0.value > $1.value }
+            saved.key = key
+        }
+        return saved
+    }
+
     var body: some View {
-        let linked = linkedIDs
-        let prior = compared.map { results($0, linked: linked) }
-        let current = results(entries, linked: linked).values.sorted { $0.value > $1.value }
+        let lifts = ranking()
+        let prior = lifts.prior
+        let current = lifts.current
         let gain = mostImproved(current, compared: prior)
         return VStack(alignment: .leading, spacing: 10) {
             Text("动作表现").font(.headline)

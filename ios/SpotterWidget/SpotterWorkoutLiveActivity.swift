@@ -171,7 +171,8 @@ struct SpotterWorkoutLiveActivity: Widget {
         Group {
             if let start = state.elapsedStartedAt, state.isRunning {
                 Text(timerInterval: start...start.addingTimeInterval(86_400), countsDown: false, showsHours: true)
-                    .accessibilityLabel("训练用时")
+                    // 标签会盖掉正在走的时间，旁白就读不出用了多久。
+                    .accessibilityHint("训练用时")
             } else if let seconds = state.elapsedSeconds {
                 Text(duration(seconds))
                     .accessibilityLabel("训练用时 \(seconds) 秒，已暂停")
@@ -199,7 +200,6 @@ struct SpotterWorkoutLiveActivity: Widget {
     @ViewBuilder private func restCountdown(_ state: SpotterTrainingActivityAttributes.ContentState) -> some View {
         if let end = state.visibleRest() {
             Text(timerInterval: end.addingTimeInterval(-600)...end, countsDown: true, showsHours: false)
-                .accessibilityLabel("休息倒计时")
         } else if let seconds = state.pausedRestSeconds {
             Text(duration(seconds)).accessibilityLabel("休息剩余 \(seconds) 秒")
         }

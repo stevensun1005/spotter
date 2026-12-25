@@ -116,6 +116,7 @@ struct NativeActiveWorkoutView: View {
     @State private var undoneSet: NativeWorkoutSession.SetPosition?
     @State private var setToReveal: NativeWorkoutSession.SetPosition?
     @State private var setFeedback = UIImpactFeedbackGenerator(style: .light)
+    @AccessibilityFocusState private var readsKeypad: Bool
 
     private var needsIdleTimer: Bool {
         keepAwake && phase == .active && store.active?.session?.isRunning == true
@@ -160,7 +161,15 @@ struct NativeActiveWorkoutView: View {
         }
         .onAppear { updateIdleTimer(needsIdleTimer) }
         .onChange(of: needsIdleTimer) { enabled in updateIdleTimer(enabled) }
-        .onDisappear { updateIdleTimer(false) }
+        // 数字键盘打开时收起右下角的星星，不然它盖住「向下填」。
+        .onChange(of: edit != nil) { open in NotificationCenter.default.post(name: .spotterWorkoutKeypad, object: open) }
+        .onChange(of: store.errorMessage) { message in
+            if let message { spotterAnnounce(message) }
+        }
+        .onDisappear {
+            updateIdleTimer(false)
+            NotificationCenter.default.post(name: .spotterWorkoutKeypad, object: false)
+        }
         .alert(workoutPrompt?.kind.title ?? "", isPresented: Binding(
             get: { workoutPrompt != nil },
             set: { if !$0 { workoutPrompt = nil } }
@@ -641,7 +650,7 @@ struct NativeActiveWorkoutView: View {
                                              next: NativeWorkoutSession.SetPosition?, resting: Bool) -> some View {
         if resting {
             NativeFocusedWorkoutRestView(session: session, next: showNext ? next : nil,
-                                         onAdjust: { change in store.mutate { $0.adjustRest(by: change) } },
+                                         onAdjust: adjustRest,
                                          onTick: observeRestTime)
                 .onDisappear { lastRestRemaining = nil }
         } else if let position {
@@ -751,10 +760,16 @@ struct NativeActiveWorkoutView: View {
 
     private func observeRestTime(_ remaining: Int) {
         if (lastRestRemaining ?? 0) > 0, remaining == 0, phase == .active {
+            spotterAnnounce("休息结束，可以开始下一组")
             if restSound { AudioServicesPlaySystemSound(1057) }
             if restHaptics { UINotificationFeedbackGenerator().notificationOccurred(.success) }
         }
         lastRestRemaining = remaining
+    }
+
+    private func adjustRest(by seconds: Int) {
+        store.mutate { $0.adjustRest(by: seconds) }
+        if let left = store.active?.session?.restStatus()?.remainingSeconds, left > 0 { spotterAnnounce("休息剩余 \(left) 秒") }
     }
 
     private func restSummary(_ rest: NativeWorkoutSession.RestStatus) -> some View {
@@ -774,11 +789,11 @@ struct NativeActiveWorkoutView: View {
 
     private func restControls(_ rest: NativeWorkoutSession.RestStatus) -> some View {
         HStack(spacing: 4) {
-            restButton("−15 秒") { store.mutate { $0.adjustRest(by: -15) } }
+            restButton("−15 秒") { adjustRest(by: -15) }
                 .disabled(rest.remainingSeconds == 0)
                 .accessibilityLabel("减少休息 15 秒")
                 .accessibilityIdentifier("workout-rest-less")
-            restButton("+15 秒") { store.mutate { $0.adjustRest(by: 15) } }
+            restButton("+15 秒") { adjustRest(by: 15) }
                 .disabled(rest.remainingSeconds >= NativeWorkoutSession.maximumRestSeconds)
                 .accessibilityLabel("增加休息 15 秒")
                 .accessibilityIdentifier("workout-rest-more")
@@ -1016,6 +1031,9 @@ struct NativeActiveWorkoutView: View {
                         .accessibilityValue("剩余 \(remaining) 秒")
                         .accessibilityAddTraits(.updatesFrequently)
                         .accessibilityIdentifier("workout-set-timer-countdown-\(id)")
+                        .onChange(of: remaining) { left in
+                            if left == 0 { spotterAnnounce("计时结束，可以完成这一组") }
+                        }
                     }
                     Spacer(minLength: 0)
                     Button { store.cancelSetCountdown(at: position) } label: { Image(systemName: "xmark") }
@@ -1078,6 +1096,7 @@ struct NativeActiveWorkoutView: View {
                 .background(edit == target ? accent.selection : done ? SpotterPalette.wash.opacity(0.4) : SpotterPalette.card, in: RoundedRectangle(cornerRadius: 10))
                 .overlay(RoundedRectangle(cornerRadius: 10).stroke(edit == target ? accent.tint : SpotterPalette.line, lineWidth: edit == target ? 2 : 1))
         }.buttonStyle(.spotterPress).accessibilityLabel("第\(target.row + 1)组\(label) \(value.formatted())")
+            .accessibilityAddTraits(edit == target ? .isSelected : [])
     }
 
     private func actionBar(_ session: NativeWorkoutSession) -> some View {
@@ -1136,6 +1155,12 @@ struct NativeActiveWorkoutView: View {
             : value.formatted(.number.grouping(.never).precision(.fractionLength(0...2)).locale(Locale(identifier: "en_US_POSIX")))
         pristine = true
         openedMove = target.move
+        // 旁白的焦点跟到键盘上方的读数，不然键盘在屏幕另一头，听不出已经打开。
+        guard UIAccessibility.isVoiceOverRunning else { return }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(350))
+            readsKeypad = true
+        }
     }
     private func nextSet(_ session: NativeWorkoutSession) -> NativeSetTarget? {
         let reopened = undoneSet.flatMap { position in
@@ -1212,6 +1237,7 @@ struct NativeActiveWorkoutView: View {
                 }
                 .accessibilityElement(children: .combine)
                 .accessibilityAddTraits(.updatesFrequently)
+                .accessibilityFocused($readsKeypad)
                 Spacer()
                 Button("完成") { edit = nil }.spotterText(14, .bold).padding(7)
             }
@@ -1239,7 +1265,11 @@ struct NativeActiveWorkoutView: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
     private func press(_ digit: String, target: NativeSetTarget) {
-        guard let text = NativeSetNumberText.pressing(digit, text: editText, pristine: pristine, field: target.key) else { return }
+        let accepted = NativeSetNumberText.pressing(digit, text: editText, pristine: pristine, field: target.key)
+        // 每按一下都读出现在的数字。没接受的数字读原来的，漏按和多按都听得出来。
+        let shown = accepted ?? editText
+        spotterAnnounce(shown.isEmpty ? (target.key == "rpe" ? "未填" : "0") : shown)
+        guard let text = accepted else { return }
         editText = text; pristine = false
         if target.key == "rpe" && text.isEmpty { store.clearEffort(move: target.move, row: target.row); return }
         guard let value = text.isEmpty ? 0 : NativeSetNumberText.number(in: text) else { return }
@@ -1301,8 +1331,8 @@ private struct NativeWorkoutSettingsPanel: View {
         let strength = store.active?.session?.cardioActivity == nil
         return Form {
             if strength { Section {
-                HStack { Text("本次默认休息（秒）"); Spacer(); TextField("秒", value: $rest, format: .number).multilineTextAlignment(.trailing).keyboardType(.numberPad).frame(width: 70) }
-                HStack { Text("实际时长（分钟）"); Spacer(); TextField("使用计时", value: $minutes, format: .number).multilineTextAlignment(.trailing).keyboardType(.numberPad).frame(width: 70) }
+                HStack { Text("本次默认休息（秒）"); Spacer(); TextField("秒", value: $rest, format: .number).accessibilityLabel("本次默认休息，秒").multilineTextAlignment(.trailing).keyboardType(.numberPad).frame(width: 70) }
+                HStack { Text("实际时长（分钟）"); Spacer(); TextField("使用计时", value: $minutes, format: .number).accessibilityLabel("实际时长，分钟").multilineTextAlignment(.trailing).keyboardType(.numberPad).frame(width: 70) }
                 Text("时长填 0 时使用训练计时。").font(.footnote).foregroundStyle(SpotterPalette.muted)
             } }
             NavigationLink {
@@ -1662,7 +1692,8 @@ private struct NativeWorkoutCardioFields: View {
                     session.raw["cardio"] = .object(cardio)
                 }
             }), format: .number.precision(.fractionLength(0...2)))
-                .keyboardType(.decimalPad).padding(10).background(SpotterPalette.background, in: RoundedRectangle(cornerRadius: 9))
+                .keyboardType(.decimalPad).accessibilityLabel(label)
+                .padding(10).background(SpotterPalette.background, in: RoundedRectangle(cornerRadius: 9))
         }
     }
 }

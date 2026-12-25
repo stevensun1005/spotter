@@ -761,6 +761,8 @@ private struct NativeSignIn: View {
                     .foregroundStyle(SpotterPalette.danger)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityIdentifier("spotter-login-error")
+                    .onAppear { spotterAnnounce(error) }
+                    .onChange(of: error) { spotterAnnounce($0) }
             }
             if let notice = account.notice {
                 Text(notice).font(.footnote).foregroundStyle(SpotterPalette.muted)
@@ -1137,8 +1139,8 @@ private struct NativeSpotterTabs: View {
             do {
                 try await Task.sleep(for: .milliseconds(250))
                 refreshWidget()
-                // 计划载入或变化后，手表上的可选训练一起更新。
-                updateWatchTrainingCatalog()
+                // 计划载入或变化后，手表上的可选训练一起更新。训练中补读到更早的记录时，「上次」也要重发。
+                if workouts.active != nil { updateWatchWorkout() } else { updateWatchTrainingCatalog() }
             } catch {}
         }
         .onChange(of: workouts.active) { _ in refreshWidget() }
@@ -1174,6 +1176,7 @@ private struct NativeSpotterTabs: View {
             refreshLiveActivity()
         }
         .onChange(of: workouts.activeSetCountdown) { _ in updateWatchWorkout() }
+        .onChange(of: workouts.watchHistoryRevision) { _ in updateWatchWorkout() }
         .task { updateWatchWorkout() }
         .onReceive(liveHeartRateUpdates) { _ in refreshLiveActivity() }
         .onChange(of: showsTrainingLiveActivity) { _ in refreshLiveActivity() }
@@ -2251,16 +2254,26 @@ private struct NativeFloatingDock: View {
     }
 }
 
-/// 键盘弹出时收起教练按钮：表单里正在填的数字靠右，按钮会盖住它，也容易误点。
+extension Notification.Name {
+    /// 训练页自己画的数字键盘打开或收起，`object` 是布尔值。
+    static let spotterWorkoutKeypad = Notification.Name("spotter.workout.keypad")
+}
+
+/// 键盘弹出时收起教练按钮：表单里正在填的数字靠右，按钮会盖住它，也容易误点。训练页的数字键盘不会发系统通知，单独告诉它。
 @MainActor
 private struct NativeCoachButtonPlace<Content: View>: View {
     let shown: Bool
     @ViewBuilder let content: () -> Content
     @State private var typing = false
+    @State private var workoutKeypad = false
 
     var body: some View {
         Color.clear
-            .overlay(alignment: .bottomTrailing) { if shown && !typing { content() } }
+            .overlay(alignment: .bottomTrailing) { if shown && !typing && !workoutKeypad { content() } }
+            .onReceive(NotificationCenter.default.publisher(for: .spotterWorkoutKeypad)) { note in
+                let open = (note.object as? Bool) == true
+                if workoutKeypad != open { workoutKeypad = open }
+            }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { note in
                 // 接了实体键盘时只有一条快捷栏，不用收起。
                 let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect

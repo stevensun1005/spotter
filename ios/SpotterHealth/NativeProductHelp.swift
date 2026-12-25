@@ -270,12 +270,12 @@ enum NativeCoachPlanRequest {
     static func reportsMeal(_ message: String, answeringPlan: Bool) -> Bool {
         let note = message.precomposedStringWithCompatibilityMapping.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !has(note, #"[?]|吗[。!]*$|如果|假设|比如|例如|怎么|如何|还没|已经记|(?:不用|不要|不想|先不|暂不|别)(?:再|帮我)?记|(?:打算|准备|计划|考虑|想)要?[吃喝]"#) else { return false }
-        if has(note, "饮食|餐食|[早午晚][餐饭]|加餐|[吃喝][了的]"),
-           has(note, #"(?:^|[,，。;!\n]\s*|帮我|替我|给我|请|麻烦你?)\s*(?:补记|记(?:录|下|上|入|进|到|一下|餐|(?:今天|昨天|刚才)?的?(?:饮食|[早午晚][餐饭]|加餐)))"#) { return true }
+        if has(note, "饮食|餐食|[早午晚中][餐饭]|加餐|夜宵|宵夜|下午茶|[吃喝][了的]"),
+           has(note, #"(?:^|[,，。;!\n]\s*|帮我|替我|给我|请|麻烦你?)\s*(?:补记|记(?:录|下|上|入|进|到|一下|餐|(?:今天|昨天|刚才)?的?(?:饮食|[早午晚中][餐饭]|加餐|夜宵|宵夜|下午茶)))"#) { return true }
         // 「吃了晚饭再去健身房」「吃了饭才有时间」没说吃的是什么，是在回答什么时候练。
         return answeringPlan
             && !has(note, #"[练周]|(?<![今昨前])天|健身房|[吃喝]了(?:什么|多少)|吃了[^,。]{0,4}药|[吃喝]了(?:个|顿|点)?(?:[早中午晚]?饭|[早午晚]餐)(?![团盒肉奶饼包剩]|\s*[和加跟配与、:]|[,\s]*\p{Han}{0,8}?[一二两三四五六七八九十半\d]+\s*(?:个(?!半?小时|动作|月|星期|礼拜|人|哑铃|壶铃)|碗|杯|盘|份(?!计划|方案)|片|根|块|只(?!哑铃|壶铃)|笼|屉))"#)
-            && has(note, #"^(?:我|自己|刚才|刚刚|刚|今天|昨天|前天|今早|昨晚|早上|中午|下午|晚上|[早午晚][餐饭]|加餐|[的,\s])*(?:[吃喝]了|(?<=[餐饭])(?:是|:)(?!\s*(?:在|不|最|必须|家里|[\d一二两三四五六七八九十]{1,3}\s*[点:])))"#)
+            && has(note, #"^(?:我|自己|刚才|刚刚|刚|今天|昨天|前天|今早|昨晚|早上|中午|下午|晚上|[早午晚中][餐饭]|加餐|夜宵|宵夜|下午茶|(?:在(?![^,。;吃喝]{0,7}(?:期|之前|以前|时候|那天|网上|视频|看|听))|[和跟](?![^,。;吃喝]{0,7}(?:以前|之前|往常|平时|一样|说|聊|吵|学))|去(?!年)|回到?(?=家|公司|学校|宿舍|酒店))[^,。;吃喝前]{1,7}(?=去|[吃喝]了)|[的,\s])*(?:[吃喝]了|(?<=[餐饭])(?:是|:)(?!\s*(?:在|不|最|必须|家里|[\d一二两三四五六七八九十]{1,3}\s*[点:])))"#)
     }
 
     /// 说了几周或下周时放宽草稿的日期范围。「周一周三周五」和「每两周」不算几周。
@@ -333,12 +333,15 @@ enum NativeCoachDrinkRequest {
         // 认不出是整餐的句子仍按这一杯记，不然服务器不记，这一杯也丢了。
         if mealLogging, has(command, otherFood + "|" + foodAfter),
            has(command, reported) || NativeCoachPlanRequest.reportsMeal(command, answeringPlan: false) { return false }
-        let noLogging = "[？?]|要不要|是否|怎么|如何|在哪|几杯|多少|(?<!没[吃喝练做])什么(?![都也])|为啥|多久|哪[个款种]|是不是|可以吗|好吗|吗[。！!]?$|不想喝|没喝|不喝|别记|不要记|不用记|已经记|喝过了吗|仓库|入库"
-        // 撤销、改正、不记，说平时或这周喝了几次，或整罐用完了，都不是又喝了一杯。
-        let notADrink = "(?:每[天次周晚]|天天|平时|一直|以前|经常|总是)[^,。;]{0,10}喝了|[这本]个?(?:周|星期|礼拜|月)(?![一二三四五六日天末])[^,。;]{0,8}喝了[^,。;]{0,2}[二两三四五六七八九十几\\d]+\\s*[次回杯]"
-            + "|记[^,。;]{0,12}(?:不对|是错的|有误)|撤销|撤回|取消|删|去掉|查看|记(?:错|重复)|改成|改为|不(?:想|要|用|必)?(?:再)?记|会不会|能不能|该不该|有没有|喝完了?[^,。;]{0,4}[桶罐袋]"
+        let noLogging = "[？?]|要不要|是否|(?<![没不])怎么|如何|在哪|几杯|多少|(?<!没[吃喝练做有]?)什么(?![都也])|没有?什么(?:用|效|作用|变化|区别|好处|帮助|意义)|为啥|(?<!没过?)多久|哪[个款种]|是不是|可以吗|好吗|吗[。！!]?$|不想喝|没喝|不喝|别记|不要记|不用记|已经记|喝过了吗|仓库|入库"
+        // 说平时或这周喝了几次、撤销、改正、不记，或整罐用完了，都不是又喝了一杯。
+        let habit = "(?:每[天次周晚]|天天|(?<![像比跟和同按照])平时|一直(?!到)|(?:(?<![^,。;\\s我])|(?<=很久|好久|很早|不过|但是))以前|经常|总是)(?!一样)[^,。;]{0,10}喝了|[这本]个?(?:周|星期|礼拜|月)(?![一二三四五六日天末])[^,。;]{0,8}喝了[^,。;]{0,2}[二两三四五六七八九十几\\d]+\\s*[次回杯]"
+        let notADrink = "记[^,。;]{0,12}(?:不对|是错的|有误)|撤销|撤回|取消|删|去掉|查看|记(?:错|重复)|改成|改为|不(?:想|要|用|必)?(?:再)?记|会不会|能不能|该不该|有没有|喝完了?[^,。;]{0,4}[桶罐袋]"
             + "|(?:蛋白粉|乳清)\\s*(?:都|快|刚好|已经|又)*要?喝完了?[\\s,。;]*(?:要|该|得|需要|准备|想|去|再|帮我|给我)*(?:买|换|囤|下单|补货|推荐)"
-        return !has(command, noLogging) && !has(command, notADrink) && has(command, "喝(?:了|完了)|饮用(?:了)?|记(?:录|一下|入)?|帮我加") &&
+        // 「最近每天喝了一杯，今天也喝了一杯」：后半句是这一次。
+        let clauses = command.split(whereSeparator: { ",，。;；\n".contains($0) }).map(String.init).filter { has($0, "喝(?:了|完了)") }
+        let anotherToday = clauses.count > 1 && clauses.contains { has($0, "[今昨][天日早晚]|前天|刚") && !has($0, habit) }
+        return !has(command, noLogging) && !has(command, notADrink) && (anotherToday || !has(command, habit)) && has(command, "喝(?:了|完了)|饮用(?:了)?|记(?:录|一下|入)?|帮我加") &&
             has(command, "(?i)蛋白粉|乳清|\\bwhey\\b")
     }
 
@@ -400,7 +403,8 @@ enum NativeCoachWeight {
 
     static let datesFromNowOn = "体重记录需要实际测量的日期。请告诉我今天或之前的日期和体重。"
 
-    static func read(_ message: String, pending: Pending? = nil) -> Reply {
+    /// `today` 是「2026-12-24」这样的日期。给了才把「上周三」「24号」「12月24日」换成日历上的那一天。
+    static func read(_ message: String, pending: Pending? = nil, today: String? = nil) -> Reply {
         var text = message.precomposedStringWithCompatibilityMapping.lowercased()
             .replacingOccurrences(of: "’", with: "'").replacingOccurrences(of: "‘", with: "'")
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -419,7 +423,7 @@ enum NativeCoachWeight {
         context.assumeKg = false
         // 「比昨天轻了」是在比较，不是说哪天称的。
         let measured = removing(comparison, from: text)
-        let named = weighingDay(in: measured)
+        let named = weighingDay(in: measured, today: today)
         let date = named ?? context
         if othersWeight { return .cancel("这次只记录你本人的体重。请在你自己的体重记录里填写确认过的数值。") }
         if has(text, advice) {
@@ -428,15 +432,16 @@ enum NativeCoachWeight {
 
         if answering, !subject, has(String(text.prefix { !",。;!\n".contains($0) }), otherTopic) { return .pass(clearsPending: true) }
 
-        let reply = removing(dayWords, from: removing(daysAgo, from: measured, firstOnly: true))
+        let undated = today == nil ? measured : removing(namedDay, from: measured)
+        let reply = removing(dayWords, from: removing(daysAgo, from: undated, firstOnly: true))
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let amounts = matches(amountWithUnit, in: reply)
         let bareKg = !amounts.isEmpty ? nil
             : (pending?.assumeKg == true ? matches(bareAmount, in: reply).first?[1] : nil)
                 ?? (explicit ? matches(writtenAmount, in: reply).first?[1] : nil)
         let uncertain = has(reply, uncertainty)
-        // 问过哪一天，只答「上周三」时接着请对方写明日期。
-        let datesAmount = named?.dateRequired == true && (!amounts.isEmpty || has(measured, onlyDay))
+        // 问过体重，只答「上周三」「前天早上」时记住这一天，接着问数值。
+        let datesAmount = named != nil && (named?.dateRequired == true && !amounts.isEmpty || has(measured, onlyDay))
         if !explicit, !subject, !datesAmount, !has(reply, startsWithAmount), !has(reply, weighed), !reply.isEmpty || named == nil {
             return .pass(clearsPending: answering)
         }
@@ -458,12 +463,15 @@ enum NativeCoachWeight {
     }
 
     /// 先看说体重或写了数值的分句，再看只补充日期的分句。「昨晚吃了火锅，今早体重81kg」是今天称的。
-    private static func weighingDay(in text: String) -> Pending? {
+    private static func weighingDay(in text: String, today: String?) -> Pending? {
         // 「72.4kg 昨天练了腿」：数值后面空格隔开的是另一句。
-        let clauses = text.replacingOccurrences(of: #"(?<=[\d斤克磅gs])\s+(?=(?:大?前|昨|今)[天日晚早])"#, with: ",", options: .regularExpression)
+        let clauses = text.replacingOccurrences(of: #"(?<=[\d斤克磅gs])\s+(?=(?:大?前|昨|今)[天日晚早]|[上这本]?个?(?:周|星期|礼拜)[一二三四五六日天]|\d{1,2}\s*[月号日])"#, with: ",", options: .regularExpression)
             .split(whereSeparator: { ",。;!\n".contains($0) }).map(String.init)
-        let own = clauses.filter { has($0, weightSubject) || has($0, amountWithUnit) }.compactMap(day(in:))
-        let days = own.isEmpty ? clauses.filter { !has($0, otherEvent) }.compactMap(day(in:)) : own
+        let own = clauses.filter { has($0, weightSubject) || has($0, amountWithUnit) }.compactMap { day(in: placingDays(in: $0, today: today)) }
+        // 「周三称的」「24号 80.5」说的是这次称重，「周三要比赛」不一定，仍然问清楚。
+        let days = own.isEmpty ? clauses.filter { !has($0, otherEvent) }.compactMap {
+            day(in: has($0, weighing) || has($0, onlyDay) || has(removing(namedDay, from: $0).trimmingCharacters(in: .whitespaces), bareAmount) ? placingDays(in: $0, today: today) : $0)
+        } : own
         guard let first = days.first else { return nil }
         return days.allSatisfy { $0 == first } ? first : Pending(dateRequired: true)
     }
@@ -483,6 +491,42 @@ enum NativeCoachWeight {
         if has(text, yesterday) { return Pending(dayOffset: -1) }
         if has(text, today) { return Pending(dayOffset: 0) }
         return has(text, unclearDay) ? Pending(dateRequired: true) : nil
+    }
+
+    /// 把「上周三」「周三」「24号」「12月24日」换成日期，都按已经过去的算：「周三」是最近的周三，「上周三」在上一个自然周。
+    private static func placingDays(in text: String, today: String?) -> String {
+        let parts = (today ?? "").split(separator: "-").compactMap { Int($0) }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .gmt
+        guard let today, parts.count == 3,
+              let now = calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2])) else { return text }
+        func written(_ date: Date?) -> String {
+            let day = calendar.dateComponents([.year, .month, .day], from: date ?? now)
+            return String(format: "%04d-%02d-%02d", day.year ?? 0, day.month ?? 0, day.day ?? 0)
+        }
+        return matches(namedDay, in: text).reduce(text) { text, found in
+            var date = ""
+            if !found[2].isEmpty {
+                // 年初说「12月31日」是刚过去的那天。
+                let rest = String(format: "-%02d-%02d", number(found[2]), number(found[3]))
+                let earlier = String(format: "%04d", parts[0] - 1) + rest
+                let recent = earlier >= written(calendar.date(byAdding: .day, value: -90, to: now))
+                date = found[1] == "去" || found[1].isEmpty && String(today.prefix(4)) + rest > today && recent ? earlier
+                    : (Int(found[1]) == nil ? String(today.prefix(4)) : found[1]) + rest
+            } else if !found[5].isEmpty {
+                let place = Array("一二三四五六日").firstIndex(of: found[5] == "天" ? "日" : Character(found[5])) ?? 0
+                let behind = (calendar.component(.weekday, from: now) + 5) % 7 - place
+                let back = found[4] == "上" ? behind + 7 : found[4].isEmpty ? (behind + 7) % 7 : behind
+                date = written(calendar.date(byAdding: .day, value: -back, to: now))
+            } else {
+                // 比今天晚的「30号」在上个月。
+                let day = number(found[6] + found[7])
+                let month = day <= parts[2] ? now : calendar.date(byAdding: .month, value: -1, to: now)
+                date = String(written(month).prefix(8)) + String(format: "%02d", day)
+            }
+            guard let place = text.range(of: found[0]) else { return text }
+            return text.replacingCharacters(in: place, with: " \(date) ")
+        }
     }
 
     /// 3、三、十二、二十五、一百。
@@ -507,16 +551,16 @@ enum NativeCoachWeight {
     private static let englishWrite = regex(#"(?:^|[,.!;\n]\s*)(?:(?:please|can you|could you|would you|help me|i want you to|i need you to|i'd like you to)\s+)*(?:log|record|save|add|track)\b"#)
     private static let cancelRequest = regex(#"(?:不要|别|暂不|先不|不用|不必|不想再?)\s*(?:记|录|存|写入)|取消\s*(?:记录|记|录|保存|体重)|\b(?:don't|do not|stop|never)\s+(?:log|record|save|track)\b"#)
     private static let shortCancel = regex(#"^(?:取消|算了|先不用了?|不用了?|先这样|放弃|取消吧|不记了?|不录了?|cancel|never mind|nevermind)[\s。!.]*$"#)
-    private static let otherPerson = regex("(?:他|她)的?(?:体重|晨重|称重)|" + person + "的?(?:体重|晨重|称重)|(?:^|[,。;:!\\s]|我)" + person + #"(?:[今昨][天日早晚])?(?:早上|晚上)?(?:是|称了?)?\s*\d|"# + "(?:帮|给|替|为)(?:他|她|我?" + person + #")\s*(?:记|录|登记|称)|\b(?:his|her|their|someone else's|(?:my )?(?:partner|wife|husband|friend|parent|child)'s)\s+(?:body )?weight\b|\b(?!(?:today|yesterday|morning)'s\b)[a-z][a-z'-]{1,30}'s (?:body )?weight\b|(?:帮|替)(?!我|自己|本人|忙)\p{L}{1,8}(?:记|录入|登记)\s*(?:体重|晨重)"#)
+    private static let otherPerson = regex("(?:他|她)的?(?:体重|晨重|称重)|" + person + "的?(?:体重|晨重|称重)|(?:^|[,。;:!\\s]|我)" + person + #"(?:[今昨][天日早晚])?(?:早上|晚上)?(?:是|称了?)?\s*\d+(?:\.\d+)?\s*(?:公斤|千克|kg|磅|lb|pound|市?斤|[。!]?$)|"# + "(?:帮|给|替|为)(?:他|她|我?" + person + #")\s*(?:记|录|登记|称)|\b(?:his|her|their|someone else's|(?:my )?(?:partner|wife|husband|friend|parent|child)'s)\s+(?:body )?weight\b|\b(?!(?:today|yesterday|morning)'s\b)[a-z][a-z'-]{1,30}'s (?:body )?weight\b|(?:帮|替)(?!我|自己|本人|忙)\p{L}{1,8}(?:记|录入|登记)\s*(?:体重|晨重)"#)
     private static let methodQuestion = regex(#"(?:怎么|如何|怎样|在哪[儿里]?)\s*(?:才能?)?\s*(?:记|录|存|看)|\b(?:how|where|why|whether)\b[^?。]*\b(?:log|record|track|save)\b|为什么[^?。]*(?:记录|记)体重"#)
     private static let advice = regex(#"目标|理想|想(?:减|降|瘦|增|达到)|(?:正常|合适|健康)吗|算不算|给(?:点|些)?.?建议|如何|怎么|多少才|该吃|吃多少|制定|减肥计划|体重建议|\b(?:target|goal|ideal|advice|recommend|should|healthy|bmi)\b"#)
     private static let uncertainty = regex(#"大概|大约|差不多|也许|可能是|不确定|以上|以下|左右|约\s*\d|\d+(?:\.\d+)?\s*(?:到|至|或者?|[~–—-])\s*\d|\b(?:roughly|approximately|about|around|maybe|or)\b"#)
     /// 「100kg卧推5次」「80公斤的人每天该吃多少」不是在回答体重。只看数值所在的分句。
     private static let otherTopic = regex(#"吗[?!]*$|多少|怎么|是不是|的人|卧推|深蹲|硬拉|推举|划船|弯举|飞鸟|下拉|引体|哑铃|杠铃|能(?:[推举拉蹲]|几[次个])|[推举拉蹲做练]几|几组|\d\s*[x×*]\s*\d|\d\s*(?:组|次|个|片|碗|杯|点(?!\d)|分钟|小时|公里|步|岁|cm|厘米|ml|毫升)"#)
     /// 整句只说了哪一天。
-    private static let onlyDay = regex(#"^\s*(?:就?是)?\s*(?:\d{4}-\d{1,2}-\d{1,2}|大?前[天晚]|[昨今][天日晚早]|(?:\d{1,5}|[零一二两三四五六七八九十百]+)\s*天(?:以)?前|上?个?(?:周|星期)[一二三四五六日天]|(?:\d{1,2}\s*月\s*)?\d{1,2}\s*[号日])\s*(?:早上|早晨|上午|中午|下午|晚上|睡前|空腹)*(?:称|测|量)?的?[\s。!]*$"#)
+    private static let onlyDay = regex(#"^\s*(?:就?是)?\s*(?:\d{4}-\d{1,2}-\d{1,2}|大?前[天晚]|[昨今][天日晚早]|(?:\d{1,5}|[零一二两三四五六七八九十百]+)\s*天(?:以)?前|[上这本]?个?(?:周|星期|礼拜)[一二三四五六日天]|(?:\d{1,2}\s*月\s*)?\d{1,2}\s*[号日])\s*(?:早上|早晨|上午|中午|下午|晚上|睡前|空腹)*(?:称|测|量)?的?[\s。!]*$"#)
     /// 「昨天练了腿」「昨天没称」「明天开始减脂」说的是别的事。「昨天练完称的」「昨天没吃早饭称的」说的是这次称重。
-    private static let otherEvent = regex(#"没(?:有)?[称测量]|^(?!.*(?:[称测]|量[了的])).*(?:没|(?:吃|喝|练|跑|睡|玩)(?![完前后])|休息|开始|减脂|聚餐|熬夜|出差)"#)
+    private static let otherEvent = regex(#"没(?:有)?[称测量]|^(?!.*(?:[称测]|量[了的]|[前后]\s*$)).*(?:没|(?:吃|喝|练|跑|睡|玩)(?![完前后])|休息|开始|减脂|聚餐|熬夜|出差)"#)
     /// 「今天补记昨天的体重」里的今天是记的日子。
     private static let recordingToday = regex(#"今[天日](?:来|再|才|想|要|请|帮我|给我)*(?:补|记|录)"#)
     /// 「早上空腹80.5」「刚称的80.5」里数值前面的话。
@@ -526,7 +570,13 @@ enum NativeCoachWeight {
     private static let amountWithUnit = regex(#"(?<![\d.+-])(?<!\d,)([+-]?(?:\d+(?:\.\d+)?|\.\d+))\s*(公斤|千克|kg|kgs|kilogram|kilograms|磅|lbs?|pounds?|市斤|斤)(?![a-z])"#)
     private static let bareAmount = regex("^(?:(?:" + lead + #")\s*)*([+-]?(?:\d+(?:\.\d+)?|\.\d+))\s*(?:空腹|吧|了)?[\s。!]*$"#)
     private static let writtenAmount = regex(#"^(?:(?:帮我|我要|我想|请)\s*)*(?:记录|记下|记一下|记)\s*(?:我(?:的)?\s*)?的?\s*体重\s*(?:是|为|[:=])?\s*(\d+(?:\.\d+)?)[\s。!]*$"#)
-    private static let comparison = regex(#"(?:比|较|跟|和|与|同)\s*(?:大?前[天晚]|昨[天日晚早]|上(?:个?(?:周|星期|礼拜|月)|次)(?:[一二三四五六日天])?|之前|以前)的?(?:比|相比|一样|差不多)?|\b(?:than|compared (?:to|with)) (?:yesterday|last (?:time|week|month))\b"#)
+    /// 说的是称重或补记的分句。
+    private static let weighing = regex("[称测量补记]")
+    /// 年、月、日；上或这、星期几；几号（数字或汉字）。
+    private static let namedDay = regex(#"(?:(\d{4}|[去今])\s*年\s*)?(?<![\d一二三四五六七八九十])(\d{1,2}|[一二三四五六七八九十]{1,3})\s*月\s*((?:3[01]|[12]\d|0?[1-9])(?![\d.])|[一二三四五六七八九十]{1,3}(?=\s*[日号]))\s*[日号]?"#
+        + #"|(?:((?<!上)上|[这本])个?|(?<![每上下这本个])(?<!(?<!周|星期|礼拜)[一二两三四五六七八九十\d]))(?:周|星期|礼拜)([一二三四五六日天])(?!福)"#
+        + #"|(?:(?<![\d.第每续近这满月-])(3[01]|[12]\d|0?[1-9])\s*[号日]|(?<![第每续近这满月一二三四五六七八九十])((?:[二三]?十)?[一二三四五六七八九]|[二三]?十)\s*号)(?!常|\s*(?:平均|均值|套餐|食堂|窗口|线|楼|院|店|机))"#)
+    private static let comparison = regex(#"(?:比|较|跟|和|与|同)\s*(?:大?前[天晚]|昨[天日晚早]|上(?:个?(?:周|星期|礼拜|月)|次)(?:[一二三四五六日天])?|之前|以前)的?(?:比|相比|一样|差不多)?|比\s*[这本]?个?(?:周|星期|礼拜)[一二三四五六日天]|\b(?:than|compared (?:to|with)) (?:yesterday|last (?:time|week|month))\b"#)
     private static let daysAgo = regex(#"(\d{1,5}|[零一二两三四五六七八九十百]+)\s*天(?:以)?前"#)
     private static let writtenDate = regex(#"\b(\d{4})-(\d{1,2})-(\d{1,2})\b"#)
     private static let dayWords = regex(#"\b\d{4}-\d{1,2}-\d{1,2}\b|大前天|前天|昨天|昨日|今日|今天|今早|今晚|昨早|昨晚|\b(?:day before yesterday|today|yesterday|this morning)\b"#)

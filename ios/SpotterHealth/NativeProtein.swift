@@ -378,7 +378,7 @@ struct NativeProteinEditor: View {
             }
             // 与记餐的营养标签共用一套规则，能读英法双语标签（例如「Protein / Protéines 25 g」）。
             let label = NativeLabelReader.parse(text)
-            if let grams = match("(?:scoop|每勺|每份|serving size)[^\\d\\n]{0,20}(\\d+(?:\\.\\d+)?)\\s*g") ?? label.servingGrams.map(nutritionInput) {
+            if let grams = match("(?:scoop|每勺|每份|serving size)(?:(?!每|per(?![a-z]))[^\\d\\n]){0,20}(\\d+(?:\\.\\d+)?)\\s*g") ?? label.servingGrams.map(nutritionInput) {
                 value.scoop = grams; value.servingGrams = grams
             }
             let facts = ["protein": label.protein, "carbs": label.carbs, "fat": label.fat, "calories": label.calories]

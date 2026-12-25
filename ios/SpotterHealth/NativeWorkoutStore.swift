@@ -133,7 +133,11 @@ final class NativeWorkoutStore: ObservableObject {
     private var localCompletedPlanIds: Set<String> = []
     private var lastSetCompletion: LastSetCompletion?
     private var receivedWatchCheckins: [UUID] = []
+    private var logsRevision = 0
     private var watchHistory: (revision: Int, history: NativeExerciseHistory)?
+    private var watchHistoryBuild: Task<Void, Never>?
+    /// 手表的「上次」数据算好后加一，界面据此再发一次给手表。
+    @Published private(set) var watchHistoryRevision = 0
 
     private(set) var plans: [NativeWorkoutEntry] = []
     private(set) var nutritionScheduleMinutes: [String: Int] = [:]
@@ -291,6 +295,7 @@ final class NativeWorkoutStore: ObservableObject {
 
     private func rebuildLogs() {
         scheduleIndexCache = nil
+        logsRevision &+= 1
         let pendingIds = Set(pendingCheckins.map(\.id))
         logs = (pendingCheckins + savedLogs.filter { !pendingIds.contains($0.id) })
             .map { record in
@@ -780,6 +785,8 @@ final class NativeWorkoutStore: ObservableObject {
         draftBase = nil
         unconfirmedDraft = nil
         receivedWatchCheckins = []
+        watchHistoryBuild?.cancel()
+        watchHistoryBuild = nil
         watchHistory = nil
         active = nil; pendingCheckins = []; rejectedCheckins = [:]; entries = []; room = .null; waitingCoachPlans = 0
         libraryRows = []
@@ -967,6 +974,9 @@ final class NativeWorkoutStore: ObservableObject {
         let previousPosition = undoableSet
         let countdown = activeSetCountdown.flatMap { $0.position == position ? $0 : nil }
         let now = NativeWorkoutSession.nowMilliseconds
+        // 开练后没做就放下三小时以上：计时已经停了，做完第一组时重新走。
+        let restarts = active?.session?.isRunning == false && active?.session?.completedSets == 0
+            && active?.idleSince(now: now, needsSet: false) != nil
         var completed = false
         mutate { session in
             guard let line = session.line(at: position) else { return }
@@ -979,6 +989,7 @@ final class NativeWorkoutStore: ObservableObject {
                     if previousPosition == nil { session.clearRest() }
                 }
             } else {
+                if restarts { session.resume(at: now) }
                 let measured = countdown?.recordedSeconds(at: session.elapsedMilliseconds(at: now))
                 if let action = session.completeSet(at: position, after: previousPosition, measuredSeconds: measured, now: now) {
                     lastSetCompletion = LastSetCompletion(workoutID: id, completion: action, eventID: UUID())
@@ -1143,11 +1154,26 @@ final class NativeWorkoutStore: ObservableObject {
         return true
     }
 
+    /// 训练中会补读更早的记录，记录变了就重算「上次」，几百次训练也不占主线程。算好之前手表先用原来的。
+    private func prepareWatchHistory() {
+        guard watchHistoryBuild == nil, watchHistory?.revision != logsRevision else { return }
+        let revision = logsRevision
+        let records = logs
+        let account = owner
+        watchHistoryBuild = Task { [weak self] in
+            let history = await Task.detached(priority: .userInitiated) {
+                NativeExerciseHistory(logs: records, owner: account)
+            }.value
+            guard !Task.isCancelled, let self else { return }
+            self.watchHistoryBuild = nil
+            self.watchHistory = (revision, history)
+            self.watchHistoryRevision &+= 1
+        }
+    }
+
     func watchSnapshot() -> NativeWatchWorkoutSnapshot? {
         guard let session = active?.session else { return nil }
-        if watchHistory?.revision != entryRevision {
-            watchHistory = (entryRevision, NativeExerciseHistory(logs: logs, owner: owner))
-        }
+        prepareWatchHistory()
         return .init(session: session, previous: undoableSet, countdown: activeSetCountdown, history: watchHistory?.history)
     }
 
@@ -1157,7 +1183,8 @@ final class NativeWorkoutStore: ObservableObject {
         guard let entry = active, entry.owner == owner, entry.id == workoutID,
               let session = entry.session else { return nil }
         // A phone edit can change positions before the next Watch snapshot has been published.
-        if command.position != nil, watchSnapshot() != displayedWorkout { return nil }
+        // 「上次」只供参考，晚到的历史记录不算训练进度变了。
+        if command.position != nil, watchSnapshot()?.withoutPrevious != displayedWorkout.withoutPrevious { return nil }
         let previous = undoableSet
         let position = command.position.map { NativeWorkoutSession.SetPosition(move: $0.move, row: $0.row) }
         switch command.action {
@@ -1243,7 +1270,7 @@ final class NativeWorkoutStore: ObservableObject {
         }
         do {
             let revision = localRevision
-            let body = Upload(action: "draft", expectedOwner: owner, id: snapshot.id, data: snapshot.data, base: base)
+            let body = Upload(action: "draft", expectedOwner: owner, id: snapshot.id, data: snapshot.checkpointedData(), base: base)
             unconfirmedDraft = snapshot
             let response = try await api.request("/api/workout", method: "POST", json: JSONEncoder().encode(body))
             guard revision == localRevision else { return }
@@ -1298,6 +1325,14 @@ final class NativeWorkoutStore: ObservableObject {
         guard var entry = active else { return }
         // 另一台设备改过组才算更晚的操作。只改心得或停表不算，否则忘了结束的训练会记成今天。
         if session.raw["rows"] != entry.data["rows"], updated > entry.updated { entry.updated = updated }
+        // 动作换了顺序或增减过时，原来的位置已经不是刚完成或正在计时的那一组。
+        func moves(_ session: NativeWorkoutSession) -> [[String]] {
+            session.plan.exercises.map { [$0["name"].string, $0["catalogueId"].string] }
+        }
+        if let current = entry.session, moves(current) != moves(session) {
+            lastSetCompletion = nil
+            setCountdown = nil
+        }
         entry.data = session.raw
         active = entry
         if setCountdown != nil, activeSetCountdown == nil { setCountdown = nil }

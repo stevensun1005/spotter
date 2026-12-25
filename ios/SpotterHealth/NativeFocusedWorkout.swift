@@ -247,11 +247,11 @@ struct NativeFocusedWorkoutSetView<ExerciseMenu: View, SetTimer: View>: View {
                     .lineLimit(1).minimumScaleFactor(0.75)
             }
             HStack(spacing: 0) {
-                adjustButton("减少\(title)", symbol: "minus", enabled: value > 0) {
+                adjustButton("减少\(title)", value: value, symbol: "minus", enabled: value > 0) {
                     onAdjust(key, right, -step)
                 }
                 Rectangle().fill(SpotterPalette.line).frame(width: 1, height: 18).accessibilityHidden(true)
-                adjustButton("增加\(title)", symbol: "plus", enabled: value < limit) {
+                adjustButton("增加\(title)", value: value, symbol: "plus", enabled: value < limit) {
                     onAdjust(key, right, step)
                 }
             }
@@ -270,7 +270,7 @@ struct NativeFocusedWorkoutSetView<ExerciseMenu: View, SetTimer: View>: View {
         .overlay { shape.strokeBorder(SpotterPalette.line).allowsHitTesting(false) }
     }
 
-    private func adjustButton(_ label: String, symbol: String, enabled: Bool, action: @escaping () -> Void) -> some View {
+    private func adjustButton(_ label: String, value: Double, symbol: String, enabled: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol).font(.subheadline.weight(.semibold))
                 .frame(maxWidth: .infinity, minHeight: 44)
@@ -279,6 +279,7 @@ struct NativeFocusedWorkoutSetView<ExerciseMenu: View, SetTimer: View>: View {
         .buttonStyle(.spotterPress)
         .disabled(!enabled)
         .accessibilityLabel(label)
+        .accessibilityValue(value.formatted())
     }
 
     private func effortButton(line: NativeJSON) -> some View {
