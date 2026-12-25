@@ -131,3 +131,26 @@ test("a message about a whole meal is told apart from one about the shake alone"
     "没吃过东西，喝了一杯蛋白粉", "早餐吃过了，记一杯蛋白粉", "晚饭有点晚，喝了一杯蛋白粉", "早餐喝了一杯蛋白粉", "练后喝了两杯蛋白粉",
     "喝了一杯蛋白粉和牛奶", "喝了一杯蛋白粉，两个小时后再练", "喝了一杯蛋白粉，30克粉"]) assert.equal(reportsOtherFood(text), false, text);
 });
+
+test("a short answer names the milk, and 早晚各一杯 is two cups", () => {
+  const asked = "喝了一杯牛奶冲的蛋白粉";
+  assert.match(read(asked), /哪种牛奶/);
+  const milk = (answer) => read(asked + "，" + answer).mixer?.name;
+  const [low, whole] = [read("喝了一杯2%牛奶冲的蛋白粉").mixer.name, read("喝了一杯全脂牛奶冲的蛋白粉").mixer.name];
+  for (const answer of ["2%", "2%的", "按2%记", "用的2%", "低脂", "低脂的"]) assert.equal(milk(answer), low, answer);
+  for (const answer of ["全脂", "全脂的"]) assert.equal(milk(answer), whole, answer);
+  // Here 全脂 is the powder.
+  assert.match(read("喝了一杯牛奶冲的全脂蛋白粉"), /哪种牛奶/);
+  assert.deepEqual(cups("早晚各喝了一杯蛋白粉"), { [today]: 2 });
+  assert.deepEqual(cups("早中晚各一杯蛋白粉，都喝了"), { [today]: 3 });
+  assert.deepEqual(cups("早晚饭之间喝了一杯蛋白粉"), { [today]: 1 });
+});
+
+test("undoing, correcting or buying more is not another shake", () => {
+  for (const text of ["撤销刚才记的蛋白粉", "取消蛋白粉记录", "查看蛋白粉记录", "不想记蛋白粉", "蛋白粉先不记", "蛋白粉喝完了，要买新的", "刚才的蛋白粉记错了，是两勺", "喝完一桶蛋白粉了"]) {
+    assert.equal(isSavedProteinCommand(text), false, text);
+  }
+  for (const text of ["今天的蛋白粉喝完了", "练后蛋白粉喝完了", "刚把蛋白粉喝完了", "蛋白粉喝完了，帮我记一下", "喝了教练推荐的蛋白粉一杯", "喝了一周前买的蛋白粉"]) {
+    assert.equal(isSavedProteinCommand(text), true, text);
+  }
+});

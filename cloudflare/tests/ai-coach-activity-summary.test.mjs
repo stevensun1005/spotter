@@ -133,3 +133,12 @@ test("a day or week that is named counts, also with 一共, 近一周 or a polit
   assert.match(range("到今天一共练了几次"), /只能按日期汇总/);
   for (const message of ["今天可以练多久", "本周还可以练几次", "这周需要练几次"]) assert.equal(range(message), undefined, message);
 });
+
+test("draft changes and lengths are read in everyday words", () => {
+  for (const text of ["把周三的训练挪到周四", "周三挪到周四", "深蹲去掉", "再轻一点", "卧推换成哑铃"]) assert.equal(asksToReviseDraft(text), true, text);
+  for (const text of ["我昨天把深蹲改成了腿举", "昨天深蹲换成腿举了", "不要挪到周四", "为什么深蹲去掉"]) assert.equal(asksToReviseDraft(text), false, text);
+  const days = (text, previous) => draftWindowFor(text, "2026-12-25", previous).draftDays;
+  assert.deepEqual(["帮我制定一个月的训练计划", "五周训练计划", "十二周训练计划", "两周的计划", "停练了三个月，帮我排个计划", "一周练四天的计划"].map((text) => days(text)), [28, 28, 28, 14, 7, 7]);
+  const week = { date: "2026-12-25", draftDays: 7 };
+  assert.deepEqual(["安排10天", "改成10天", "改成4天", "延长到14天", "10天前拉伤了，轻一点"].map((text) => days(text, week)), [10, 10, 7, 14, 7]);
+});

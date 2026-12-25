@@ -107,3 +107,22 @@ test("several meals in one message are noticed", () => {
     assert.ok(separateMeals(text).size < 2, text);
   }
 });
+
+test("a meal report can say where, with whom and after what it was eaten", () => {
+  for (const message of ["今天中午在食堂吃了面", "夜宵吃了烧烤", "练完吃了一根香蕉", "和朋友吃了火锅", "晚上回家吃了一碗面", "中饭吃了面", "午饭在公司吃了牛肉面",
+    "昨晚跟老婆去海底捞吃了火锅"]) assert.equal(reportsEatenMeal(message), true, message);
+  for (const message of ["去年吃了三个月素食", "在减脂期间吃了很多鸡胸肉，体重没变", "在减脂期吃了一个月沙拉", "和以前一样吃了很多", "在这之前吃了半年素",
+    "在网上看到有人只吃了鸡胸肉", "在练腿那天吃了很多", "朋友吃了火锅", "练后吃了药"]) assert.equal(reportsEatenMeal(message), false, message);
+  const started = performance.now();
+  reportsEatenMeal("在去和".repeat(200) + "吃");
+  assert.ok(performance.now() - started < 500);
+  assert.deepEqual(["夜宵吃了烧烤", "中饭吃了面", "下午茶吃了蛋糕"].map(statedMealType), ["加餐", "午餐", "加餐"]);
+  assert.equal(asksToLogMeal("记一下夜宵：烧烤"), true);
+});
+
+test("plans are asked for in everyday words", () => {
+  for (const message of ["帮我做一个减肥计划", "帮我排一个推拉腿计划", "帮我排个一周四练的计划", "帮我排个练胸计划", "帮我写个卧推计划", "今天练背和二头", "今天练胸、三头"]) {
+    assert.equal(asksForTrainingPlan(message), true, message);
+  }
+  for (const message of ["帮我做减肥饮食计划", "减肥计划怎么样", "今天练背和二头了", "卧推怎么练", "分析一下我的减肥计划"]) assert.equal(asksForTrainingPlan(message), false, message);
+});

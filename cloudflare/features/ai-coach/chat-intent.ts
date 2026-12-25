@@ -6,11 +6,11 @@ const chineseDesire = /^我(?:想让你|想请你|想要|想|要|需要|希望�
 const chineseReordered = /^把(.+?)(?:安排|编排|规划|排)(?:一下|出来|好)(?:吧|吗|嘛)?$/u;
 const chineseRequestedNoun = /^(?:一?[个份套]|[上下本]周的?)/u;
 const chinesePlan = /(?:计划|方案|安排|日程|训练表)/u;
-const chineseTraining = /(?:训练|健身|锻炼|运动|增肌|力量|举铁|有氧|跑步|体能|塑形|减脂|上肢|下肢|上半身|下半身|全身|臀腿|核心|分化|每周[一二两三四五六七1-7]\s*练)/u;
+const chineseTraining = /(?:训练|健身|锻炼|运动|增肌|力量|举铁|有氧|跑步|体能|塑形|减脂|上肢|下肢|上半身|下半身|全身|臀腿|核心|分化|推拉腿|减肥|瘦身|练[胸背肩腿臀腹]|卧推|深蹲|硬拉|引体|(?:每周|一周|周)\s*[一二两三四五六七1-7]\s*练)/u;
 const genericPlan = /^(?:(?:一|这)?[个份套]|一下|(?:一|两|二|三|四|五|六|七|\d+)周的?|新的?)*\s*计划\s*(?:吧|嘛|吗|一下)?$/u;
 const otherPlan = /(?:饮食|食谱|餐单|餐食|吃饭|膳食|营养|旅行|旅游|学习|复习|备考|理财|预算|排班|工作计划)/u;
 const chineseDiscussion = /^(?:不|别|先不|暂不|暂时不|无需|了|知道|看|问|分享|把|分析|讨论|解释|评估|评价|点评|改|优化|调整|比较|学习|说明|怎么|如何|怎样)|(?:是什么|什么意思|怎么样|有什么区别|需要注意什么|要注意什么|有什么建议)|(?:计划|方案)的?(?:分析|评价|建议|解释|模板|指南|原理)/u;
-const chineseSessionRequest = /^(?:我)?(?:想|要|打算)?\s*(?:今天|今日|今晚|明天|后天)\s*(?:我)?(?:想|要|打算)?\s*(?:在家|在健身房|做)?\s*练\s*(?:上半身|下半身|上肢|下肢|全身|胸|背|肩|腿|臀|核心)(?:[\d\s分钟。]*|怎么安排)$/u;
+const chineseSessionRequest = /^(?:我)?(?:想|要|打算)?\s*(?:今天|今日|今晚|明天|后天)\s*(?:我)?(?:想|要|打算)?\s*(?:在家|在健身房|做)?\s*练\s*(?:(?:上半身|下半身|上肢|下肢|全身|手臂|胸|背|肩|腿|臀|核心|腹|[二三]头)肌?\s*(?:[和跟、+加]\s*)?)+(?:[\d\s分钟。]*|怎么安排)$/u;
 
 function asksInChinese(clause: string) {
   const request = clause.replace(chineseLead, "");
@@ -61,12 +61,12 @@ const mealCancellation = /^(?:取消\s*(?:(?:这次|本次|刚才)的?)?(?:记�
 const noMealWrite = /(?:不用|不必|不要|不想|不需要|先不|暂不|别|不能)\s*(?:再\s*)?(?:(?:帮|给|替)我\s*)?(?:记|补记|添加|加[入进到上]|写入|放进|存入)|(?:已经|刚刚)记(?:过|了|录)|已经(?:加进|加到|保存)|\b(?:do not|don't|no need to|already)\s+(?:log|record|save|add)\b/iu;
 const mealHypothetical = /如果|假设|假如|比如|例如|(?:打算|准备|计划|考虑|想)(?:要)?(?:吃|喝)|还没(?:吃|喝)|没吃过|并没(?:有)?(?:吃|喝)|怎么(?:记|加)|如何(?:记|加)|\b(?:if i (?:eat|drink)|hypothetically|for example|how (?:do i|can i) (?:log|record|add)|planning to eat|going to eat)\b/iu;
 const otherPeopleMeal = /(?:^(?:帮(?:我)?(?:把)?|给|替|把)?\s*(?:他|她|他们|她们|我(?:女朋友|男朋友|对象|老婆|老公|妈妈|爸爸|家人|朋友|搭子)|(?:我)?(?:女朋友|男朋友|对象|老婆|老公|妈妈|爸爸|朋友|搭子))\s*(?:的|(?:今|昨)天|刚|吃|喝|[早午晚][餐饭])|(?:他|她|他们|她们|(?:我)?(?:女朋友|男朋友|对象|老婆|老公|妈妈|爸爸|朋友|搭子))的[早午晚][餐饭]|\b(?:he|she|they|my (?:wife|husband|partner|friend|kid)) (?:ate|drank|had)\b)/iu;
-const mealNoun = /饮食|餐食|[早午晚]餐|加餐|[早午晚]饭|这(?:一)?顿|饭菜|食物|记餐|刚(?:吃|喝)|(?:吃|喝)(?:了|的)|\b(?:meal|food|calorie|breakfast|lunch|dinner|snack|food diary|nutrition log)\b/iu;
+const mealNoun = /饮食|餐食|[早午晚]餐|加餐|[早午晚中]饭|夜宵|宵夜|下午茶|这(?:一)?顿|饭菜|食物|记餐|刚(?:吃|喝)|(?:吃|喝)(?:了|的)|\b(?:meal|food|calorie|breakfast|lunch|dinner|snack|food diary|nutrition log)\b/iu;
 const mealAction = "补记|记(?:录|下|上|入|进|到|一下|餐)|添加|加(?:入|到|进|上)|(?:写|存|放)(?:入|进|到)";
 const mealWrite = new RegExp(`(?:^|[，,。；;！!\\n]\\s*|帮我|替我|给我|请|麻烦(?:你)?|我(?:想|要|需要))\\s*(?:把[^。！？；;\\n]{1,80})?\\s*(?:${mealAction})`, "u");
 const pastTime = "(?:大?前[天晚]|昨[天晚夜日]|今[天早晚日]|" + spokenNumeral + "\\s*天前|上?个?(?:周|星期|礼拜)[一二三四五六日天]|[12]\\d{3}[-年]\\d{1,2}[-月]\\d{1,2}[日号]?|(?:[去今]年)?" +
   spokenNumeral + "月" + spokenNumeral + "[日号]?|" + spokenNumeral + "号)";
-const directMealWrite = new RegExp("(?:^|[，,。；;！!\\n]\\s*|帮我|替我|给我|请|我要|我想)\\s*记\\s*(?:(?:" + pastTime + "|刚才)的?\\s*)?(?:饮食|[早午晚]餐|加餐|[早午晚]饭|中饭|这(?:一)?顿)", "u");
+const directMealWrite = new RegExp("(?:^|[，,。；;！!\\n]\\s*|帮我|替我|给我|请|我要|我想)\\s*记\\s*(?:(?:" + pastTime + "|刚才)的?\\s*)?(?:饮食|[早午晚]餐|加餐|[早午晚]饭|中饭|夜宵|宵夜|下午茶|这(?:一)?顿)", "u");
 const englishMealWrite = /^(?:(?:please|(?:could|can|would) you|help me|i (?:want|need) (?:you )?to)\s+)*(?:log|record|save|add)\b/iu;
 const politeMealWrite = /(?:帮我|替我|给我|麻烦(?:你)?|请)|^(?:please|could you|can you|would you)\b/iu;
 
@@ -83,13 +83,17 @@ export function asksToLogMeal(text: string) {
     mealNoun.test(request) && (mealWrite.test(request) || directMealWrite.test(request) || englishMealWrite.test(request));
 }
 
-const reportTime = "(?:" + pastTime + "|现在|早上|上午|中午|下午|晚上|夜里|[早午晚][餐饭]|加餐)";
+// 在食堂, 和同事, 练完: where, with whom or after what. 去年, 在减脂期 and 和以前一样 are not one meal.
+const mealSetting = "刚?(?:训?练|训练|运动|健身|下班|放学)(?:完|之?后)|回(?:到)?(?:家|公司|学校|宿舍|酒店)(?:后|里)?" +
+  "|在(?![^,，。;；!！\\n吃喝]{0,7}(?:期|之前|以前|时候|那天|网上|视频|看|听))[^,，。;；!！\\n吃喝]{1,7}|去(?!年)[^,，。;；!！\\n吃喝前]{1,6}" +
+  "|[和跟](?![^,，。;；!！\\n吃喝]{0,7}(?:以前|之前|往常|平时|一样|说|聊|吵|学))[^,，。;；!！\\n吃喝]{1,7}";
+const reportTime = "(?:" + pastTime + "|现在|早上|上午|中午|下午|晚上|夜里|[早午晚][餐饭]|中饭|加餐|夜宵|宵夜|下午茶|" + mealSetting + ")";
 const chineseMealReport = new RegExp(
-  String.raw`^(?:我(?:自己)?\s*)?(?:(?:的?\s*${reportTime})\s*[,，]?\s*)*(?:我(?:自己)?\s*)?(?:(?:只|又)\s*)?(?:(?:刚(?:才|刚)?|才)\s*[吃喝](?:完)?(?:了)?|(?:已经\s*)?[吃喝](?:完)?了)\s*(.+)$`,
+  String.raw`^(?:我(?:自己)?\s*)?(?:(?:的?\s*${reportTime})\s*[,，]?\s*){0,5}(?:我(?:自己)?\s*)?(?:(?:只|又)\s*)?(?:(?:刚(?:才|刚)?|才)\s*[吃喝](?:完)?(?:了)?|(?:已经\s*)?[吃喝](?:完)?了)\s*(.+)$`,
   "su",
 );
 const chineseNamedMealReport = new RegExp(
-  String.raw`^(?:(?:我(?:自己)?的?\s*)|(?:${reportTime})的?\s*[,，]?\s*)*(?:早餐|早饭|午饭|午餐(?!肉)|晚餐|晚饭|加餐)\s*(?:是|[:：])\s*(.+)$`,
+  String.raw`^(?:(?:我(?:自己)?的?\s*)|(?:${reportTime})的?\s*[,，]?\s*){0,6}(?:早餐|早饭|午饭|午餐(?!肉)|晚餐|晚饭|加餐|中饭|夜宵|宵夜|下午茶)\s*(?:是|[:：])\s*(.+)$`,
   "su",
 );
 const englishMealReport = /^(?:(?:today|yesterday|this (?:morning|afternoon|evening)|last night)[,\s]+)?i\s+(?:just\s+)?(?:ate|drank)\s+([\s\S]+)$/iu;
@@ -113,7 +117,7 @@ const priorMealReference = /^(?:(?:请|麻烦(?:你)?)\s*)?(?:(?:帮|替|给)我
 const explicitMealReference = /进去|饮食|餐食|日记|日志|这(?:一)?餐|这(?:一)?顿|刚才|这(?:一)?个|它/u;
 const englishMealReference = /^(?:(?:please|can you|could you|would you|help me)\s+)*(?:log|record|save|add)\s+(?:it|that|this meal|that meal|the last meal)(?:\s+(?:to|in)\s+(?:my |the )?(?:food diary|nutrition log|meal log))?[.!?]*$/iu;
 
-const explicitMealLabels = /早餐|早饭|午饭|午餐(?!肉)|晚餐|晚饭|加餐|\b(?:breakfast|lunch|dinner|supper|snack)\b/giu;
+const explicitMealLabels = /早餐|早饭|午饭|中饭|午餐(?!肉)|晚餐|晚饭|加餐|夜宵|宵夜|下午茶|\b(?:breakfast|lunch|dinner|supper|snack)\b/giu;
 const namedMealReference = /^(?:(?:请|麻烦(?:你)?|帮我|替我|给我|把)\s*)*(?:(?:这(?:一)?(?:个|份|顿|餐)?|那个|刚才的?|上面(?:的|那(?:一)?顿)?|上一(?:餐|顿))(?:[早午晚][餐饭]|加餐|餐食|饭)?)(?:\s*也)?\s*(?:补记|记录|记|添加|加|录|写|存|放)(?:\s*(?:进(?:去|到)?|入|到|下|上|一下))?(?:\s*(?:我的?)?(?:饮食(?:记录|日记|日志)?|日记|日志)(?:里|里面|中)?)?(?:吧|一下)?$/u;
 const supplementClause = /(?:再(?:加|补记|补上)|另外(?:再)?(?:加|补记|吃了|喝了)|顺便(?:加|补记)|还(?:吃了|喝了)|also (?:add|log|record|had|ate|drank))\s*(?:上|入)?\s*([\s\S]+)$/iu;
 
@@ -126,7 +130,7 @@ export function statedMealType(text: string): "早餐" | "午餐" | "晚餐" | "
 }
 
 const correction = /不对|不是|说错|记错|改成|应该是|更正/u;
-const mealClause = new RegExp("^(?:然后|还有|再)?(?:我(?:自己)?)?(?:的)?(?:" + pastTime + "的?)?\\s*(早餐|早饭|午饭|午餐(?!肉)|晚餐|晚饭|加餐)\\s*(?:我)?(?:是|:|就?[吃喝](?:了|的)?|\\s|[^,，。;；\\n]*[一二两三四五六七八九十半\\d])", "u");
+const mealClause = new RegExp("^(?:然后|还有|再)?(?:我(?:自己)?)?(?:的)?(?:" + pastTime + "的?)?\\s*(早餐|早饭|午饭|中饭|午餐(?!肉)|晚餐|晚饭|加餐|夜宵|宵夜|下午茶)\\s*(?:我)?(?:是|:|就?[吃喝](?:了|的)?|\\s|[^,，。;；\\n]*[一二两三四五六七八九十半\\d])", "u");
 
 /** The meals that one message reports with their own food, as in 早餐吃了鸡蛋，午饭吃了面. */
 export function separateMeals(text: string) {
@@ -140,7 +144,7 @@ export function separateMeals(text: string) {
 
 function mealTypeOf(label: string): "早餐" | "午餐" | "晚餐" | "加餐" {
   if (/早|breakfast/u.test(label)) return "早餐";
-  if (/午|lunch/u.test(label)) return "午餐";
+  if (/午[饭餐]|中饭|lunch/u.test(label)) return "午餐";
   if (/晚|dinner|supper/u.test(label)) return "晚餐";
   return "加餐";
 }

@@ -130,6 +130,54 @@ test("pasted lines keep the weight, the rest and the tempo in the ways people wr
   for (const line of ["冲刺30秒，慢跑90秒，8组", "热身，2组15次", "每个动作，3组12次", "胸肌，每周2次，16组"]) assert.deepEqual(unreadImportLines(line), [line]);
 });
 
+test("a pasted line keeps every number in its place, or says that it was not read whole", () => {
+  const read = (line) => {
+    const [plan] = parseImport(line, today);
+    const [{ name, sets, reps, repsMax, seconds, weight, restSeconds, cue }] = plan.exercises;
+    return [name, sets, seconds ? seconds + "s" : repsMax ? reps + "-" + repsMax : reps, weight, restSeconds, cue].filter((value) => value !== undefined);
+  };
+  const cases = {
+    "Bench Press – 4×8 – 90s": ["Bench Press", 4, 8, 0, 90],
+    "Row 3x12 - 60s rest": ["Row", 3, 12, 0, 60],
+    "平板支撑 3×20 - 40秒": ["平板支撑", 3, "20s", 0],
+    "卧推 4×8, 3 min rest": ["卧推", 4, 8, 0, 180],
+    "卧推 每组8到12次 4组": ["卧推", 4, "8-12", 0],
+    "卧推 4×8 休息90到120秒": ["卧推", 4, 8, 0, 90],
+    "哑铃卧推 每只20kg 4×10": ["哑铃卧推", 4, 10, 20, "每手重量"],
+    "哑铃卧推 20kg/手 4×10": ["哑铃卧推", 4, 10, 20, "每手重量"],
+    "哑铃卧推（每侧20kg）4×10": ["哑铃卧推", 4, 10, 20, "每侧重量"],
+    "卧推 60-70kg 4×8": ["卧推", 4, 8, 60],
+    "卧推 4×8-60kg": ["卧推", 4, 8, 60],
+    "哑铃卧推 3×10，12,5kg": ["哑铃卧推", 3, 10, 12.5],
+    // A warm-up, a record, body weight and the weekly step are not the working weight.
+    "卧推（最大120kg）4×8": ["卧推（最大120kg）", 4, 8, 0],
+    "引体向上（体重70kg）4×8": ["引体向上（体重70kg）", 4, 8, 0],
+    "卧推 4×8 80kg，每周+2.5kg": ["卧推", 4, 8, 80],
+    "卧推 4×8 每周加2.5kg": ["卧推", 4, 8, 0],
+    "深蹲 5×5 上次100kg 今天102.5kg": ["深蹲", 5, 5, 102.5],
+    "1）卧推 4×8": ["卧推", 4, 8, 0], "① 卧推 4×8": ["卧推", 4, 8, 0], "1️⃣ 卧推 4×8": ["卧推", 4, 8, 0],
+    "✅ 卧推 4×8": ["卧推", 4, 8, 0], "**1. 卧推** 4×8": ["卧推", 4, 8, 0], "- [ ] 卧推 4×8": ["卧推", 4, 8, 0],
+  };
+  for (const [line, expected] of Object.entries(cases)) {
+    assert.deepEqual(read(line), expected, line);
+    assert.deepEqual(unreadImportLines(line), [], line);
+  }
+  for (const line of ["深蹲 60kg×10×2，80kg×8×2", "卧推 4×8,3×12", "卧推 4×12,10,8,6", "卧推 4×12/10/8/6"]) {
+    assert.equal(parseImport(line, today)[0].exercises.length, 1, line);
+    assert.deepEqual(unreadImportLines(line), [line], "only the first sets were read: " + line);
+  }
+  // A distance is not a number of repetitions, and a remark is not a movement.
+  const others = ["推雪橇 3×40米", "农夫行走 3 x 40 meters", "第2周，4组×8次", "增肌，8-12次，3组", "备注：最后一组做到力竭，3×12", "进阶者，4组，每组8次", "动态拉伸 5分钟"];
+  const [plan] = parseImport(["推日+有氧 60分钟", ...others, "划船 4×8"].join("\n"), today);
+  assert.deepEqual([plan.title, plan.minutes, plan.exercises.map(({ name }) => name)], ["推日+有氧 60分钟", 60, ["划船"]]);
+  assert.deepEqual(unreadImportLines(["推日+有氧 60分钟", ...others, "划船 4×8"].join("\n")), others);
+  // A row without numbers does not replace the header.
+  const rows = (text) => parseImport(text, today)[0].exercises.map(({ name, sets, reps, weight }) => [name, sets, reps, weight]);
+  assert.deepEqual(rows("| 日期 | 动作 | 组×次 | 重量(kg) |\n|---|---|---|---|\n| 周一 | 卧推 | 4×8 | 60 |\n| 周二 | 休息 | - | - |\n| 周三 | 深蹲 | 5×5 | 100 |"),
+    [["卧推", 4, 8, 60], ["深蹲", 5, 5, 100]]);
+  assert.deepEqual(rows("| Exercise | Warm-up Sets | Working Sets | Reps | Load |\n|---|---|---|---|---|\n| Bench | 2 | 4 | 8 | 60kg |"), [["Bench", 4, 8, 60]]);
+});
+
 test("a JSON plan may leave optional fields empty and number its supersets", () => {
   const move = { name: "卧推", sets: 3, reps: 8, seconds: 0, weight: 60, unit: "kg" };
   const plan = { title: "推日", date: today, minutes: 40, category: "力量训练", video: "", exercises: [move] };

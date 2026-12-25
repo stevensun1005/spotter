@@ -1,12 +1,13 @@
 import { dateSchema, offsetDate, weekdayIndex } from "@/shared/dates";
 import type { Plan } from "@/features/plans/model";
+import { spokenNumber } from "@/shared/spoken";
 
 export type DraftWindow = { date: string; draftDays: number };
 
 export function asksToReviseDraft(message: string) {
   const text = message.normalize("NFKC").trim().toLowerCase();
   if (/^(?:先不|暂时不|不|别|不用|为什么|怎么|如何|怎样|what|why|how)/u.test(text)) return false;
-  return /^(?:请|能不能|可以|麻烦|帮我|给我|我想|我希望|想|把|将|这(?:次|个|份|套)(?:训练|计划|动作)?[，, ]?)*\s*(?:把.+?(?:换(?:成|为)|改(?:成|为|到)|替换|去掉|删掉|移到)|(?:换成|改成|改一下|改到|调整|替换|取消|去掉|删掉|去除|加上|新增|增加|减掉|减少|缩短|延长|移到|挪到|简单一点|轻松一点|短一点|再(?:少|多|轻|短|长)一点)|change\b|swap\b|replace\b|remove\b|add\b|adjust\b|make it\b|move\b)/u.test(text);
+  return /^(?:请|能不能|可以|麻烦|帮我|给我|我想|我希望|想|把|将|这(?:次|个|份|套)(?:训练|计划|动作)?[，, ]?)*\s*(?:把.+?(?:换(?:成|为)|改(?:成|为|到)|替换|去掉|删掉|移到|挪到|放到)|(?!我|今天|昨天)[^,，。;；?？!！了]{1,10}?(?:挪到|移到|去掉|删掉|换成|改成)|(?:换成|改成|改一下|改到|调整|替换|取消|去掉|删掉|去除|加上|新增|增加|减掉|减少|缩短|延长|移到|挪到|简单一点|轻松一点|短一点|再(?:少|多|轻|短|长)一点)|change\b|swap\b|replace\b|remove\b|add\b|adjust\b|make it\b|move\b)/u.test(text);
 }
 
 const numeral = "[\\d一二两三四五六七八九十]{1,3}";
@@ -50,11 +51,14 @@ export function draftWindowFor(message: string, today: string, previous?: DraftW
   const mentionedDate = dates[0] ?? (relativeDay === undefined
     ? nextWeek ? offsetDate(today, 7 - weekdayIndex(today)) : undefined
     : offsetDate(today, relativeDay));
-  const weeks = text.match(/(?<![\d-])(\d{1,2})\s*(?:周|个星期|个礼拜|weeks?\b)|(?<![一二两三四五六七八九十周期拜])([一二两三四])\s*(?:周|个星期|个礼拜)(?![一二三四五六日天])/u);
-  const weekCount = weeks?.[1] ? Math.min(4, Number(weeks[1])) : ({ 一: 1, 二: 2, 两: 2, 三: 3, 四: 4 } as Record<string, number>)[weeks?.[2] ?? ""] ?? 0;
-  // While a draft is discussed, 4天 usually means days of training. Only a stated length changes the window then.
-  const days = text.match(previous ? /(?:接下来|未来|往后|连续|缩短(?:到|成|为)|缩(?:到|成)|延长(?:到|成|为)|\bnext)\s*(\d{1,2})\s*(?:天|days?\b)/u
-    : /(?<![\d-])(\d{1,2})\s*(?:天|days?\b)/u)?.[1];
+  const weeks = text.match(/(?<![\d-])(\d{1,2})\s*(?:周|个星期|个礼拜|weeks?\b)|(?<![一二两三四五六七八九十周期拜])([一二两三四五六七八九十]{1,3})\s*(?:周|个星期|个礼拜)(?![一二三四五六日天])/u);
+  // A draft holds four weeks at most.
+  const months = /[1-9一两二三]\s*个月的?\p{Script=Han}{0,6}(?:计划|方案|安排)/u.test(text);
+  const weekCount = months ? 4 : weeks ? Math.min(4, spokenNumber(weeks[1] ?? weeks[2])) : 0;
+  // While a draft is discussed, 4天 usually means days of training. Only a stated length, or more days than a week has, changes the window then.
+  const length = text.match(previous ? /(?:接下来|未来|往后|连续|缩短(?:到|成|为)|缩(?:到|成)|延长(?:到|成|为)|\bnext)\s*(\d{1,2})\s*(?:天|days?\b)|(?<![\d-])([89]|[1-9]\d)\s*(?:天|days?\b)/u
+    : /(?<![\d-])(\d{1,2})\s*(?:天|days?\b)/u);
+  const days = length?.[1] ?? length?.[2];
   const span = weekCount ? weekCount * 7 : days ? Math.max(1, Math.min(28, Number(days))) : undefined;
   const date = mentionedDate ?? previous?.date ?? today;
   const singleSession = !weekly && !starting.test(text) && (previous && !mentionedDate ? false

@@ -21,8 +21,9 @@ const modifierWords = /杠铃|哑铃|壶铃|绳索|弹力带|自重|史密斯|�
 const sameWords: { words: string[]; not?: RegExp }[] = [
   { words: ["肩推", "推肩", "肩部推举", "肩上推举"] }, { words: ["夹胸", "飞鸟"], not: /反向|后束/ },
   { words: ["摇摆", "甩摆", "摆荡", "摆动"] }, { words: ["举腿", "抬腿"] }, { words: ["登山跑", "登山者"] },
-  { words: ["臀推", "髋推"] }, { words: ["箭步蹲", "弓步蹲", "弓步"] }, { words: ["翻握", "反握"] },
+  { words: ["臀推", "髋推"] }, { words: ["弓箭步蹲", "弓箭步", "箭步蹲", "弓步蹲", "弓步"] }, { words: ["翻握", "反握"] },
   { words: ["单手", "单臂"] }, { words: ["龙门架", "绳索"] }, { words: ["助力", "辅助"] },
+  { words: ["史密斯机", "史密斯"] }, { words: ["保加利亚分腿蹲", "保加利亚深蹲", "保加利亚蹲"] },
 ];
 const knownWords = new RegExp([...sameWords.flatMap(({ words }) => words), modifierWords.source].join("|"), "g");
 
@@ -30,7 +31,7 @@ const knownWords = new RegExp([...sameWords.flatMap(({ words }) => words), modif
 function looseParts(phrase: string) {
   const known = phrase.match(knownWords) ?? [];
   const rest = phrase.replace(knownWords, " ").split(" ").filter(Boolean);
-  if (!known.length || rest.some((part) => part.length < 2)) return;
+  if (!known.length || rest.some((part) => part.length < 2 && part !== "臀")) return;
   return [...known, ...rest].map((part) => sameWords.find(({ words }) => words.includes(part)) ?? { words: [part] });
 }
 

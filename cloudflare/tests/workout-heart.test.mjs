@@ -346,6 +346,10 @@ test("complete openGym snapshot keeps IDs, translations, filtering and artwork s
   assert.ok(slider);
   assert.ok(filterRows(rows, { query: "", part: "", type: "", equipment: "exercise sliders", terms: [], any: true, gear: [] })
     .rows.some((entry) => entry.id === slider.id));
+  // Other everyday names of the same movement find it too.
+  for (const [query, found] of [["弓箭步蹲", "弓步蹲"], ["史密斯机深蹲", "史密斯深蹲"], ["哑铃保加利亚蹲", "哑铃保加利亚分腿蹲"], ["绳索臀后踢", "绳索跪姿臀部后踢"]]) {
+    assert.ok(filterRows(rows, { query, part: "", type: "", equipment: "", terms: [], any: true, gear: [] }).rows.some(({ name }) => name === found), query);
+  }
   for (const [name, id] of [["后脚抬高分腿蹲", "2290"], ["哑铃胸前屈肘伸臂", "0436"], ["站姿哑铃推肩", "0426"]]) {
     assert.equal(plannedCatalogueExercise(data, { name })?.id, id);
     assert.ok(spotterCatalogueVideo(id), id);

@@ -18,12 +18,14 @@ const unclearDay = (text: string) => vagueDay.test(text) || futureDay.test(text)
 const drank = /喝(?:了|完)|刚喝|饮用/u;
 const logs = new RegExp("(?<![忘日笔标])记(?!得|住|忆|性|者)|录(?!像|音|取|制)|(?:帮我|给我|再|多)\\s*加|(?<!增)加\\s*" + spokenNumeral + "\\s*[杯勺]", "u");
 const powderName = /蛋白粉|乳清|\bwhey\b/iu;
+// Undoing, correcting, declining, or a whole tub that is used up is not another shake.
+const notADrink = /撤销|撤回|取消|删|去掉|查看|记(?:错|重复)|改成|改为|不(?:想|要|用|必)?(?:再)?记|喝完了?[^,，。;；]{0,4}[桶罐袋]|(?:蛋白粉|乳清)\s*(?:都|快|刚好|已经|又)*要?喝完了?[\s,，。;；]*(?:要|该|得|需要|准备|想|去|再|帮我|给我)*(?:买|换|囤|下单|补货|推荐)/u;
 const nameKey = (name: string) => name.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
 
 /** Whether one message on its own says that the person drank a protein shake or asks to log one. */
 export function isSavedProteinCommand(message: string) {
   const note = message.normalize("NFKC").trim().replace(/[。.！!]$/u, "");
-  return !noLogging.test(note) && !otherPeople.test(note) && !/(?:仓库|入库)/u.test(note) &&
+  return !noLogging.test(note) && !notADrink.test(note) && !otherPeople.test(note) && !/(?:仓库|入库)/u.test(note) &&
     (drank.test(note) || logs.test(note)) && powderName.test(note);
 }
 
@@ -81,7 +83,8 @@ function cupsIn(text: string) {
   const first = numeric(found[0]) ?? 1;
   if (found.length === 1) {
     // 早上和晚上各喝了一杯
-    const times = new Set([...text.slice(0, found[0].index).matchAll(timesOfDay)].map(([time]) => time)).size;
+    const lead = text.slice(0, found[0].index);
+    const times = /早中晚/u.test(lead) ? 3 : /早晚(?![起饭餐])/u.test(lead) ? 2 : new Set([...lead.matchAll(timesOfDay)].map(([time]) => time)).size;
     return times > 1 && each.test(text) ? first * times : first;
   }
   // 早上喝了一杯，晚上又喝了一杯
@@ -127,8 +130,11 @@ export function interpretSavedProtein(text: string, today: string, product: Prot
   const liquidMl = numeric(note.match(milliliters)) ?? product.cupMl;
   const water = /(?:用|加|兑|冲)(?:\s*\d+(?:\.\d+)?\s*(?:m\s*l|毫升)\s*)?(?:清|纯)?水|(?:清|纯)?水(?:冲|泡)/iu.test(note);
   const milkFat = note.match(/(\d+(?:\.\d+)?)\s*%\s*(?:牛奶|牛乳)|(?:牛奶|牛乳)\s*(\d+(?:\.\d+)?)\s*%/u);
-  const specifiedFat = /全脂(?:奶|牛奶|牛乳)/u.test(note) ? 3.25 : milkFat ? Number(milkFat[1] ?? milkFat[2]) : undefined;
   const namedMilk = /牛奶|牛乳/u.test(note);
+  // The question about the milk is often answered with only 2%, 全脂 or 低脂的, which arrives after the last comma.
+  const saidFat = namedMilk ? note.match(/[,，]\s*(?:(?:是|用|按)的?\s*)?(?:(全脂)|(低脂)|(\d+(?:\.\d+)?)\s*%)[^,，]{0,4}$/u) : null;
+  const specifiedFat = /全脂(?:奶|牛奶|牛乳)/u.test(note) || saidFat?.[1] ? 3.25 : saidFat?.[2] ? 2
+    : milkFat ? Number(milkFat[1] ?? milkFat[2]) : saidFat ? Number(saidFat[3]) : undefined;
   const mixer = water ? undefined : specifiedFat !== undefined ? milkFor(specifiedFat) : product.mixer;
   if (!water && (specifiedFat !== undefined && !mixer ||
       namedMilk && (!mixer || !/牛奶|牛乳|^milk\b/iu.test(mixer.name)))) {

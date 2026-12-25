@@ -61,6 +61,8 @@ test("short how-to questions find their steps without the app's own wording", ()
     ["哪里有官方模板", "official-templates"],
     ["哪里有动作演示", "exercise-library"],
     ["在哪注销账号", "account-session"],
+    ["AI教练哪里打开", "coach"],
+    ["数据导出在哪里", "export"],
     ["A1 和 A2 怎么轮换？", "workout-sets"],
     ["怎么改训练计划", "reschedule"],
     ["明天有事，训练怎么改到后天", "reschedule"],
