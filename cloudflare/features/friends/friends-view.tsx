@@ -6,6 +6,7 @@ import { Anatomy } from "@/features/exercises/anatomy";
 import { exerciseMuscles } from "@/features/exercises/guidance";
 import { muscleNames, regionMuscle } from "@/features/exercises/labels";
 import { fromCatalogue, useCatalogue } from "@/features/exercises/open-gym";
+import { useBackStep } from "@/features/navigation/page-history";
 import { signInPath } from "@/features/auth/paths";
 import { errorText } from "@/shared/client";
 import { offsetDate, shortDate } from "@/shared/dates";
@@ -583,6 +584,8 @@ export function FriendsView({ enabled, owner, today, initialFriendId, initialDat
     setStatus("");
     scrollToTop();
   }
+
+  useBackStep(Boolean(friend) && !sharingOnly, back);
 
   function openAdd() {
     setInviteTab("search");

@@ -6,6 +6,7 @@ import { ClientError } from "@/shared/client";
 import { DateInput, Dialog } from "@/shared/ui";
 import { offsetDate, shortDate } from "@/shared/dates";
 import { cleanPlan, type Plan } from "@/features/plans/model";
+import { useBackStep } from "@/features/navigation/page-history";
 import { PlanFields } from "@/features/plans/plan-fields";
 import { copyProgram, copyProgramWeek, moveProgram } from "./builder";
 import { programSchema, type CoachingRules, type Program, type ProgramPreview, type ProgramRecord } from "./model";
@@ -138,6 +139,8 @@ export function ProgramView({ enabled, active = true, today, templates, saved }:
     if (dirty) { setModal("leave"); return; }
     setWork(null); setNotice(""); setError(""); setOutdated(false);
   }
+
+  useBackStep(Boolean(work), leave);
 
   function exportProgram() {
     if (!work) return;

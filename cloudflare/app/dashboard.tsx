@@ -21,6 +21,7 @@ import { sameJson } from "@/shared/same-json";
 import { asDate, momentText } from "@/shared/dates";
 import { loadLateModules } from "@/shared/late-view";
 import { Toast, useLostFocus } from "@/shared/ui";
+import { usePageHistory } from "@/features/navigation/page-history";
 import { useTrainingNavigation } from "@/features/training/navigation";
 import { TrainingNotice } from "@/features/training/training-notice";
 import { TrainingUnavailable } from "@/features/training/training-unavailable";
@@ -627,6 +628,10 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
     setSettingsPage(page);
     window.scrollTo({ top: 0 });
   }
+  usePageHistory({ view, setting: view === "settings" ? settingsPage : undefined }, !trainingNav.id && !sessionRedirect, (page) => {
+    go(page.view);
+    setSettingsPage(page.setting);
+  });
   function openNutrition(shortcut?: NutritionShortcut) {
     setNutritionShortcut(shortcut);
     setNutritionStartDate(undefined);
