@@ -5,7 +5,6 @@ import { CalendarPlus, ChevronRight, Heart } from "lucide-react";
 import { errorText } from "@/shared/client";
 import { Dialog } from "@/shared/ui";
 import type { WorkoutAppointment } from "./appointments";
-import type { Friend } from "./model";
 
 const endpoint = "/api/friends/engagement";
 const status = { pending: "待确认", accepted: "已约好", declined: "已婉拒", cancelled: "已取消" };
@@ -27,8 +26,11 @@ async function request<T>(options?: RequestInit): Promise<T> {
   return result as T;
 }
 
-export function EngagementButton({ kind, owner, buddy, openOwnLog }: {
-  kind: "cheers" | "appointments"; owner: string; buddy?: Friend; openOwnLog?: (id: string) => void;
+type Buddy = { id: string; name: string };
+
+export function EngagementButton({ kind, owner, buddy, waiting = false, openOwnLog, onChanged }: {
+  kind: "cheers" | "appointments"; owner: string; buddy?: Buddy; waiting?: boolean;
+  openOwnLog?: (id: string) => void; onChanged?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const title = kind === "cheers" ? "收到的加油" : "约下次训练";
@@ -38,17 +40,17 @@ export function EngagementButton({ kind, owner, buddy, openOwnLog }: {
     <section className="card padded friend-new">
       <button className="list-line friend-row" type="button" onClick={() => setOpen(true)}>
         <span className="tile mint"><Icon size={19} aria-hidden="true" /></span>
-        <span><strong>{title}</strong></span><ChevronRight size={18} aria-hidden="true" />
+        <span><strong>{title}{waiting && <span className="state-tag checked">有邀约待回复</span>}</strong></span><ChevronRight size={18} aria-hidden="true" />
       </button>
     </section>
-    {open && <EngagementDialog kind={kind} title={title} owner={owner} buddy={buddy} onClose={() => setOpen(false)}
+    {open && <EngagementDialog kind={kind} title={title} owner={owner} buddy={buddy} onClose={() => setOpen(false)} onChanged={onChanged}
       openOwnLog={openOwnLog && ((id) => { setOpen(false); openOwnLog(id); })} />}
   </>;
 }
 
-function EngagementDialog({ kind, title, owner, buddy, onClose, openOwnLog }: {
-  kind: "cheers" | "appointments"; title: string; owner: string; buddy?: Friend;
-  onClose: () => void; openOwnLog?: (id: string) => void;
+export function EngagementDialog({ kind, title, owner, buddy, onClose, openOwnLog, onChanged }: {
+  kind: "cheers" | "appointments"; title: string; owner: string; buddy?: Buddy;
+  onClose: () => void; openOwnLog?: (id: string) => void; onChanged?: () => void;
 }) {
   const [data, setData] = useState<Engagement>();
   const [attempt, setAttempt] = useState(0);
@@ -80,6 +82,7 @@ function EngagementDialog({ kind, title, owner, buddy, onClose, openOwnLog }: {
       });
       setData((current) => ({ cheers: current?.cheers ?? [], appointments: result.appointments }));
       setNotice(message);
+      onChanged?.();
       return true;
     } catch (reason) {
       setError(errorText(reason));

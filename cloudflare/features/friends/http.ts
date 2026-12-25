@@ -30,7 +30,8 @@ export async function readFriendsRequest(request: Request, db: D1Database, user:
   if (search !== null) {
     const mode = peopleSearchMode.optional().safeParse(query.get("mode") ?? undefined);
     if (!mode.success) throw new HttpError(400, "请选择好友或搭子搜索。");
-    return json({ results: await searchPeople(db, user.id, search, mode.data) });
+    // Builds that send no mode searched nicknames, which now finds nobody: people are found by username only.
+    return json({ results: mode.data ? await searchPeople(db, user.id, search, mode.data) : [] });
   }
   const feedVersion = query.get("feed");
   if (feedVersion === "1" || feedVersion === "2") {

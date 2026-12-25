@@ -241,6 +241,8 @@ test("only new, recent check-ins notify eligible connected friends or buddies on
   assert.equal(buddy.items.length, 1);
   assert.equal(buddy.items[0].kind, "friend-workout");
   assert.equal(buddy.items[0].actorName, "Alex");
+  // The notice carries the day the workout counts for, so opening it the next morning shows that day.
+  assert.deepEqual([buddy.items[0].workoutId, buddy.items[0].date], [id, data.date]);
   assert.doesNotMatch(JSON.stringify(buddy), /private workout name|private note/i);
   for (const owner of ["alex", "lee", "stranger", "muted", "closed"]) assert.deepEqual((await inbox(owner)).items, []);
 

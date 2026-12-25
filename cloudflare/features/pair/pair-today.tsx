@@ -5,6 +5,8 @@ import { shortDate } from "@/shared/dates";
 import type { Person, TrainingEntry } from "@/shared/state";
 import { avatar } from "@/shared/ui";
 
+const invitationTime = new Intl.DateTimeFormat("zh-CN", { month: "long", day: "numeric", weekday: "short", hour: "2-digit", minute: "2-digit" });
+
 type PairTodayProps = {
   me: Person;
   partner?: Person | null;
@@ -21,6 +23,8 @@ type PairTodayProps = {
   busy: boolean;
   sentCheer: boolean;
   receivedCheer: boolean;
+  invitation?: { startsAt: number };
+  onInvitation?: () => void;
   onShowLog: (log: TrainingEntry) => void;
   onCheer: () => void;
   onConnect: () => void;
@@ -62,7 +66,7 @@ function Member({ name, person, mine, status, log, open, checked = Boolean(log) 
 
 export function PairToday({
   me, partner, partnerName, partnerHidden = false, myToday, partnerToday, latestPartner, today, partnerLastDay, signedIn, loading, unavailable,
-  busy, sentCheer, receivedCheer, onShowLog, onCheer, onConnect, onPartnerHistory,
+  busy, sentCheer, receivedCheer, invitation, onInvitation, onShowLog, onCheer, onConnect, onPartnerHistory,
 }: PairTodayProps) {
   const buddy = signedIn ? partner ?? undefined : undefined;
   const mine = signedIn ? myToday.find((log) => log.owner === me.id && log.kind === "log") : undefined;
@@ -85,6 +89,10 @@ export function PairToday({
       <Member name={buddy ? partnerName ?? buddy.name : "训练搭子"} person={buddy} status={buddyStatus} log={theirs} checked={buddyChecked}
         open={(log) => onPartnerHistory ? onPartnerHistory(log.data.date) : onShowLog(log)} />
     </div>
+    {buddy && invitation && onInvitation && <button type="button" className="pair-today-recent" onClick={onInvitation}>
+      <span><small>搭子约你训练 · 待回复</small><strong>{invitationTime.format(invitation.startsAt)}</strong></span>
+      <ChevronRight size={17} aria-hidden="true" />
+    </button>}
     {recentDay && onPartnerHistory && <button type="button" className="pair-today-recent" onClick={() => onPartnerHistory(recentDay)}>
       <span><small>搭子最近打卡 · {shortDate(recentDay)}</small><strong>{latestPartner?.data.date === recentDay ? latestPartner.data.plan.title : "已打卡"}</strong></span>
       <ChevronRight size={17} aria-hidden="true" />

@@ -204,6 +204,10 @@ export async function changeCoaching(db: D1Database, actor: CoachingActor, input
   if (input.action === "revokeInvite") { await db.prepare("DELETE FROM coaching_invites WHERE coach_id = ?").bind(actor.id).run(); return { ok: true }; }
   if (input.action === "inspectInvite") { const row = await inspectInvite(db, actor.id, input.code); return { coachName: row.coach_name, expiresAt: row.expires_at }; }
   if (input.action === "join") {
+    // A retry after a lost answer finds the invitation claimed by the caller, with the connection still active.
+    const done = await db.prepare("SELECT " + linkColumns + " FROM coaching_links l JOIN coaching_invites i ON i.coach_id=l.coach_id " +
+      "AND i.claimed_by=l.student_id WHERE i.code_hash=? AND i.claimed_by=? AND l.ended_at IS NULL").bind(await digest(input.code), actor.id).first<LinkRow>();
+    if (done) return { link: link(done) };
     const invite = await inspectInvite(db, actor.id, input.code);
     const id = crypto.randomUUID();
     const nonce = crypto.randomUUID();

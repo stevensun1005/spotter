@@ -50,6 +50,7 @@ import { saveCoachProtein } from "@/features/nutrition/coach-protein-save";
 import { HomeNutrition } from "@/features/nutrition/home-nutrition";
 import { useNutritionPreferences } from "@/features/nutrition/nutrition-preferences";
 import type { NutritionShortcut } from "@/features/nutrition/nutrition-summary";
+import { EngagementDialog } from "@/features/friends/engagement-panel";
 import { BuddyFinder, FriendsView } from "@/features/friends/friends-view";
 import { useContactRemarks } from "@/features/friends/remarks-client";
 import { planCompletions } from "@/features/plans/completion";
@@ -84,7 +85,7 @@ import { useWorkoutReminder } from "@/features/settings/reminders";
 
 type View = "today" | "plans" | "programs" | "assistant" | "coaching" | "stats" | "friends" | "nutrition" | "body" | "data" | "settings";
 type KeyedPlan = { id: string; data: Plan; revision?: string };
-type Overlay = { kind: "pair" | "launch" | "friend-sharing" } |
+type Overlay = { kind: "pair" | "launch" | "friend-sharing" | "invitation" } |
   { kind: "schedule"; restDay?: string; settings: Schedule; revision: string | null } |
   { kind: "move"; item: PlanEntry } |
   { kind: "delete"; itemId: string; label: string; type: "plan" | "draft"; revision?: string } |
@@ -948,7 +949,7 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
             <PairToday me={me} partner={partner} partnerName={partnerName} partnerHidden={room?.partnerTrainingShared === false}
               myToday={myToday} partnerToday={partnerToday} latestPartner={latestPartner} today={today} partnerLastDay={partnerLastDay}
               signedIn={!demo} loading={buddyStatus === "loading"} unavailable={buddyStatus === "offline"} busy={busy}
-              sentCheer={sentCheer} receivedCheer={receivedCheer} onShowLog={(log) => open({ kind: "log", log })}
+              sentCheer={sentCheer} receivedCheer={receivedCheer} invitation={room?.invitation} onInvitation={() => open({ kind: "invitation" })} onShowLog={(log) => open({ kind: "log", log })}
               onConnect={() => open({ kind: "pair" })}
               onPartnerHistory={showBuddy}
               onCheer={() => {
@@ -1101,7 +1102,7 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
               savePins={viewer && libraryReady ? (ids) => library.save({ kind: "stats-pins", ids }) : undefined} />}
         </div>}
         {view === "friends" && <FriendsView key={(viewer?.id ?? "guest") + ":" + (friendFocus?.id ?? "friends")} enabled={Boolean(viewer)} owner={viewer?.id}
-          today={today} initialFriendId={friendFocus?.id} initialDate={friendFocus?.date} remarks={contactRemarks} onChanged={() => void refresh()}
+          today={today} initialFriendId={friendFocus?.id} initialDate={friendFocus?.date} remarks={contactRemarks} onChanged={() => void refresh()} invitationWaiting={Boolean(room?.invitation)}
           openOwnLog={(id) => { const log = logs.find((entry) => entry.id === id && entry.owner === viewer?.id); if (log) open({ kind: "log", log }); }} />}
 
         <CoachSheet size={coachSheet} inlineOpen={assistantPage} mode={assistantMode} onModeChange={changeAssistantMode}
@@ -1241,15 +1242,18 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
       onDiscard={() => { discardQueuedCheckin(overlay.log.id); close(); setToast("这次打卡已删除"); void refresh(); }}
       onEdit={viewer && overlay.log.owner === me.id && !pendingLog ? (data) => saveLogEdit(overlay.log, data) : undefined}
       onTemplate={viewer && overlay.log.owner === me.id && !pendingLog ? () => openTemplate(overlay.log.data.plan) : undefined} />}
+    {overlay?.kind === "invitation" && viewer && partner && <EngagementDialog kind="appointments" title="约下次训练" owner={viewer.id}
+      buddy={{ id: partner.id, name: partnerName ?? partner.name }} onClose={close} onChanged={() => void refresh()} />}
     {overlay?.kind === "pair" && <Dialog title="搭子空间" onClose={close}>
       <div className="dialog-body form-fields">
-        {viewer && !partner && <p className="muted">双方同意后会连接搭子。训练和饮食的共享范围可在好友分享设置调整。</p>}
-        {viewer && !partner && <BuddyFinder key={viewer.id} owner={viewer.id} onConnected={() => { void refresh(); setToast("搭子已连接"); }} />}
+        {viewer && !partner && <p className="muted">双方同意后会连接搭子，可以查看彼此的训练。饮食默认不共享，需要时各自在「设置 → 账号 → 好友分享设置」打开。</p>}
+        {viewer && !partner && <BuddyFinder key={viewer.id} owner={viewer.id} onConnected={() => { void refresh(); setToast("搭子已连接"); }} onChanged={() => void refresh()} />}
         {demo ? <><p className="muted">登录训练搭子后，你可以创建搭子空间，也可以输入对方的邀请码。</p><a className="button primary" href={signInPath()}><LogIn size={18} /> 登录</a></> :
           partner ? <div className="partner-row"><span className="avatar lilac">{avatar(partner.name)}</span><div><strong>{partnerName}</strong><small>可以查看彼此的打卡和训练详情。</small></div><span className="state-tag checked">已连接</span></div> :
-          room?.invite ? <><p className="muted">把邀请码发给搭子。对方需要先有网站访问权限，再登录并输入邀请码。</p><input aria-label="搭子邀请码" value={room.invite} readOnly onFocus={(e) => e.target.select()} /><button className="button primary" onClick={() => void copy(room.invite!, "已复制邀请码")}><Copy size={17} /> 复制邀请码</button></> :
-          <><button className="button primary" disabled={busy} onClick={() => void act(async () => { await post({ action: "create" }); await refresh(); })}><Users size={18} /> 创建搭子空间</button>
-            <form className="form-fields join-form" onSubmit={(e) => { e.preventDefault(); void act(async () => { await post({ action: "join", invite: invite.trim().toLowerCase() }); await refresh(); setInvite(""); setToast("搭子已连接"); }); }}><label>已有邀请码<input value={invite} onChange={(e) => setInvite(e.target.value)} placeholder="粘贴搭子的邀请码" autoCapitalize="none" spellCheck={false} /></label><button className="button outline" disabled={busy || !/^[a-fA-F0-9]{32}$/.test(invite.trim())}>加入搭子空间</button></form></>}
+          <>{room?.invite
+              ? <><p className="muted">把邀请码发给搭子。对方需要先有网站访问权限，再登录并输入邀请码。</p><input aria-label="搭子邀请码" value={room.invite} readOnly onFocus={(e) => e.target.select()} /><button className="button primary" onClick={() => void copy(room.invite!, "已复制邀请码")}><Copy size={17} /> 复制邀请码</button></>
+              : <button className="button primary" disabled={busy} onClick={() => void act(async () => { await post({ action: "create" }); await refresh(); })}><Users size={18} /> 创建搭子空间</button>}
+            <form className="form-fields join-form" onSubmit={(e) => { e.preventDefault(); void act(async () => { await post({ action: "join", invite: invite.trim().toLowerCase() }); await refresh(); setInvite(""); setToast("搭子已连接"); }); }}><label>{room?.invite ? "或输入搭子发来的邀请码" : "已有邀请码"}<input value={invite} onChange={(e) => setInvite(e.target.value)} placeholder="粘贴搭子的邀请码" autoCapitalize="none" spellCheck={false} /></label><button className="button outline" disabled={busy || !/^[a-fA-F0-9]{32}$/.test(invite.trim())}>加入搭子空间</button></form></>}
         {partner && !demo && <button className="button outline" type="button" onClick={() => { close(); showBuddy(); }}>查看搭子记录</button>}
         {partner && !demo && room?.connectionId && <DisconnectPair key={room.connectionId} name={partnerName ?? partner.name} busy={busy}
           onDisconnect={() => void act(async () => {

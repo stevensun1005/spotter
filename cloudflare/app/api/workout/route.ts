@@ -15,6 +15,7 @@ import { syncWorkoutProteinMeal } from "@/features/training/protein-nutrition";
 import { changesFrom, parseRevisionTag, revisionTag, stateRevision } from "@/features/training/state-revision";
 import type { StateChanges } from "@/features/training/state-changes";
 import { buddyCheckins, friendCurrentDay, friendDateLimited, friendDateVisible } from "@/features/friends/server";
+import { waitingInvitation } from "@/features/friends/appointments";
 import { activePair, disconnectPair, joinPair, membership, sendPairCheer, validTimeZone } from "@/features/pair/server";
 import { publicPartnerSession } from "@/features/friends/public-training";
 import { dispatchNotifications, notificationAudience, shouldNotifyWorkout, workoutNotificationInsert, type NotificationEvent } from "@/features/notifications/server";
@@ -112,7 +113,7 @@ export async function GET(request?: Request) {
     "OR (e.kind = 'cheer' AND json_extract(e.payload, '$.connection') = ? AND json_extract(e.payload, '$.recipient') = ?)))" : "";
   const ownCheerArgs = pair ? [pair[0], pair[2], ...pair] : [];
   const partnerArgs = pair ? [pair[2], ...pair, ...partnerVisibility.args, pair[0], me.id] : [];
-  const [rows, partnerCheckins, stillPaired, profiles, partnerPlans, completedPlans] = await Promise.all([
+  const [rows, partnerCheckins, stillPaired, profiles, partnerPlans, completedPlans, invitation] = await Promise.all([
     env.DB.prepare("SELECT e.id, e.owner, e.kind, e.payload, e.updated, json_extract(t.payload, '$.plan') AS templatePlan FROM entries e" + ownTemplateJoin +
       "WHERE ((e.owner = ? AND (e.kind IN ('plan', 'draft', 'log')" + ownCheer + "))" + partnerFilter + ")" +
       dateFilter + " ORDER BY e.updated DESC")
@@ -132,6 +133,8 @@ export async function GET(request?: Request) {
       "JOIN entries plan ON plan.owner=log.owner AND plan.id=json_extract(log.payload,'$.planId') AND plan.kind='plan' " +
       "WHERE log.owner=? AND log.kind='log' AND json_extract(log.payload,'$.date') < ?"
     ).bind(me.id, historyFrom).all<{ id: string }>() : undefined,
+    pair && !history ? env.DB.prepare("SELECT id, starts_at AS startsAt " + waitingInvitation)
+      .bind(me.id, pair[0], Date.now()).first<{ id: string; startsAt: number }>() : undefined,
   ]);
   const sharedPlanIds = new Set((partnerPlans?.results ??
     rows.results.filter((row) => row.owner === partner && row.kind === "plan")).map((row) => row.id));
@@ -163,6 +166,7 @@ export async function GET(request?: Request) {
         partnerCheckins,
         partnerTrainingShared: true,
         partnerCheckinsFrom: stillPaired?.recentOnly ? offsetDate(today, -2) : undefined,
+        ...(invitation ? { invitation } : {}),
       } : {}),
     } : null,
   };

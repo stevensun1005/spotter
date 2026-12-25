@@ -48,17 +48,22 @@ function allowedRecipient(audience: NotificationAudience): { sql: string; args: 
 
 export async function notificationInbox(db: D1Database, owner: string, now = Date.now()) {
   const [items, preferences] = await Promise.all([
-    db.prepare("SELECT n.id, n.kind, n.actor AS actorId, " + senderName + " AS actorName, n.created_at AS createdAt, n.read_at AS readAt " +
-      "FROM notifications n WHERE n.recipient = ? AND " + canRead + " ORDER BY n.created_at DESC, n.id DESC LIMIT 50")
+    db.prepare("SELECT n.id, n.kind, n.actor AS actorId, " + senderName + " AS actorName, n.created_at AS createdAt, n.read_at AS readAt, " +
+      // The day the workout counts for, so opening the notice shows that day instead of today.
+      "e.id AS workoutId, json_extract(e.payload, '$.date') AS date FROM notifications n " +
+      "LEFT JOIN entries e ON n.kind = 'friend-workout' AND e.owner = n.actor AND e.id = n.reference AND e.kind = 'log' " +
+      "WHERE n.recipient = ? AND " + canRead + " ORDER BY n.created_at DESC, n.id DESC LIMIT 50")
       .bind(owner, now - 2 * day)
-      .all<{ id: string; kind: NotificationKind; actorId: string; actorName: string; createdAt: number; readAt: number | null }>(),
+      .all<{ id: string; kind: NotificationKind; actorId: string; actorName: string; createdAt: number; readAt: number | null;
+        workoutId: string | null; date: string | null }>(),
     db.prepare("SELECT buddy_reminders AS buddyReminders, friend_workouts AS friendWorkouts " +
       "FROM notification_preferences WHERE owner = ?").bind(owner)
       .first<{ buddyReminders: number; friendWorkouts: number }>(),
   ]);
   return {
-    items: items.results.map(({ id, kind, actorId, actorName, createdAt, readAt }) => ({
+    items: items.results.map(({ id, kind, actorId, actorName, createdAt, readAt, workoutId, date }) => ({
       id, kind, actorId, actorName: publicName(actorName), createdAt: new Date(createdAt).toISOString(), read: readAt !== null,
+      ...(workoutId && date ? { workoutId, date } : {}),
     })),
     preferences: {
       buddyReminders: Boolean(preferences?.buddyReminders ?? true),

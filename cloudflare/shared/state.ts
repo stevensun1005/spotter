@@ -11,6 +11,8 @@ export type Pair = {
   partnerCheckins?: Checkin[];
   partnerCheckinsFrom?: string;
   partnerTrainingShared?: boolean;
+  /** The next training invitation from the partner that still needs an answer. */
+  invitation?: { id: string; startsAt: number };
 };
 type EntryBase = { id: string; owner: string; updated: string };
 export type PlanEntry = EntryBase & { kind: "plan"; data: Plan };

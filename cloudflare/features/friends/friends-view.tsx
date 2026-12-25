@@ -391,7 +391,7 @@ function FriendRequests({ state, busy, respond, safety }: {
   </>;
 }
 
-export function BuddyFinder({ owner, onConnected }: { owner: string; onConnected: () => void }) {
+export function BuddyFinder({ owner, onConnected, onChanged }: { owner: string; onConnected: () => void; onChanged: () => void }) {
   const url = handleSocialEndpoint;
   const [refresh, setRefresh] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -416,7 +416,11 @@ export function BuddyFinder({ owner, onConnected }: { owner: string; onConnected
       }));
       setNotice(message);
       if (body.action === "respond" && body.decision === "accept") onConnected();
-    } catch (reason) { setError(errorText(reason)); }
+    } catch (reason) {
+      setError(errorText(reason));
+      // The other person may have answered first. Read the requests and the connection again.
+      if (body.action === "respond") { setRefresh((value) => value + 1); onChanged(); }
+    }
     finally { setBusy(false); }
   }
 
@@ -474,10 +478,11 @@ function RemarkEditor({ nickname, remark, save, close, onSaved }: {
   </Dialog>;
 }
 
-export function FriendsView({ enabled, owner, today, initialFriendId, initialDate, sharingOnly = false, onChanged, openOwnLog, remarks }: {
+export function FriendsView({ enabled, owner, today, initialFriendId, initialDate, sharingOnly = false, onChanged, openOwnLog, remarks, invitationWaiting }: {
   enabled: boolean; owner?: string; today: string; initialFriendId?: string; initialDate?: string; sharingOnly?: boolean; onChanged?: () => void;
   remarks?: ContactRemarks;
   openOwnLog?: (id: string) => void;
+  invitationWaiting?: boolean;
 }) {
   const sharingView = useRef<HTMLDivElement>(null);
   const listUrl = sharingOnly ? endpoint : endpoint + "?" + new URLSearchParams({ today });
@@ -632,6 +637,8 @@ export function FriendsView({ enabled, owner, today, initialFriendId, initialDat
       setStatus(message);
     } catch (reason) {
       setError(errorText(reason));
+      // The other person may have answered or withdrawn first, so the lists on screen are old.
+      if (body.action === "respond") setLoadAttempt((value) => value + 1);
     } finally {
       setBusy(false);
     }
@@ -756,7 +763,7 @@ export function FriendsView({ enabled, owner, today, initialFriendId, initialDat
           </button>
         </section>
         {friendList}
-        {owner && buddy && <EngagementButton kind="appointments" owner={owner} buddy={buddy} />}
+        {owner && buddy && <EngagementButton kind="appointments" owner={owner} buddy={buddy} waiting={invitationWaiting} onChanged={onChanged} />}
       </>}
       {tab === "feed" && <>{owner && <EngagementButton kind="cheers" owner={owner} openOwnLog={openOwnLog} />}
         {feed.data ? <FriendFeed days={feed.data.days} today={today} remarks={remarks?.values} open={openFriend}

@@ -360,7 +360,7 @@ export async function changeFriends(db: D1Database, user: Person, mutation: Frie
         .bind(...invited, user.id, user.id),
       db.prepare("DELETE FROM friend_invites WHERE " + validInvite).bind(...invited),
     ]);
-    if (!linked.meta.changes) throw new HttpError(409, "邀请码无效、已使用、已过期或是你自己的。");
+    if (!linked.meta.changes) throw new HttpError(409, "邀请码无效、已使用、已过期或是你自己的。如果刚刚添加过，刷新联系人即可看到对方。");
     return;
   }
   const relation = await getFriend(db, user.id, mutation.id);

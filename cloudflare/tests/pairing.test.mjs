@@ -1,0 +1,105 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { test } from "node:test";
+import { database, request, signIn } from "./support/app.mjs";
+
+const { GET, POST } = await import("../app/api/workout/route.ts");
+const { POST: engage } = await import("../app/api/friends/engagement/route.ts");
+const { changeCoaching } = await import("../features/coaching/server.ts");
+const { changeSafety } = await import("../features/friends/safety-server.ts");
+
+async function post(owner, body, status = 200) {
+  signIn(owner);
+  const response = await POST(request("/api/workout", body));
+  assert.equal(response.status, status, JSON.stringify(await response.clone().json()));
+}
+async function load(owner, tag) {
+  signIn(owner);
+  const response = await GET(request("/api/workout?changes=1", undefined, tag ? { "If-None-Match": tag } : {}));
+  return { status: response.status, tag: response.headers.get("etag"), room: response.status === 304 ? undefined : (await response.json()).room };
+}
+const members = (db) => db.sqlite.prepare("SELECT user, room, share_nutrition AS meals FROM members ORDER BY user").all().map((row) => ({ ...row }));
+
+test("pairing by code keeps meals private and accepts the same code again after a lost answer", async (t) => {
+  const db = database(t);
+  await post("alex", { action: "create" });
+  const { invite } = (await load("alex")).room;
+  await post("sam", { action: "join", invite });
+  const [alex, sam] = members(db);
+  assert.equal(alex.room, sam.room);
+  assert.deepEqual([alex.meals, sam.meals], [0, 0]);
+
+  // One of them turns sharing on. Repeating the code must not turn it off again.
+  db.sqlite.exec("UPDATE members SET share_nutrition = 1 WHERE user = 'alex'");
+  await post("sam", { action: "join", invite });
+  assert.deepEqual(members(db).map(({ meals }) => meals), [1, 0]);
+  await post("lee", { action: "join", invite }, 409);
+  assert.equal(members(db).length, 2);
+});
+
+test("someone waiting in a space of their own can still enter the partner's code", async (t) => {
+  const db = database(t);
+  for (const id of ["alex", "sam"]) db.account(id);
+  await post("alex", { action: "create" });
+  await post("sam", { action: "create" });
+  const code = (await load("alex")).room.invite;
+  const own = (await load("sam")).room.invite;
+  const before = members(db);
+
+  // A code that cannot be used leaves the person's own space alone.
+  for (const invite of [own, "0".repeat(32)]) await post("sam", { action: "join", invite }, 409);
+  assert.deepEqual(members(db), before);
+  await changeSafety(db, "alex", { action: "block", id: "sam", expectedOwner: "alex" });
+  await post("sam", { action: "join", invite: code }, 409);
+  assert.deepEqual(members(db), before);
+  await changeSafety(db, "alex", { action: "unblock", id: "sam", expectedOwner: "alex" });
+
+  await post("sam", { action: "join", invite: code });
+  assert.equal(new Set(members(db).map(({ room }) => room)).size, 1);
+  assert.equal(db.sqlite.prepare("SELECT COUNT(*) AS n FROM rooms").get().n, 1);
+  assert.equal((await load("sam")).room.partner.id, "alex");
+
+  // A connected pair is not broken up by another code.
+  await post("lee", { action: "create" });
+  await post("sam", { action: "join", invite: (await load("lee")).room.invite }, 409);
+  assert.equal((await load("sam")).room.partner.id, "alex");
+});
+
+test("an unanswered training invitation reaches the partner's home page and leaves it once answered", async (t) => {
+  const db = database(t);
+  db.pair("alex", "sam");
+  const { tag } = await load("sam");
+  const id = randomUUID();
+  const startsAt = Date.now() + 86_400_000;
+  const answer = async (owner, body) => {
+    signIn(owner);
+    assert.equal((await engage(request("/api/friends/engagement", { expectedOwner: owner, ...body }))).status, 200);
+  };
+  await answer("alex", { action: "propose", id, partner: "sam", startsAt, note: "健身房门口" });
+  const waiting = await load("sam", tag);
+  assert.equal(waiting.status, 200);
+  assert.deepEqual(waiting.room.invitation, { id, startsAt });
+  assert.equal((await load("sam", waiting.tag)).status, 304);
+  assert.equal((await load("alex")).room.invitation, undefined);
+
+  await answer("sam", { action: "accept", id });
+  const answered = await load("sam", waiting.tag);
+  assert.equal(answered.status, 200);
+  assert.equal(answered.room.invitation, undefined);
+
+  db.sqlite.prepare("UPDATE buddy_workout_appointments SET status = 'pending', starts_at = ?").run(Date.now() - 1);
+  assert.equal((await load("sam")).room.invitation, undefined);
+});
+
+test("entering a coach's code again after a lost answer returns the same connection", async (t) => {
+  const db = database(t);
+  const [coach, learner, other] = ["coach", "learner", "other"].map((id) => ({ id: db.account(id), name: id }));
+  const { invite } = await changeCoaching(db, coach, { action: "invite" });
+  const join = (actor, shareDetails = false) => changeCoaching(db, actor, { action: "join", code: invite.code, confirmed: true, shareDetails });
+  const first = await join(learner);
+  assert.deepEqual(await join(learner, true), first);
+  assert.equal(db.sqlite.prepare("SELECT COUNT(*) AS n FROM coaching_links").get().n, 1);
+  await assert.rejects(join(other), { status: 409 });
+  await changeCoaching(db, learner, { action: "disconnect", linkId: first.link.id });
+  await assert.rejects(join(learner), { status: 409 });
+});
