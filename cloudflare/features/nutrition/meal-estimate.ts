@@ -9,7 +9,9 @@ export const mealEstimateProperties = {
 
 const completeMeal = mealPhotoDraftSchema.extend({
   grams: mealPhotoDraftSchema.shape.grams.unwrap(),
-  estimate: z.string().trim().min(1).max(240).nullish(),
+  // A long name or explanation is shortened, so its length never costs the estimate.
+  name: z.string().trim().min(1).transform((name) => name.slice(0, 100).trim()),
+  estimate: z.string().nullish().transform((text) => text?.trim().slice(0, 240)),
 });
 
 export const roundNutrition = (value: number) => Math.round(value * 100) / 100;

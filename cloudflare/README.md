@@ -76,7 +76,7 @@ npx --no-install wrangler deploy --config dist/server/wrangler.production.json
 
 ### TestFlight 社交接口
 
-如需独立的测试渠道，`spotter-beta-api` 使用同一个 `spotter-free` D1 与会话处理 Beta App 的好友和头像。配置该 Worker 后，用 `SPOTTER_BETA_SOCIAL_API_ENABLED=YES` 归档相应 TestFlight 构建。
+如需独立的测试渠道，`spotter-beta-api` 使用同一个 `spotter-free` D1 与会话处理 Beta App 的好友和头像。`features/friends`、`features/pair` 或 `features/auth` 有改动时，部署主 Worker 后也要重新部署它，否则拉黑、举报等规则在 Beta App 里不生效。配置该 Worker 后，用 `SPOTTER_BETA_SOCIAL_API_ENABLED=YES` 归档相应 TestFlight 构建。
 
 ```sh
 CLOUDFLARE_ACCOUNT_ID=your-account-id SPOTTER_D1_DATABASE_ID=your-d1-id node scripts/prepare-beta-api.mjs

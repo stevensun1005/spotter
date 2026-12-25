@@ -72,14 +72,15 @@ export async function sendBuddyRequest(db: D1Database, sender: Person, receiver:
   throw new HttpError(409, "你或对方已有训练搭子。");
 }
 
+/** False when this id is not a buddy request that the user can still answer. */
 export async function respondBuddyRequest(db: D1Database, user: Person, id: string, decision: "accept" | "decline" | "cancel",
   betaSocialDefaults = false, shareNutrition?: boolean) {
   const actor = decision === "cancel" ? "sender" : "receiver";
   const addressed = await db.prepare("SELECT 1 FROM buddy_requests WHERE id = ? AND " + actor + " = ?").bind(id, user.id).first();
   if (!addressed) return false;
   if (decision !== "accept") {
-    await db.prepare("DELETE FROM buddy_requests WHERE id = ? AND " + actor + " = ?").bind(id, user.id).run();
-    return true;
+    const { meta } = await db.prepare("DELETE FROM buddy_requests WHERE id = ? AND " + actor + " = ?").bind(id, user.id).run();
+    return Boolean(meta.changes);
   }
 
   const room = crypto.randomUUID();
@@ -119,9 +120,9 @@ export async function respondBuddyRequest(db: D1Database, user: Person, id: stri
       "WHERE b.first_id IN (a.first_id, a.second_id) OR b.second_id IN (a.first_id, a.second_id))"
     ).bind(id, user.id),
   ]);
-  if (!joined.meta.changes && !consumed.meta.changes &&
-      await db.prepare("SELECT 1 FROM buddy_requests WHERE id = ? AND receiver = ?").bind(id, user.id).first()) {
+  if (joined.meta.changes || consumed.meta.changes) return true;
+  if (await db.prepare("SELECT 1 FROM buddy_requests WHERE id = ? AND receiver = ?").bind(id, user.id).first()) {
     throw new HttpError(409, "你或对方已有训练搭子。");
   }
-  return true;
+  return false;
 }

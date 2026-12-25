@@ -62,6 +62,15 @@ test("linked carb cycle follows current goals and cut phases without changing ex
   assert.equal(targetForDate([linked], "2026-11-22").calories, 0);
 });
 
+test("a calorie-only goal keeps its calories on a medium day of a fixed-gram carb cycle", () => {
+  const calories = { ...target, values: { calories: 2000, protein: 0, carbs: 0, fat: 0, water: 0 } };
+  const plan = { kind: "nutrition-plan", carbCycle: planning.carbCycle };
+  const energyOn = (date) => plannedTargetForDate([calories, plan], date).calories;
+  assert.equal(energyOn("2026-11-25"), 2000);
+  assert.equal(energyOn("2026-11-23"), 2000 + 4 * (300 - 230));
+  assert.equal(energyOn("2026-11-24"), 2000 - 4 * (230 - 180));
+});
+
 test("automatic cycle balances training and lower-load days using the saved goal and activity", () => {
   const cycle = { ...planning.carbCycle, auto: { overrides: {} } };
   const start = "2026-11-23";

@@ -17,6 +17,9 @@ const day = 86_400_000;
 const senderName = accountName("n.actor", "'训练好友'");
 const buddyCanRead = "EXISTS (SELECT 1 FROM members viewer JOIN members peer ON viewer.room = peer.room " +
   "WHERE viewer.user = n.recipient AND peer.user = n.actor AND viewer.room = n.reference)";
+// The training partner comes first when a sender has more devices to reach than one request may push to.
+const trainingPartner = "EXISTS (SELECT 1 FROM members viewer JOIN members peer ON viewer.room = peer.room " +
+  "WHERE viewer.user = n.recipient AND peer.user = n.actor)";
 const friendCanRead = sharedCheckinCondition("n.recipient", "n.actor") +
   " AND (NOT EXISTS (SELECT 1 FROM friend_profiles f WHERE f.recent_only = 1 " +
   "AND f.owner IN (n.actor, n.recipient)) OR n.created_at >= ?)";
@@ -48,17 +51,22 @@ function allowedRecipient(audience: NotificationAudience): { sql: string; args: 
 
 export async function notificationInbox(db: D1Database, owner: string, now = Date.now()) {
   const [items, preferences] = await Promise.all([
-    db.prepare("SELECT n.id, n.kind, n.actor AS actorId, " + senderName + " AS actorName, n.created_at AS createdAt, n.read_at AS readAt " +
-      "FROM notifications n WHERE n.recipient = ? AND " + canRead + " ORDER BY n.created_at DESC, n.id DESC LIMIT 50")
+    db.prepare("SELECT n.id, n.kind, n.actor AS actorId, " + senderName + " AS actorName, n.created_at AS createdAt, n.read_at AS readAt, " +
+      // The day the workout counts for, so opening the notice shows that day instead of today.
+      "e.id AS workoutId, json_extract(e.payload, '$.date') AS date FROM notifications n " +
+      "LEFT JOIN entries e ON n.kind = 'friend-workout' AND e.owner = n.actor AND e.id = n.reference AND e.kind = 'log' " +
+      "WHERE n.recipient = ? AND " + canRead + " ORDER BY n.created_at DESC, n.id DESC LIMIT 50")
       .bind(owner, now - 2 * day)
-      .all<{ id: string; kind: NotificationKind; actorId: string; actorName: string; createdAt: number; readAt: number | null }>(),
+      .all<{ id: string; kind: NotificationKind; actorId: string; actorName: string; createdAt: number; readAt: number | null;
+        workoutId: string | null; date: string | null }>(),
     db.prepare("SELECT buddy_reminders AS buddyReminders, friend_workouts AS friendWorkouts " +
       "FROM notification_preferences WHERE owner = ?").bind(owner)
       .first<{ buddyReminders: number; friendWorkouts: number }>(),
   ]);
   return {
-    items: items.results.map(({ id, kind, actorId, actorName, createdAt, readAt }) => ({
+    items: items.results.map(({ id, kind, actorId, actorName, createdAt, readAt, workoutId, date }) => ({
       id, kind, actorId, actorName: publicName(actorName), createdAt: new Date(createdAt).toISOString(), read: readAt !== null,
+      ...(workoutId && date ? { workoutId, date } : {}),
     })),
     preferences: {
       buddyReminders: Boolean(preferences?.buddyReminders ?? true),
@@ -171,7 +179,7 @@ async function deliver(db: D1Database, env: Cloudflare.Env, events: Notification
     "JOIN spotter_access_accounts receiver ON receiver.id = n.recipient " +
     "LEFT JOIN notification_preferences p ON p.owner = n.recipient " +
     "WHERE n.id IN (SELECT value FROM json_each(?)) AND d.environment IN (SELECT value FROM json_each(?)) " +
-    "AND s.expires_at > ? AND " + receiveEnabled + " AND " + canRead + eligibility.sql + " ORDER BY d.updated_at DESC LIMIT 20"
+    "AND s.expires_at > ? AND " + receiveEnabled + " AND " + canRead + eligibility.sql + " ORDER BY " + trainingPartner + " DESC, d.updated_at DESC LIMIT 20"
   ).bind(JSON.stringify(events.map(({ id }) => id)), JSON.stringify(environments), Math.floor(now / 1_000), now - 2 * day,
     ...eligibility.args)
     .all<NotificationTarget>();

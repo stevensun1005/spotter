@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
+import { errorText } from "@/shared/client";
 import { Dialog } from "@/shared/ui";
 import { ProteinProductSummary } from "@/features/training/protein-check";
 import type { ProteinProduct } from "@/features/training/protein";
@@ -33,7 +34,7 @@ export function ProteinDrink({ products, date, owner, close, warehouse, saved }:
         saved();
         close();
       }
-    } catch (reason) { setError(reason instanceof Error ? reason.message : "这杯蛋白粉还没保存，请重试。"); }
+    } catch (reason) { setError(errorText(reason, "这杯蛋白粉还没保存，请检查网络后重试。")); }
     finally { setPending(false); }
   }
   return <Dialog title="记录一杯蛋白粉" onClose={() => { if (!pending) close(); }}>

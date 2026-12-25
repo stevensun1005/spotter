@@ -271,3 +271,47 @@ test("lesson ledger debits once, protects balances and reversals, and isolates r
   assert.equal(final.lessons.find(({ id }) => id === debit.requestId).reversed, true);
   assert.equal(final.lessons.find(({ id }) => id === reversal.requestId).reverses, debit.requestId);
 });
+
+test("the ledger of a learner who reconnects goes on, and an older entry can still be reversed once", async (t) => {
+  const { db, link, mutate } = fixture(t);
+  const before = await link();
+  const lesson = (linkId, values) => recordLesson(db, coach.id, { action: "lesson", linkId, requestId: crypto.randomUUID(), note: "", ...values });
+  const credit = crypto.randomUUID();
+  const debit = crypto.randomUUID();
+  await lesson(before.id, { change: "credit", quantity: 20, requestId: credit });
+  await lesson(before.id, { change: "debit", quantity: 1, requestId: debit });
+  await mutate(learner, { action: "disconnect", linkId: before.id });
+  await assert.rejects(lesson(before.id, { change: "debit", quantity: 1 }), denied(404));
+  const after = await link();
+  const read = () => learnerOverview(db, coach.id, { learner: after.id, from: "2026-12-01", to: "2026-12-31" });
+  assert.deepEqual([(await read()).balance, (await read()).lessons.length], [19, 2]);
+  await lesson(after.id, { change: "debit", quantity: 19 });
+  await assert.rejects(lesson(after.id, { change: "debit", quantity: 1 }), denied(409));
+  await lesson(after.id, { change: "reverse", lessonId: debit });
+  await assert.rejects(lesson(after.id, { change: "reverse", lessonId: debit }), denied(409));
+  const ledger = await read();
+  assert.deepEqual([ledger.balance, ledger.lessons.length, ledger.lessons.find(({ id }) => id === debit).reversed], [1, 4, true]);
+  assert.equal((await learnerOverview(db, coach.id, { learner: (await link(other)).id, from: "2026-12-01", to: "2026-12-31" })).balance, 0, "another learner has another ledger");
+});
+
+test("a learner starts at the weight the coach wrote, and both see the day the session is on", async (t) => {
+  const { sqlite, db, mutate, link, send, accept, entry } = fixture(t);
+  const relationship = await link();
+  const own = { ...plan(), exercises: [...plan().exercises, { ...plan().exercises[0], name: "高位下拉", weight: 0 }] };
+  const sourceId = crypto.randomUUID();
+  entry(coach.id, sourceId, "template-source", own);
+  sqlite.prepare("INSERT INTO personal_library VALUES (?, 'template', ?, NULL, ?, 'original')").run(coach.id, sourceId, JSON.stringify({ kind: "template", id: sourceId, plan: own }));
+  const { assignment, detail } = await send(relationship, "template", sourceId);
+  assert.deepEqual(detail.program.sessions[0].plan.exercises.map(({ fixedLoad }) => fixedLoad), [true, undefined]);
+  await accept(assignment.id);
+  const [session] = detail.program.sessions;
+  sqlite.prepare("UPDATE entries SET payload=json_set(payload,'$.date','2026-12-05') WHERE owner=? AND id=?").run(learner.id, session.id);
+  const day = async (actor) => (await server.coachingDetail(db, actor.id, assignment.id)).sessions[0].date;
+  assert.deepEqual([await day(coach), await day(learner)], ["2026-12-05", "2026-12-05"]);
+  const checkedIn = startSession(session.plan, session.id, "2026-12-03");
+  checkedIn.rows[0][0].done = true;
+  entry(learner.id, crypto.randomUUID(), "log", checkedIn);
+  assert.deepEqual([await day(coach), await day(learner)], ["2026-12-05", "2026-12-03"], "the day of the check-in belongs to the shared details");
+  await mutate(learner, { action: "sharing", linkId: relationship.id, shareDetails: true });
+  assert.equal(await day(coach), "2026-12-03");
+});

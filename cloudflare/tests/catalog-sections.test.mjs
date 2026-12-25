@@ -60,6 +60,8 @@ test("a family browses once and exact-name search opens the matching variant", (
   const options = { part: "", type: "", equipment: "", terms: [], any: false, gear: [], families };
   const common = filterRows(rows, { ...options, query: "绳索下压" });
   assert.deepEqual(collapseCatalogueRows(common.rows, families, common.score, favorites), [standing]);
+  const own = { ...standing, id: "own", name: "绳索下压", en: "", personal: true };
+  assert.ok(filterRows([...rows, own], { ...options, query: "绳索下压" }).rows.includes(own), "a move of one's own stays findable by its exact name");
   const exact = filterRows(rows, { ...options, query: "绳索跪姿三头下压 v2" });
   assert.deepEqual(collapseCatalogueRows(exact.rows, families, exact.score, favorites), [kneeling]);
   assert.deepEqual(collapseCatalogueRows([kneeling], families, common.score, favorites), [kneeling]);

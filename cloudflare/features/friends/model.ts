@@ -12,11 +12,12 @@ export const friendFeedCheerInput = friendDateQuery.extend({
   active: z.boolean(),
   expectedOwner: z.string().min(1).max(250),
 }).strict();
+// The web sends only what was switched, so that the rest stays as another device set it.
 const shareOptions = z.object({
   training: z.boolean(),
   nutrition: z.boolean(),
-  nutritionDetails: z.boolean().optional(),
-});
+  nutritionDetails: z.boolean(),
+}).partial().refine((sharing) => Object.values(sharing).some((value) => value !== undefined));
 export const friendMutation = z.discriminatedUnion("action", [
   z.object({ action: z.literal("invite") }),
   z.object({ action: z.literal("revoke") }),

@@ -15,6 +15,7 @@ registerHooks({
 });
 
 const { catalogueDemo, catalogueCover } = await import("../features/exercises/catalogue-demo.ts");
+const motions = await import("../features/exercises/motion-data.ts");
 const { paintMotionFrame } = await import("../features/exercises/motion-drawing.ts");
 
 const reviewFile = new URL("./exercise-animation-reviews.json", import.meta.url);
@@ -124,7 +125,7 @@ let exact3d = 0;
 let reviewed = 0;
 const shards = new Map();
 for (const row of rows) {
-  const motion = catalogueDemo(row);
+  const motion = catalogueDemo(row, motions);
   const type = sourceType(motion);
   const entry = { id: row.id, name: row.name, en: row.en, equipment: row.equipment };
   const shard = Math.floor(Number(row.id) / 100);

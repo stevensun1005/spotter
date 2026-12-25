@@ -9,6 +9,7 @@ import { agentWriteTools, isAgentWriteTool, writeAgentData } from "@/features/ag
 import { agentScopes } from "@/features/agent-access/model";
 import { importAgentBackup } from "@/features/agent-access/records";
 import { planningTools, isPlanningTool, callPlanningTool } from "@/features/agent-access/tools";
+import { agentInputProblem } from "@/features/agent-access/validation";
 
 export const dynamic = "force-dynamic";
 
@@ -125,7 +126,7 @@ export async function POST(request: Request) {
   if (rpc.method === "tools/call") {
     try { return json({ ...envelope, result: await call(rpc.params?.name, rpc.params?.arguments) }); }
     catch (error) {
-      const message = error instanceof z.ZodError ? "请检查账号说明编号、记录内容、日期或确认字段。" :
+      const message = error instanceof z.ZodError ? agentInputProblem(error) :
         error instanceof HttpError ? error.message : "读取或写入失败，请重试。";
       return json({ ...envelope, result: textResult(message, true) });
     }

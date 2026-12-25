@@ -41,7 +41,15 @@ export function LearnerOverviewDialog({ link, today, close }: { link: CoachingLi
       if (result.from !== from || result.to !== to || !result.summary || typeof result.balance !== "number" || !Array.isArray(result.lessons)) {
         throw new Error("学员概览返回的内容无效。");
       }
-      if (!request.signal.aborted) setOverview(result);
+      if (request.signal.aborted) return;
+      setOverview(result);
+      // A save whose answer was lost is in the ledger already. Without this the form would invite the coach to enter it again.
+      if (retry.current && result.lessons.some(({ id }) => id === retry.current?.id)) {
+        retry.current = undefined;
+        setEditor(undefined);
+        setSaveError("");
+        setNotice("课时已登记。");
+      }
     } catch (reason) {
       if (!request.signal.aborted) { setOverview(undefined); setLoadError(coachingError(reason)); }
     } finally {

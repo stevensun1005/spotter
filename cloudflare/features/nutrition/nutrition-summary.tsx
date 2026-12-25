@@ -32,21 +32,23 @@ export function nutritionTotals(rows: readonly LibraryItem[], date?: string) {
   return totals;
 }
 
-export function NutritionRings({ totals, targets }: { totals: NutritionValues; targets: NutritionValues }) {
+export function NutritionRings({ totals, targets, unread }: { totals: NutritionValues; targets: NutritionValues; unread?: boolean }) {
   return <div className="nutrition-dials">{nutrients.map(({ id, label, unit, color }) => {
-    const percent = targets[id] ? Math.round(totals[id] * 100 / targets[id]) : undefined;
+    const percent = targets[id] && !unread ? Math.round(totals[id] * 100 / targets[id]) : undefined;
     return <div key={id} className="nutrition-dial" style={{ "--dial-color": color, "--dial-progress": `${Math.min(percent ?? 0, 100)}%` } as CSSProperties}>
-      <div className="nutrition-dial-ring"><div><strong>{displayNumber(totals[id])}</strong><small>{targets[id] ? `/ ${displayNumber(targets[id])}` : unit}</small></div></div>
+      <div className="nutrition-dial-ring"><div><strong>{unread ? "—" : displayNumber(totals[id])}</strong><small>{targets[id] ? `/ ${displayNumber(targets[id])}` : unit}</small></div></div>
       <span>{label} <small>{unit}</small></span>{percent !== undefined && <small>{percent}%</small>}
     </div>;
   })}</div>;
 }
 
-export function NutritionSummary({ totals, targets, caloriesTarget, topActions, onOpen }: {
-  totals: NutritionValues; targets: NutritionValues; caloriesTarget?: number; topActions?: ReactNode; onOpen?: () => void;
+export function NutritionSummary({ totals, targets, caloriesTarget, unread, topActions, onOpen }: {
+  totals: NutritionValues; targets: NutritionValues; caloriesTarget?: number;
+  /** The day has not been read, which is not the same as nothing eaten. */
+  unread?: boolean; topActions?: ReactNode; onOpen?: () => void;
 }) {
   const goal = caloriesTarget ?? targets.calories;
-  const numbers = <><strong>{displayNumber(totals.calories)}</strong><span>{goal > 0 ? ` / ${displayNumber(goal)} 千卡` : " 千卡"}</span></>;
+  const numbers = <><strong>{unread ? "—" : displayNumber(totals.calories)}</strong><span>{goal > 0 ? ` / ${displayNumber(goal)} 千卡` : " 千卡"}</span></>;
   return <div className="nutrition-overview">
     <div className="nutrition-overview-head">
       {onOpen ? <button className="nutrition-energy-button" type="button" onClick={onOpen} aria-label="打开饮食详情">
@@ -54,7 +56,7 @@ export function NutritionSummary({ totals, targets, caloriesTarget, topActions, 
       </button> : <div className="nutrition-energy">{numbers}</div>}
       {topActions && <div className="nutrition-overview-actions">{topActions}</div>}
     </div>
-    <NutritionRings totals={totals} targets={targets} />
+    <NutritionRings totals={totals} targets={targets} unread={unread} />
   </div>;
 }
 

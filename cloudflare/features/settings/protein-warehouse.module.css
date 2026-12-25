@@ -122,6 +122,12 @@
   background: color-mix(in srgb, var(--card) 94%, var(--text));
 }
 
+.choose {
+  grid-column: 1 / -1;
+  justify-self: start;
+  min-height: 44px;
+}
+
 .serving p {
   color: var(--muted);
   font-size: .76rem;
@@ -267,7 +273,7 @@
 }
 
 .actions .remove, .actions .danger {
-  color: #aa392f;
+  color: var(--danger-ink, #aa392f);
   font-weight: 720;
 }
 

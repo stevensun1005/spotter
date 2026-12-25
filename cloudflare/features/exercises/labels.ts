@@ -54,11 +54,12 @@ const parent: Record<string, string> = {
   "upper-trapezius": "trapezius", "lower-trapezius": "trapezius", "inner-quad": "quadriceps", "outer-quad": "quadriceps",
   rhomboids: "upper-back", "rotator-cuff": "rear-delts",
 };
+export const anatomyParts = Object.entries(parent);
 export const regionMuscle = (region: string) => parent[region] ?? region;
 
 export function expandAnatomyWeights(weights: Record<string, number>) {
   const expanded = { ...weights };
-  for (const [region, group] of Object.entries(parent)) {
+  for (const [region, group] of anatomyParts) {
     if (expanded[region] === undefined && weights[group] !== undefined) expanded[region] = weights[group];
   }
   return expanded;

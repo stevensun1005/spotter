@@ -1,5 +1,4 @@
 import { drawShareAnatomy } from "./anatomy-poster";
-import { displayNumber } from "@/shared/ui";
 import type { AnatomyVariant } from "@/features/body/profile";
 import type { AnatomyGeometry } from "@/features/exercises/anatomy-geometry";
 import type { ShareHeart, ShareSummary } from "./model";
@@ -40,7 +39,7 @@ function lines(ctx: CanvasRenderingContext2D, value: string, maxWidth: number, m
 }
 
 export function renderShareCard(canvas: HTMLCanvasElement, {
-  summary, theme, showDetails, heart, geometry, name, sex,
+  summary, theme, showDetails, heart, geometry: anatomy, name, sex,
 }: {
   summary: ShareSummary; theme: ShareTheme; showDetails: boolean; heart: ShareHeart[];
   geometry?: AnatomyGeometry; name: string; sex?: AnatomyVariant;
@@ -75,7 +74,8 @@ export function renderShareCard(canvas: HTMLCanvasElement, {
   const title = lines(ctx, summary.title, inner, 3);
   const header = 73 + title.length * 43;
   const anatomyBox = { x: edge + 15, width: inner - 136, height: 258 };
-  const muscleHeight = geometry ? 349 : 190;
+  const geometry = summary.cardio ? undefined : anatomy;
+  const muscleHeight = geometry ? 349 : summary.cardio ? 157 : 190;
 
   const setsByWorkout = showDetails ? summary.workouts.map(({ title, moves }) => ({
     title, moves: moves.map(({ name, slot, sets }) => {
@@ -151,8 +151,7 @@ export function renderShareCard(canvas: HTMLCanvasElement, {
   label(name || "训练记录", edge + 63, y + 41, 19, inner - 83, c.ink, 740);
   rule(edge + 19, y + 62, width - edge - 19, y + 62);
 
-  const stats = [[String(summary.minutes), "分钟 · 时长"], [String(summary.sets), "组 · 已完成"], [displayNumber(summary.volume), "kg · 容量"]];
-  stats.forEach(([amount, name], i) => {
+  summary.tiles.forEach(({ amount, label: name }, i) => {
     const x = geometry ? width - edge - 105 : edge + 23 + i * inner / 3;
     const top = geometry ? y + 118 + i * 80 : y + 117;
     if (geometry && sketch) {
@@ -172,7 +171,7 @@ export function renderShareCard(canvas: HTMLCanvasElement, {
       ctx.strokeStyle = c.line; ctx.lineWidth = 1; ctx.stroke();
     } else rule(box.x + box.width + 6, box.y, box.x + box.width + 6, box.y + box.height);
     drawShareAnatomy(ctx, geometry, summary.muscles, box, c.tile, font, sex);
-  } else {
+  } else if (!summary.cardio) {
     text("肌群图暂不可用", edge + 23, y + 163, 12, c.quiet);
   }
   y += muscleHeight + 20;
@@ -180,7 +179,7 @@ export function renderShareCard(canvas: HTMLCanvasElement, {
   heart.forEach(({ title, minimum, maximum, average, points, duration }, i) => {
     const height = heartHeight[i];
     panel(y, height);
-    const heading = heart.length > 1 ? "心率 · " + title : "心率";
+    const heading = summary.workouts.length > 1 ? "心率 · " + title : "心率";
     label(heading, edge + 20, y + 34, 18, inner - 42, c.ink, 720);
     const peak = maximum ?? (points.length ? Math.max(...points.map((p) => p.bpm)) : undefined);
     const values = [average !== undefined && "平均 " + average, minimum !== undefined && peak !== undefined && (minimum + "–" + peak),
@@ -216,7 +215,7 @@ export function renderShareCard(canvas: HTMLCanvasElement, {
   setsByWorkout.forEach(({ title, moves }, index) => {
     const height = detailHeight[index];
     panel(y, height);
-    label(setsByWorkout.length > 1 ? title : "训练明细", edge + 20, y + 33, 20, inner - 40, c.ink, 730);
+    label(summary.workouts.length > 1 ? title : "训练明细", edge + 20, y + 33, 20, inner - 40, c.ink, 730);
     let row = y + 65;
     moves.forEach(({ heading, detail, slot, height }, i) => {
       if (i) rule(edge + 19, row - 21, width - edge - 19, row - 21);

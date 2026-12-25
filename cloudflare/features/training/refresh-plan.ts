@@ -32,7 +32,8 @@ export function refreshDraftPlan(session: Session, latest: Plan | undefined): Se
   const exercises = latest.exercises.map((move, index) => {
     const source = indexes[index];
     const lastEdited = session.rows[source].findLastIndex((line) => !untouched(line, previous.exercises[source]));
-    return { ...move, sets: Math.max(move.sets, lastEdited + 1) };
+    // Sets added during the workout also change its copy of the plan. They stay, even while they are still untouched.
+    return { ...move, sets: Math.max(move.sets, lastEdited + 1, session.rows[source].length) };
   });
   const rows = exercises.map((move, index) => Array.from({ length: move.sets }, (_, set) => {
     const source = indexes[index];

@@ -13,7 +13,7 @@ export type SocialPreferences = z.infer<typeof socialPreferencesSchema>;
 export const defaultSocialPreferences: SocialPreferences = { closed: false, discoverable: false, recentOnly: false };
 
 export const socialMutationSchema = z.discriminatedUnion("action", [
-  z.object({ action: z.literal("social-preferences"), preferences: socialPreferencesSchema, expectedOwner }),
+  z.object({ action: z.literal("social-preferences"), preferences: socialPreferencesSchema.partial(), expectedOwner }),
   z.object({ action: z.literal("request"), id: personId, kind: peopleSearchMode.optional(), shareNutrition: z.boolean().optional(), expectedOwner }),
   z.object({ action: z.literal("respond"), id: z.string().uuid(), decision: z.enum(["accept", "decline", "cancel"]), shareNutrition: z.boolean().optional(), expectedOwner }),
 ]);

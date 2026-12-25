@@ -3,16 +3,17 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ArrowUp, CalendarDays, Camera, ChartNoAxesColumn, Dumbbell, MessageSquarePlus,
   Scale, SlidersHorizontal } from "lucide-react";
-import { asDate, offsetDate } from "@/shared/dates";
+import { asDate, offsetDate, shortDate } from "@/shared/dates";
 import { errorText, send as sendMutation } from "@/shared/client";
 import type { PlannedWorkout } from "@/features/plans/model";
 import type { MealEntry } from "@/features/library/model";
 import type { CoachMealSubmission } from "@/features/nutrition/coach-meal-save";
 import { saveExistingProtein, type CoachProteinReceipt, type CoachProteinSubmission,
   type SavedProteinReceipt, type SavedProteinRequest } from "@/features/nutrition/coach-protein-save";
-import { isSavedProteinCommand } from "@/features/nutrition/saved-protein-command";
+import { answersProteinQuestion, isSavedProteinCommand, reportsOtherFood } from "@/features/nutrition/saved-protein-command";
 import { maxMealPhotoHistory, maxPhotoNoteLength, type FoodPhotoRequest } from "@/features/nutrition/food-photo-request";
 import { recognizeMealPhoto, recognizeProteinPhoto, validatePhotoFile } from "@/features/nutrition/food-photo-client";
+import { photoMealDate } from "@/features/nutrition/meal-date";
 import { CoachPhotoQuota } from "@/features/nutrition/food-photo";
 import type { ProteinPhotoProduct } from "@/features/nutrition/food-photo-model";
 import type { ProteinProduct } from "@/features/training/protein";
@@ -47,7 +48,8 @@ export type CoachActions = {
   };
   trainingStats?: (message: string, date: string) => ActivitySummary | string | undefined;
   saveWeight?: (record: WeightRecord) => Promise<void>;
-  saveDraft?: (plans: PlannedWorkout[]) => Promise<void>;
+  /** Saves the plans, then removes `replaced` from the calendar. Returns how many of those stay because they were started or changed. */
+  saveDraft?: (plans: PlannedWorkout[], replaced: readonly PlannedWorkout[]) => Promise<number>;
   startWorkout?: () => void;
 };
 
@@ -76,11 +78,22 @@ type Turn = {
   items?: (PlannedWorkout & { todayId: string })[];
   saved?: boolean;
   addedToday?: ReadonlySet<number>;
+  /** What this turn put on the calendar, and what an earlier version of the same draft put there. */
+  stored?: readonly PlannedWorkout[];
+  replaces?: readonly PlannedWorkout[];
   superseded?: boolean;
   saveError?: string;
   error?: string;
 };
 type Availability = CoachConfig | { error: string };
+function photoDay({ mealHistory, date }: PhotoAttachment, note: string) {
+  const earlier = mealHistory?.filter(({ role }) => role === "user").map(({ content }) => content).toReversed() ?? [];
+  return photoMealDate([note, ...earlier], asDate()) ?? date;
+}
+function photoDayLabel(day: string) {
+  const today = asDate();
+  return day === "unclear" ? "哪天？" : day === today ? "今天" : day === offsetDate(today, -1) ? "昨天" : shortDate(day);
+}
 type BeginCoachRequest = () => { receive: (result: CoachResponse) => void | Promise<void>; showError: (message: string) => void };
 type PhotoAttachment = {
   id: string; file: File; date: string; meal: MealEntry["meal"]; mealChosen?: boolean;
@@ -190,6 +203,9 @@ export function AiCoachPanel({ active, compact, onExpand, owner, today, selected
     request: SavedProteinRequest;
     options?: { id: string; name: string }[];
     duplicate?: boolean;
+    final?: boolean;
+    /** No answer came back. Sending the same request again cannot store it twice. */
+    failed?: boolean;
   }>();
   const lastProtein = useRef<{ flow: ProteinFlow; saved: ProteinProduct; receipt: CoachProteinReceipt }>(null);
   const cameraInput = useRef<HTMLInputElement>(null);
@@ -199,6 +215,7 @@ export function AiCoachPanel({ active, compact, onExpand, owner, today, selected
   const processedMeal = useRef<string | undefined>(undefined);
   const failedWeight = useRef<WeightRecord | undefined>(undefined);
   const composer = useRef<HTMLTextAreaElement>(null);
+  const wasTyping = useRef(false);
   const photoPosition = useRef<HTMLLIElement>(null);
   const transcriptEnd = useRef<HTMLLIElement>(null);
   const nextTurn = useRef(0);
@@ -213,7 +230,7 @@ export function AiCoachPanel({ active, compact, onExpand, owner, today, selected
   const quotaResetsAt = limitMessage && (currentQuota?.monthlyRemaining === 0 ? currentQuota.monthlyResetsAt : currentQuota?.dailyResetsAt);
   const chatDate = includePlans ? contextDate ?? selectedDate : selectedDate;
   const lastTurn = turns.at(-1);
-  const helpReply = owner && !photo && !protein && !mealPhoto && (!savedDrink || savedDrink.duplicate)
+  const helpReply = owner && !revisionTarget && !photo && !protein && !mealPhoto && (!savedDrink || savedDrink.duplicate)
     ? productHelpReply(input) : undefined;
   const showSuggestions = Boolean(compact && !waiting && !limitMessage && !lastTurn && !mealPhoto && !photo && !protein && !optionsOpen);
 
@@ -249,6 +266,13 @@ export function AiCoachPanel({ active, compact, onExpand, owner, today, selected
   }, [active, quotaResetsAt, check]);
 
   useEffect(() => () => request.current?.abort(), []);
+  useEffect(() => {
+    if (waiting || !wasTyping.current) return;
+    wasTyping.current = false;
+    // Disabling the box while a reply loads drops its focus. Touch screens keep the keyboard closed.
+    const taken = document.activeElement?.matches("a, button, input, select, textarea, summary");
+    if (!taken && window.matchMedia("(pointer: fine)").matches) composer.current?.focus({ preventScroll: true });
+  }, [waiting]);
   useEffect(() => {
     if (!active) return;
     if (mealPhotoId && photoPosition.current) photoPosition.current.scrollIntoView({ block: "start" });
@@ -337,6 +361,7 @@ export function AiCoachPanel({ active, compact, onExpand, owner, today, selected
   function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (request.current || writing.current) return;
+    wasTyping.current = document.activeElement === composer.current;
     const question = input.trim();
     if (helpReply) {
       setInput("");
@@ -368,10 +393,15 @@ export function AiCoachPanel({ active, compact, onExpand, owner, today, selected
         else setError("请选择喝的是哪一款蛋白粉。");
         return;
       }
-      if (isSavedProteinCommand(question) || held && !held.duplicate) {
-        const next: SavedProteinRequest = held && !held.duplicate
+      const follows = held && !held.duplicate && (question === "重试" || !held.final && answersProteinQuestion(question));
+      // Any other message is a new topic, and the unfinished shake must not be attached to it.
+      if (held && !held.duplicate && !follows) setSavedDrink(undefined);
+      // The meal record below takes the shake along. A sentence it does not recognise still leaves the shake to record.
+      const wholeMeal = textMealEnabled && reportsOtherFood(question) && (asksToLogMeal(question) || reportsEatenMeal(question));
+      if (isSavedProteinCommand(question) && !wholeMeal || follows) {
+        const next: SavedProteinRequest = follows
           ? { ...held.request, text: question === "重试" ? held.request.text : held.request.text + "，" + question }
-          : { action: "record-saved", expectedOwner: owner, recordId: crypto.randomUUID(), localDate: today, text: question,
+          : { action: "record-saved", expectedOwner: owner, recordId: crypto.randomUUID(), localDate: asDate(), text: question,
               ...(/又喝|再喝|再记|另一杯|第二杯/u.test(question) ? { anotherCup: true as const } : {}) };
         void recordSavedDrink(next);
         return;
@@ -383,7 +413,12 @@ export function AiCoachPanel({ active, compact, onExpand, owner, today, selected
         setError(`本次补充说明最多 ${maxPhotoNoteLength} 字。`);
         return;
       }
-      withConsent(() => { void recordPhoto(photo, question, owner); });
+      const date = photoDay(photo, question);
+      if (date === "unclear") {
+        setError("这顿是哪天吃的？在说明里写今天或过去的一天，例如「昨天」或「12 月 24 日」。");
+        return;
+      }
+      withConsent(() => { void recordPhoto(photo, question, date, owner); });
       return;
     }
     submitQuestion(input);
@@ -399,6 +434,7 @@ export function AiCoachPanel({ active, compact, onExpand, owner, today, selected
         setSavedDrink({ request: payload, options: result.products });
         addTurn("local", payload.text, { replyKind: "meal", localReply: "喝的是哪一款蛋白粉？" });
       } else if (result.status === "clarify") {
+        setSavedDrink({ request: payload, final: result.final });
         addTurn("local", payload.text, { replyKind: "meal", localReply: result.message, openWarehouse: true });
       } else {
         const duplicate = result.records.some(({ alreadyRecorded }) => alreadyRecorded);
@@ -420,7 +456,8 @@ export function AiCoachPanel({ active, compact, onExpand, owner, today, selected
         actions?.photoMeal?.refreshed?.();
       }
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "这次蛋白粉记录暂未完成，请重试。");
+      setSavedDrink((held) => held?.request === payload ? { ...held, failed: true } : held);
+      setError(errorText(reason, "还没收到保存结果，请检查网络后重试。同一杯不会重复记。"));
     } finally {
       writing.current = false;
       setWaiting(false);
@@ -438,7 +475,7 @@ export function AiCoachPanel({ active, compact, onExpand, owner, today, selected
         localReply: "已撤销 " + turn.drink.date + " 的「" + turn.drink.entry.name + "」。" });
       actions?.photoMeal?.refreshed?.();
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "暂时无法撤销。");
+      setError(errorText(reason, "还没撤销，请检查网络后重试。"));
     } finally {
       writing.current = false;
       setWaiting(false);
@@ -653,7 +690,7 @@ export function AiCoachPanel({ active, compact, onExpand, owner, today, selected
     }
   }
 
-  async function recordPhoto(attachment: PhotoAttachment, question: string, expectedOwner: string) {
+  async function recordPhoto(attachment: PhotoAttachment, question: string, date: string, expectedOwner: string) {
     if (request.current || writing.current) return;
     const controller = new AbortController();
     request.current = controller;
@@ -678,7 +715,7 @@ export function AiCoachPanel({ active, compact, onExpand, owner, today, selected
       setPhoto(undefined);
       request.current = null;
       await saveMeal(turnId, {
-        owner: expectedOwner, id: attachment.id, date: attachment.date, meal: result.meal ?? attachment.meal, draft: result.draft,
+        owner: expectedOwner, id: attachment.id, date, meal: result.meal ?? attachment.meal, draft: result.draft,
       }, result.estimate);
     } catch (reason) {
       if (!controller.signal.aborted) {
@@ -719,19 +756,24 @@ export function AiCoachPanel({ active, compact, onExpand, owner, today, selected
     const items = chosen.map(({ id, todayId, data }) => todayIndex !== undefined && data.date !== date
       ? { id: todayId, data: { ...data, date, shared: false } }
       : { id, data: { ...data, shared: false } });
+    // One session of a longer draft that is added to today is a copy, so the earlier version stays until the whole draft is saved.
+    const replaced = todayIndex === undefined || turn.items.length === 1 ? turn.replaces ?? [] : [];
     writing.current = true;
     setWaiting(true);
     updateTurn(turn.id, { saveError: undefined });
     try {
-      await actions.saveDraft(items);
+      const kept = await actions.saveDraft(items, replaced);
+      const versions = turn.items.length === 1 ? items : items.filter(({ id }) => turn.items!.some((item) => item.id === id));
       const savedToday = new Set(turn.addedToday);
       if (todayIndex === undefined) turn.items.forEach(({ data }, index) => { if (data.date === date) savedToday.add(index); });
       else savedToday.add(todayIndex);
       updateTurn(turn.id, { saved: turn.saved || todayIndex === undefined ||
-        turn.items.length === 1 && turn.items[0].data.date === date, addedToday: savedToday });
-      addTurn("local", "", { replyKind: "saved", localReply: todayIndex === undefined
+        turn.items.length === 1 && turn.items[0].data.date === date, addedToday: savedToday,
+        stored: [...(turn.stored ?? []).filter(({ id }) => !versions.some((item) => item.id === id)), ...versions], replaces: replaced.length ? undefined : turn.replaces });
+      const earlier = !replaced.length ? "" : kept ? `上一版有 ${kept} 节已经开始或改过，仍留在日程里。` : "上一版已从日程移除。";
+      addTurn("local", "", { replyKind: "saved", localReply: (todayIndex === undefined
         ? items.length === 1 ? `「${items[0].data.title}」已在 ${items[0].data.date} 的训练日程。` : `这 ${items.length} 节训练已在日程里。`
-        : `「${items[0].data.title}」已加入今天的训练。` });
+        : `「${items[0].data.title}」已加入今天的训练。`) + earlier });
     } catch (reason) {
       updateTurn(turn.id, { saveError: errorText(reason, "计划还没保存，请重试。") });
     } finally {
@@ -767,7 +809,7 @@ export function AiCoachPanel({ active, compact, onExpand, owner, today, selected
         return;
       }
     }
-    const weight = weightDialogue(question, weightPrompt ?? false);
+    const weight = weightDialogue(question, weightPrompt ?? false, localDate);
     if (weight.kind !== "pass") {
       clearInput();
       if (!owner || !actions?.saveWeight) {
@@ -877,9 +919,10 @@ export function AiCoachPanel({ active, compact, onExpand, owner, today, selected
             return;
           }
           const items = response.draft?.plans.map((data) => ({ id: crypto.randomUUID(), todayId: crypto.randomUUID(), data }));
-          updateTurn(id, { response, window: draftWindow, items });
+          const replaces = items && target ? [...target.replaces ?? [], ...target.stored ?? []] : [];
+          updateTurn(id, { response, window: draftWindow, items, ...(replaces.length ? { replaces } : {}) });
           if (items) {
-            if (target && !target.saved && !target.addedToday?.size) updateTurn(target.id, { superseded: true, saveError: undefined });
+            if (target) updateTurn(target.id, { superseded: true, saveError: undefined });
             setRevisionTarget(undefined);
           }
         },
@@ -924,7 +967,7 @@ export function AiCoachPanel({ active, compact, onExpand, owner, today, selected
                 {protein && id === lastTurn?.id && turn.proteinFollowup && <button className="button outline small coach-reply-action"
                   type="button" disabled={waiting || !available || Boolean(limitMessage)} onClick={() => cameraInput.current?.click()}>拍营养表</button>}
                 {draft && actions?.saveDraft && <ChatTrainingDraft draft={draft} today={today} saved={Boolean(turn.saved)} busy={waiting}
-                  addedToday={turn.addedToday} error={turn.saveError} superseded={turn.superseded}
+                  addedToday={turn.addedToday} error={turn.saveError} superseded={turn.superseded} replaces={Boolean(turn.replaces?.length)}
                   onSave={() => void saveDraft(turn)} onAddToday={(index) => void saveDraft(turn, index)}
                   onRevise={() => { setRevisionTarget(id); composer.current?.focus(); }} />}
               </CoachReplyCard>}
@@ -978,7 +1021,7 @@ export function AiCoachPanel({ active, compact, onExpand, owner, today, selected
         <span>正在补充蛋白粉记录</span><button type="button" className="text-button" disabled={waiting}
           onClick={() => replyToProtein("取消本次")}>取消本次</button>
       </div>}
-      {photo && <CoachPhotoAttachment file={photo.file} meal={photo.meal} active={active} disabled={waiting}
+      {photo && <CoachPhotoAttachment file={photo.file} meal={photo.meal} day={photoDayLabel(photoDay(photo, input))} active={active} disabled={waiting}
         onMeal={(meal) => setPhoto({ ...photo, meal, mealChosen: true })} onRemove={() => { setPhoto(undefined); setError(""); }}
         onDictate={(text) => setInput((current) => [current.trim(), text].filter(Boolean).join(" ").slice(0, maxPhotoNoteLength))}
         onFocus={() => composer.current?.focus()} />}
@@ -987,7 +1030,11 @@ export function AiCoachPanel({ active, compact, onExpand, owner, today, selected
           disabled={waiting || Boolean(limitMessage)} onClick={() => void recordSavedDrink({ ...savedDrink.request, productId: option.id })}>{option.name}</button>)}
         {savedDrink.duplicate ? <button className="button outline small" type="button" disabled={waiting || Boolean(limitMessage)}
           onClick={() => void recordSavedDrink({ ...savedDrink.request, anotherCup: true })}>刚喝了另一杯，继续记</button>
-          : <button className="text-button" type="button" onClick={() => setSavedDrink(undefined)} disabled={waiting}>取消这次记录</button>}
+          : <>
+            {savedDrink.failed && <><span>{savedDrink.request.text}</span>
+              <button className="button outline small" type="button" disabled={waiting || Boolean(limitMessage)}
+                onClick={() => void recordSavedDrink(savedDrink.request)}>重试</button></>}
+            <button className="text-button" type="button" onClick={() => setSavedDrink(undefined)} disabled={waiting}>取消这次记录</button></>}
       </div>}
       <form className="coach-composer-field" onSubmit={send} aria-busy={waiting}>
         <label className="sr-only" htmlFor="coach-chat-input">给 AI 教练发消息</label>

@@ -3,7 +3,7 @@ import { registerHooks } from "node:module";
 import { test } from "node:test";
 
 registerHooks({ resolve: (specifier, context, next) => next(
-  specifier === "./foods" && context.parentURL?.endsWith("/food-photo-model.ts") ? "./foods.ts" : specifier,
+  specifier === "./limits" ? "./limits.ts" : specifier,
   context,
 ) });
 const { foodPhotoPrompt, mealPhotoPrompt, parseFoodPhotoResult, parseMealPhotoResult } = await import("../features/nutrition/food-photo-model.ts");

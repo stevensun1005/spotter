@@ -6,7 +6,7 @@ import { ageOn, readBodyFat, readBodyInputs } from "@/features/body/profile";
 import type { useLibrary } from "@/features/library/use-library";
 import type { LibraryItem, NutritionValues } from "@/features/library/model";
 import { offsetDate } from "@/shared/dates";
-import { displayNumber } from "@/shared/ui";
+import { displayNumber, kilograms } from "@/shared/ui";
 import { calibrateMaintenance, calibrationFoodDays, calibrationRules, type EnergyCalibration, type IntakeDay, type WeightReading } from "./energy-calibration";
 import { estimateNutritionGoal, goalEstimateRules, nutritionGoalInput, type NutritionActivity, type NutritionGoal,
   type NutritionGoalEstimate, type NutritionGoalNote, type NutritionPace } from "./goal-estimate";
@@ -27,7 +27,6 @@ const activityLabels: Record<NutritionActivity, string> = {
 const paceNames: Record<NutritionPace, string> = { slow: "慢", standard: "标准", fast: "快" };
 const confidenceNames = { low: "低", medium: "中", high: "高" } as const;
 const share = (value: number) => Math.round(value * 100) + "%";
-const kilograms = (value: number) => new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 2 }).format(value);
 const floors = `男性 ${goalEstimateRules.calorieFloor.male}、女性 ${goalEstimateRules.calorieFloor.female} 千卡`;
 const noteLabels: Record<NutritionGoalNote, string> = {
   recordsTooLow: "按记录推算的维持热量低于最低摄入量，多半是饮食没记全，这次按公式估算。",

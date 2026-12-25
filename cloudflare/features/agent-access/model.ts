@@ -22,6 +22,7 @@ export const stagePlansInput = agentPlanWrite.omit({ confirmed: true }).extend({
 }).strict();
 const revision = z.string().regex(/^[a-f0-9]{64}$/);
 export const reviseDraftInput = agentPlanWrite.omit({ confirmed: true }).extend({ action: z.literal("revise"), draftId: z.string().uuid(), revision, title: z.string().trim().min(1).max(100).optional() }).strict();
+export const dismissDraftInput = z.object({ action: z.literal("dismiss"), profileRef: profileRefSchema, draftId: z.string().uuid() }).strict();
 export const commitDraftInput = z.object({ profileRef: profileRefSchema, draftId: z.string().uuid(), revision, confirmed: z.literal(true) }).strict();
 export const contextInput = z.object({
   profileRef: profileRefSchema, query: z.string().trim().max(100).default(""),

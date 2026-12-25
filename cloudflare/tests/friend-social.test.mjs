@@ -14,7 +14,7 @@ registerHooks({ resolve(specifier, context, next) {
   return next(specifier, context);
 } });
 
-const { changeSocial, searchPeople, socialState } = await import("../features/friends/social-server.ts");
+const { changeSocial, readSocialPreferences, searchPeople, socialState } = await import("../features/friends/social-server.ts");
 const { readAccountProfile, saveAccountNickname, saveAccountUsername } = await import("../features/auth/profile-server.ts");
 const { updateProfileInput } = await import("../features/auth/profile.ts");
 const { defaultSocialPreferences } = await import("../features/friends/social-model.ts");
@@ -160,11 +160,13 @@ test("username buddy requests remain separate until accepted by the recipient", 
   assert.equal((await socialState(db, sam.id)).incoming.length, 0);
   const [pending] = (await socialState(db, sam.id, true)).incoming;
   assert.equal(pending.kind, "buddy");
-  await respond(db, lee, pending.id, "accept");
-  await respond(db, alex, pending.id, "accept");
+  await assert.rejects(respond(db, lee, pending.id, "accept"), { status: 409 });
+  await assert.rejects(respond(db, alex, pending.id, "accept"), { status: 409 });
   assert.equal(db.sqlite.prepare("SELECT count(*) AS count FROM members").get().count, 0);
   await respond(db, sam, pending.id, "accept");
-  await respond(db, sam, pending.id, "accept");
+  // Too late to withdraw, and accepting twice changes nothing.
+  await assert.rejects(respond(db, alex, pending.id, "cancel"), { status: 409, message: /已被处理或撤回/ });
+  await assert.rejects(respond(db, sam, pending.id, "accept"), { status: 409, message: /已被处理或撤回/ });
   const members = db.sqlite.prepare("SELECT user, room, share_nutrition FROM members ORDER BY user").all();
   assert.equal(members.length, 2);
   assert.equal(members[0].room, members[1].room);
@@ -173,20 +175,21 @@ test("username buddy requests remain separate until accepted by the recipient", 
   await assert.rejects(ask(lee, sam), { status: 409 });
 });
 
-test("only accounts with opted-in names appear in a literal display-name search", async (t) => {
+test("only accounts that opted in with a usable name can be asked by another person", async (t) => {
   const db = fixture(t);
   await save(db, sam, { closed: true, recentOnly: true });
   assert.deepEqual((await socialState(db, sam.id)).preferences, { closed: true, discoverable: false, recentOnly: true });
   assert.deepEqual((await socialState(db, lee.id)).preferences, defaultSocialPreferences);
-  assert.deepEqual(await searchPeople(db, lee.id, "小"), []);
   await assert.rejects(request(db, lee, sam), { status: 404 });
   await assert.rejects(save(db, { ...lee, name: "example＠example.invalid" }, { discoverable: true }), { status: 400 });
   await save(db, sam, { discoverable: true });
-  await save(db, alex, { discoverable: true });
-  assert.deepEqual(await searchPeople(db, lee.id, "  小　"), [sam]);
-  assert.deepEqual(await searchPeople(db, lee.id, "alex  test"), [alex]);
-  assert.deepEqual(await searchPeople(db, sam.id, "小棠"), []);
-  assert.deepEqual(await searchPeople(db, lee.id, "%%"), []);
+  await request(db, lee, sam);
+  assert.equal((await socialState(db, sam.id)).incoming.length, 1);
+  // A nickname never finds anybody.
+  addAccount(db, alex);
+  for (const name of ["小", "小棠", "%%", alex.name]) {
+    for (const mode of ["friend", "buddy"]) assert.deepEqual(await searchPeople(db, lee.id, name, mode), []);
+  }
 });
 
 test("friend requests preserve direction, isolate actors and survive retries", async (t) => {
@@ -200,9 +203,9 @@ test("friend requests preserve direction, isolate actors and survive retries", a
   await request(db, sam, alex);
   assert.deepEqual((await socialState(db, alex.id)).outgoing, [pending]);
   assert.deepEqual((await socialState(db, sam.id)).incoming, [{ ...pending, personId: alex.id, name: alex.name }]);
-  await respond(db, lee, pending.id, "accept");
+  await assert.rejects(respond(db, lee, pending.id, "accept"), { status: 409 });
   await respond(db, alex, pending.id, "decline");
-  await respond(db, sam, pending.id, "cancel");
+  await assert.rejects(respond(db, sam, pending.id, "cancel"), { status: 409 });
   assert.deepEqual((await socialState(db, lee.id)).incoming, []);
   assert.deepEqual((await listFriends(db, alex.id)).friends, []);
   await respond(db, sam, pending.id, "decline");
@@ -217,7 +220,8 @@ test("friend requests preserve direction, isolate actors and survive retries", a
   const [accepted] = (await socialState(db, sam.id)).incoming;
   await save(db, sam, { discoverable: false });
   await respond(db, sam, accepted.id, "accept");
-  await respond(db, sam, accepted.id, "accept");
+  await assert.rejects(respond(db, sam, accepted.id, "accept"), { status: 409 });
+  await assert.rejects(respond(db, alex, accepted.id, "cancel"), { status: 409 });
   await request(db, alex, sam);
   const flags = { training: true, nutrition: true, nutritionDetails: false };
   assert.deepEqual((await listFriends(db, alex.id)).friends, [{ ...sam, buddy: false, shared: flags, sharing: flags }]);
@@ -268,10 +272,10 @@ for (const { title, senderBeta, senderChoice, receiverBeta, receiverChoice, expe
     const row = db.sqlite.prepare("SELECT sender_share_nutrition FROM buddy_requests WHERE id = ?").get(pending.id);
     assert.equal(row.sender_share_nutrition, senderBeta && senderChoice !== undefined ? Number(senderChoice) : null);
     const accept = { action: "respond", id: pending.id, decision: "accept", shareNutrition: receiverChoice };
-    await changeSocial(db, lee, accept, true);
+    await assert.rejects(changeSocial(db, lee, accept, true), { status: 409 });
     assert.equal(db.sqlite.prepare("SELECT count(*) AS count FROM members").get().count, 0);
     await changeSocial(db, sam, accept, receiverBeta);
-    await changeSocial(db, sam, { ...accept, shareNutrition: !receiverChoice }, receiverBeta);
+    await assert.rejects(changeSocial(db, sam, { ...accept, shareNutrition: !receiverChoice }, receiverBeta), { status: 409 });
     assert.deepEqual(db.sqlite.prepare("SELECT share_nutrition FROM members ORDER BY user").all().map((row) => row.share_nutrition), expected);
     const [relation] = (await listFriends(db, alex.id)).friends;
     assert.equal(relation.buddy, true);
@@ -291,7 +295,7 @@ test("accepting a pending request preserves a concurrent code link or buddy rela
   await changeFriends(db, alex, { action: "join", code });
   const sharing = { training: false, nutrition: true, nutritionDetails: true };
   await changeFriends(db, alex, { action: "share", id: sam.id, sharing });
-  await respond(db, sam, pending.id, "accept");
+  await assert.rejects(respond(db, sam, pending.id, "accept"), { status: 409 });
   assert.deepEqual((await listFriends(db, alex.id)).friends[0].sharing, sharing);
 
   await changeFriends(db, alex, { action: "remove", id: sam.id });
@@ -301,13 +305,26 @@ test("accepting a pending request preserves a concurrent code link or buddy rela
   db.sqlite.prepare("INSERT INTO rooms (id, invite, owner) VALUES ('pair', 'code', ?)").run(alex.id);
   db.sqlite.prepare("INSERT INTO members (user, room, name, share_nutrition) VALUES (?, 'pair', ?, 0)").run(alex.id, alex.name);
   await joinPair(db, sam.id, sam.name, "code");
-  assert.deepEqual(await searchPeople(db, alex.id, "小棠"), []);
   assert.deepEqual((await socialState(db, sam.id)).incoming, []);
   const buddy = (await listFriends(db, alex.id)).friends[0];
   assert.ok(buddy.buddy);
   assert.deepEqual(buddy.sharing, { training: true, nutrition: false, nutritionDetails: false });
   await disconnectPair(db, alex.id, sam.id, "pair");
   assert.deepEqual((await socialState(db, sam.id)).incoming, []);
-  await respond(db, sam, whilePairing.id, "accept");
+  await assert.rejects(respond(db, sam, whilePairing.id, "accept"), { status: 409 });
   assert.equal(db.sqlite.prepare("SELECT COUNT(*) AS count FROM friend_links").get().count, 0);
+});
+
+test("one privacy switch leaves the others as another device set them", async (t) => {
+  const db = fixture(t);
+  addAccount(db, alex);
+  await save(db, alex, { closed: true, recentOnly: true });
+  await changeSocial(db, alex, { action: "social-preferences", preferences: { discoverable: true } });
+  assert.deepEqual(await readSocialPreferences(db, alex.id), { closed: true, discoverable: true, recentOnly: true });
+  await changeSocial(db, alex, { action: "social-preferences", preferences: { closed: false } });
+  assert.deepEqual(await readSocialPreferences(db, alex.id), { closed: false, discoverable: true, recentOnly: true });
+  // An account is found by its user name until it says otherwise, and its first switch does not change that.
+  addAccount(db, sam);
+  await changeSocial(db, sam, { action: "social-preferences", preferences: { recentOnly: true } });
+  assert.deepEqual(await readSocialPreferences(db, sam.id), { closed: false, discoverable: true, recentOnly: true });
 });

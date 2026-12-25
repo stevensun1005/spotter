@@ -1,8 +1,10 @@
 "use client";
 
 import { catalogueCover, catalogueDemo } from "./catalogue-demo";
+import { useMotionLibrary } from "./motion-library";
 import { useDeferredValue, useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import { ChevronDown, Grid2X2, List, Plus, Search, SlidersHorizontal, Star, X } from "lucide-react";
+import { errorText } from "@/shared/client";
 import { Dialog } from "@/shared/ui";
 import { exerciseName, type ExerciseProfile } from "@/features/library/model";
 import { Anatomy } from "./anatomy";
@@ -27,23 +29,27 @@ type Props = {
   quick?: (choice: ExerciseChoice, entry?: CatalogEntry) => void;
   profiles?: ExerciseProfile[];
   names?: string[];
+  /** Names the person planned or logged, when `names` holds only the moves of the plan being edited. */
+  own?: string[];
   sameMuscle?: string;
   picker?: boolean;
+  /** Saves a new personal move under its name. */
+  create?: (name: string) => Promise<void>;
 };
+const none: string[] = [];
 
-export function OpenGymCatalogue({ choose, quick, profiles = [], names = [], sameMuscle, picker }: Props) {
+export function OpenGymCatalogue({ choose, quick, profiles = [], names = [], own = none, sameMuscle, picker, create }: Props) {
   const { data, error, reload } = useCatalogue();
   const families = useMemo(() => catalogFamilies(data?.rows ?? []), [data]);
-  const demonstrated = useMemo(() => {
-    return new Set((data?.rows ?? []).filter((row) => {
-      const { id, video, illustration, poseSlug } = catalogueDemo(row);
-      return Boolean(id || video || illustration || poseSlug);
-    }).map((row) => row.id));
-  }, [data]);
+  const motions = useMotionLibrary();
+  // Every catalogue exercise has a film. A custom one may not, so it sorts after them.
+  const demonstrated = useMemo(() => new Set((data?.rows ?? []).map(({ id }) => id)), [data]);
   const [query, setQuery] = useState("");
   const search = useDeferredValue(canonicalMoveName(query.trim()));
   const [area, setArea] = useState("");
   const [customName, setCustomName] = useState<string>();
+  const [saving, setSaving] = useState(false);
+  const [customError, setCustomError] = useState("");
   const [pickVariant, setPickVariant] = useState<{ family: ExerciseFamily; initial: CatalogEntry; quick: boolean }>();
   const [type, setType] = useState("");
   const [equipment, setEquipment] = useState("");
@@ -65,21 +71,22 @@ export function OpenGymCatalogue({ choose, quick, profiles = [], names = [], sam
   }, []);
   const favorites = useMemo(() => new Set(profiles.filter((profile) => profile.pinned).map(({ name }) => customNameKey(name))), [profiles]);
   const chosen = useMemo(() => new Set(names.map(customNameKey)), [names]);
-  const known = useMemo(() => new Set([
-    ...(data?.rows ?? []).map((item) => normalizeSearch(item.name)),
+  const rowNames = useMemo(() => new Set((data?.rows ?? []).map((item) => normalizeSearch(item.name))), [data]);
+  const known = useMemo(() => new Set([...rowNames,
     ...[...new Set(families.values())].flatMap((family) => [family.title, ...(family.aliases ?? [])].map(normalizeSearch)),
-  ]), [data, families]);
+  ]), [rowNames, families]);
   const personal = useMemo(() => {
     const profilesByName = new Map(profiles.map((profile) => [customNameKey(profile.name), profile]));
     const entries = new Map<string, ReturnType<typeof customCatalogueEntry>>();
-    for (const rawName of [...profiles.map(({ name }) => name), ...names]) {
+    for (const rawName of [...profiles.map(({ name }) => name), ...names, ...own]) {
       const name = canonicalMoveName(rawName);
       const key = customNameKey(name);
-      if (!key || known.has(key) || entries.has(key)) continue;
-      entries.set(key, customCatalogueEntry(name, profilesByName.get(key), data));
+      // A move logged under a family's common name, such as 高位下拉, keeps its own history and its own entry.
+      if (!key || rowNames.has(key) || entries.has(key)) continue;
+      entries.set(key, customCatalogueEntry(name, profilesByName.get(key), data, motions));
     }
     return entries;
-  }, [data, known, names, profiles]);
+  }, [data, rowNames, motions, names, own, profiles]);
   const source = useMemo(() => {
     const rows = [
       ...(data?.rows ?? []).filter((item) => matchesCatalogueArea(item, area)),
@@ -160,11 +167,23 @@ export function OpenGymCatalogue({ choose, quick, profiles = [], names = [], sam
     });
   }
 
-  function createCustom(event: FormEvent) {
+  function editCustomName(name: string | undefined) {
+    setCustomError("");
+    setCustomName(name);
+  }
+
+  async function createCustom(event: FormEvent) {
     event.preventDefault();
-    if (!parsedCustom.success || customExists(parsedCustom.data)) return;
+    if (saving || !parsedCustom.success || customExists(parsedCustom.data)) return;
+    const name = parsedCustom.data;
+    if (create) {
+      setSaving(true); setCustomError("");
+      try { await create(name); }
+      catch (reason) { setCustomError(errorText(reason)); return; }
+      finally { setSaving(false); }
+    }
     setCustomName(undefined);
-    choose({ name: parsedCustom.data });
+    choose({ name });
   }
 
   function chooseExercise(name: string, row?: CatalogEntry, useQuick = false) {
@@ -209,7 +228,7 @@ export function OpenGymCatalogue({ choose, quick, profiles = [], names = [], sam
 
   const chooser = pickVariant && <FamilyChooser family={pickVariant.family} initial={pickVariant.initial}
     variants={pickVariant.family.variants.filter((row) => matchesCatalogueArea(row, area) &&
-      (!filters.activeEquipment || row.equipment === filters.activeEquipment) &&
+      (!filters.activeEquipment || row.equipment === filters.activeEquipment || row.needs?.includes(filters.activeEquipment)) &&
       (!filters.activeType || row.type === filters.activeType) &&
       (!useGear || !gear.length || row.equipment === "body weight" || gear.includes(row.equipment)))}
     inline={picker} onClose={() => setPickVariant(undefined)}
@@ -231,7 +250,7 @@ export function OpenGymCatalogue({ choose, quick, profiles = [], names = [], sam
         setCards(!cards);
       }}>{cards ? <List size={19} /> : <Grid2X2 size={19} />}</button>
       <button type="button" className="icon-button catalogue-new" aria-label={picker ? "手动输入动作" : "新建自定义动作"}
-        onClick={() => picker && quick ? quick({ name: "" }) : setCustomName("")}><Plus size={21} /></button>
+        onClick={() => picker && quick ? quick({ name: "" }) : editCustomName("")}><Plus size={21} /></button>
     </div>
     {error && <div className="inline-error">{error} <button type="button" className="button outline small" onClick={reload}>重试</button></div>}
     <div className="catalogue-layout">
@@ -274,7 +293,8 @@ export function OpenGymCatalogue({ choose, quick, profiles = [], names = [], sam
               {featured.map((row) => renderExercise(row.name, row))}
             </div>}
             {searchName.success && !customExists(searchName.data) &&
-              <button className="button outline small catalogue-create-result" type="button" onClick={() => choose({ name: searchName.data })}><Plus size={16} /> 创建「{searchName.data}」</button>}
+              <button className="button outline small catalogue-create-result" type="button"
+                onClick={() => create ? editCustomName(searchName.data) : choose({ name: searchName.data })}><Plus size={16} /> 创建「{searchName.data}」</button>}
             {sections.length > 0 && <div className="catalogue-sections">
               {sections.map(({ id, title, rows, customNames }) => {
                 const size = searching ? searchPageSize : sectionPageSize;
@@ -302,11 +322,12 @@ export function OpenGymCatalogue({ choose, quick, profiles = [], names = [], sam
         </div>
       </div>
     </div>
-    {customName !== undefined && <Dialog title="新建自定义动作" onClose={() => setCustomName(undefined)}>
-      <form className="dialog-body form-fields" onSubmit={createCustom}>
-        <label>动作名称<input value={customName} onChange={(event) => setCustomName(event.target.value)} maxLength={100} required /></label>
+    {customName !== undefined && <Dialog title="新建自定义动作" onClose={() => { if (!saving) editCustomName(undefined); }}>
+      <form className="dialog-body form-fields" onSubmit={(event) => void createCustom(event)}>
+        <label>动作名称<input value={customName} onChange={(event) => editCustomName(event.target.value)} maxLength={100} required /></label>
         {parsedCustom.success && customExists(parsedCustom.data) && <p className="inline-error">已存在同名动作。</p>}
-        <button className="button primary" disabled={!parsedCustom.success || customExists(parsedCustom.data)}>继续</button>
+        {customError && <p className="inline-error" role="alert">{customError}</p>}
+        <button className="button primary" disabled={saving || !parsedCustom.success || customExists(parsedCustom.data)}>{create ? saving ? "正在保存" : "保存动作" : "继续"}</button>
       </form>
     </Dialog>}
     {chooser}

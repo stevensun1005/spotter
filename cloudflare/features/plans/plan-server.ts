@@ -53,13 +53,31 @@ export async function writePlans(db: D1Database, owner: string, items: PlanWrite
     " ON CONFLICT(owner,id) DO UPDATE SET payload=excluded.payload,updated=excluded.updated"
   ).bind(JSON.stringify(items), owner, owner, nextRevision(now, items.map(({ revision }) => revision)),
     ...(reviseExisting ? [] : [owner, scheduleRevision])).run();
-  if (result.meta.changes !== items.length) throw stale();
-  return reviseExisting ? { revised: result.meta.changes } : { ok: true };
+  if (result.meta.changes !== items.length) {
+    // The same save is sent again when its answer was lost. Every plan in it must already be stored as this save would store it.
+    const stored = await db.prepare(
+      "SELECT COUNT(*) AS count FROM (SELECT json_extract(value,'$.id') AS id,json_extract(value,'$.data') AS payload FROM json_each(?)) i" +
+      " JOIN entries e ON e.owner=? AND e.id=i.id AND e.kind='plan' WHERE e.payload=" + (reviseExisting ? revisedPayload : planPayload) +
+      (reviseExisting ? "" : " OR e.payload=i.payload")
+    ).bind(JSON.stringify(items), owner).first<{ count: number }>();
+    if (stored?.count !== items.length) {
+      const moved = !reviseExisting && await db.prepare(
+        "SELECT 1 AS moved FROM (SELECT json_extract(value,'$.id') AS id,json_extract(value,'$.data') AS payload,json_extract(value,'$.revision') AS stamp" +
+        " FROM json_each(?)) i JOIN entries e ON e.owner=? AND e.id=i.id WHERE " + matches + " AND NOT " + sameDateOrNotStarted + " LIMIT 1"
+      ).bind(JSON.stringify(items), owner).first();
+      if (moved) throw new HttpError(409, "已开始或已完成的训练保留原日期，请改回原来的日期再保存。");
+      throw stale();
+    }
+  }
+  return reviseExisting ? { revised: items.length } : { ok: true };
 }
 
 export async function deletePlan(db: D1Database, owner: string, id: string, revision: string | undefined, now: string) {
   if (!revision) throw stale();
   const result = await db.prepare("UPDATE entries SET kind='deleted-plan',payload='{}',updated=? WHERE owner=? AND id=? AND kind='plan' AND updated=?")
     .bind(nextRevision(now, [revision]), owner, id, revision).run();
-  if (!result.meta.changes) throw stale();
+  if (result.meta.changes) return;
+  // The same delete is sent again when its answer was lost.
+  const gone = await db.prepare("SELECT 1 FROM entries WHERE owner=? AND id=? AND kind='deleted-plan'").bind(owner, id).first();
+  if (!gone) throw stale();
 }

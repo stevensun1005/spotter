@@ -2,12 +2,14 @@ import { parsePlanMove } from "@/features/exercises/move-name";
 import { fromCatalogue, useCatalogue, type ExerciseChoice } from "@/features/exercises/open-gym";
 import { exerciseTempo, tempoNotationHint } from "@/features/exercises/tempo";
 import type { Plan } from "@/features/plans/model";
+import { useWorkoutPreferences } from "@/features/settings/workout-prefs";
 import { blockTitle, defaultRest, trainingBlocks } from "./sequence";
 
 export function PlanSequence({ plan, onExercise }: { plan: Plan; onExercise?: (choice: ExerciseChoice) => void }) {
   const { data } = useCatalogue();
+  const rest = defaultRest(plan, useWorkoutPreferences().defaultRest);
   return <div className="plan-sequence">
-    <p className="muted sequence-rest">同轮换动作休息 {defaultRest(plan)} 秒 · 换站至少 {Math.max(60, defaultRest(plan))} 秒</p>
+    <p className="muted sequence-rest">同轮换动作最多休息 {rest} 秒 · 换站至少 {Math.max(60, rest)} 秒</p>
     {trainingBlocks(plan.exercises).map((block) => (
       <section className="sequence-block" key={block.moves[0]}>
         <div className="sequence-heading">

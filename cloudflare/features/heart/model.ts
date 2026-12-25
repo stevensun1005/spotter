@@ -40,7 +40,23 @@ export type TimeWindow = { from: number; to: number };
 
 export function workoutWindow(session: Session): TimeWindow {
   const estimatedEnd = session.started + Math.max(session.minutes, 1) * 60_000;
-  return { from: session.started, to: session.ended && session.ended > session.started ? session.ended : estimatedEnd };
+  const to = session.ended && session.ended > session.started ? session.ended : estimatedEnd;
+  // Cardio can be typed in right after it ended. The form was then open for a minute, not for the whole run.
+  const typed = (session.cardio?.durationSeconds ?? 0) * 1000;
+  return { from: Math.min(session.started, to - typed), to };
+}
+
+const clockTime = new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+const monthDay = new Intl.DateTimeFormat("zh-CN", { month: "numeric", day: "numeric" });
+function rangeText({ from, to }: TimeWindow) {
+  const day = monthDay.format(from) === monthDay.format(to) ? "" : monthDay.format(to) + " ";
+  return monthDay.format(from) + " " + clockTime.format(from) + "–" + day + clockTime.format(to);
+}
+
+/** Says which times were compared, because a wrong time zone or a workout logged later is the usual reason. */
+export function timeMismatch(window: TimeWindow, file?: TimeWindow) {
+  return new Error("找不到与这次训练时间吻合的心率。这次训练记录的时间是 " + rangeText(window) +
+    (file ? "，文件里的心率是 " + rangeText(file) : "") + "。请核对导出的活动。");
 }
 
 export function acceptsHeart(window: TimeWindow, heart: HeartData) {
@@ -51,9 +67,14 @@ export function acceptsHeart(window: TimeWindow, heart: HeartData) {
 
 export function sampleCollection(window: TimeWindow) {
   const readings = new Map<number, number>();
+  let outside: TimeWindow | undefined;
   function add(at: number, rate: number) {
     const rounded = Math.round(rate);
-    if (!Number.isSafeInteger(at) || at < window.from || at > window.to || !Number.isInteger(rounded) || rounded < 1 || rounded > 300) return;
+    if (!Number.isSafeInteger(at) || !Number.isInteger(rounded) || rounded < 1 || rounded > 300) return;
+    if (at < window.from || at > window.to) {
+      outside = { from: Math.min(at, outside?.from ?? at), to: Math.max(at, outside?.to ?? at) };
+      return;
+    }
     readings.set(at, rounded);
   }
   function collect(source: HeartSource): HeartData | null {
@@ -61,19 +82,22 @@ export function sampleCollection(window: TimeWindow) {
     if (!sorted.length) return null;
     const toPoint = ([at, bpm]: [number, number]) => ({ at, bpm });
     let sum = 0;
-    let maximum = 0;
     let maxIndex = 0;
+    let minIndex = 0;
     sorted.forEach(([, rate], index) => {
       sum += rate;
-      if (rate > maximum) { maximum = rate; maxIndex = index; }
+      if (rate > sorted[maxIndex][1]) maxIndex = index;
+      if (rate < sorted[minIndex][1]) minIndex = index;
     });
-    const indices = new Set<number>([maxIndex]);
-    const size = Math.min(719, sorted.length);
+    // The highest and the lowest reading stay when the others are thinned out.
+    const indices = new Set<number>([maxIndex, minIndex]);
+    const size = Math.min(718, sorted.length);
     for (let i = 0; i < size; i++) indices.add(Math.round(i * (sorted.length - 1) / Math.max(1, size - 1)));
     const samples = [...indices].sort((a, b) => a - b).map((i) => toPoint(sorted[i]));
-    return { source, from: sorted[0][0], to: sorted.at(-1)![0], average: Math.round(sum / sorted.length), maximum, samples };
+    return { source, from: sorted[0][0], to: sorted.at(-1)![0], average: Math.round(sum / sorted.length),
+      minimum: sorted[minIndex][1], maximum: sorted[maxIndex][1], samples };
   }
-  return { add, collect };
+  return { add, collect, count: () => readings.size, outside: () => outside };
 }
 
 export function matchingSummary(window: TimeWindow, records: HeartData[]) {

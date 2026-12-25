@@ -1,10 +1,11 @@
 import { offsetDate, weekdayIndex } from "@/shared/dates";
 import type { TrainingEntry } from "@/shared/state";
 import { estimatedMax, type MaxFormula } from "@/features/exercises/history";
-import { parsePlanMove } from "@/features/exercises/move-name";
-import type { CatalogEntry } from "@/features/exercises/open-gym";
-import { expandAnatomyWeights } from "@/features/exercises/labels";
+import { parsePlanMove, recordsAssistance } from "@/features/exercises/move-name";
+import type { CatalogEntry, ExerciseChoice } from "@/features/exercises/open-gym";
+import { anatomyParts, expandAnatomyWeights } from "@/features/exercises/labels";
 import { exerciseMuscles, researchedGuide } from "@/features/exercises/guidance";
+import type { ExerciseProfile } from "@/features/library/model";
 import type { Session } from "@/features/training/model";
 import { isWarmupMove } from "@/features/training/sequence";
 import { setVolumeKg, toKg } from "@/features/training/volume";
@@ -47,6 +48,14 @@ export function previousRange(period: Period, range: Range, today: string, steps
   return { from: offsetDate(range.from, -rangeDays(range)), to: offsetDate(range.from, -1) };
 }
 
+/** The part of a period that has passed, and as many days of the period it is compared with. */
+export function elapsedRanges(range: Range, compare: Range, today: string): { elapsed: Range; compared: Range } {
+  if (range.to <= today || range.from > today) return { elapsed: range, compared: compare };
+  const elapsed = { from: range.from, to: today };
+  const end = offsetDate(compare.from, rangeDays(elapsed) - 1);
+  return { elapsed, compared: { from: compare.from, to: end < compare.to ? end : compare.to } };
+}
+
 export function periodLabel(period: Period, range: Range) {
   const year = Number(range.from.slice(0, 4));
   const month = Number(range.from.slice(5, 7));
@@ -60,7 +69,8 @@ const blank = () => ({ sessions: 0, sets: 0, minutes: 0, volume: 0 });
 const cleanName = (text: string) => parsePlanMove(text).name.normalize("NFKC").toLowerCase();
 type Best = { value: number; weight: number; reps: number; date: string };
 export type ExerciseResult = { name: string; catalogueId?: string; weight?: Best; max?: Best; sets: number };
-type MuscleCounts = { regions: Record<string, number>; buckets: Record<string, number> };
+/** `shared` holds the sets that a part such as the upper chest gets from moves tagged with the whole muscle. */
+type MuscleCounts = { regions: Record<string, number>; buckets: Record<string, number>; shared: Record<string, number> };
 type MuscleWork = { loaded: number; unloaded: number; direct: boolean };
 export const muscleGroups = [
   { id: "chest", name: "胸部", muscles: ["chest", "upper-chest", "lower-chest", "serratus"] },
@@ -76,7 +86,9 @@ const muscleBucket = new Map<string, string>(muscleGroups.flatMap((group) => gro
 const pick = (previous: Best | undefined, candidate: Best) =>
   !previous || candidate.value > previous.value || candidate.value === previous.value && candidate.date > previous.date ? candidate : previous;
 
-export function summarize(records: TrainingEntry[], catalogue: CatalogEntry[], mode: TrainingMode, formula?: MaxFormula) {
+/** `profiles` are the exercise pages of the person who trained. Muscles set there come before the catalogue. */
+export function summarize(records: TrainingEntry[], catalogue: CatalogEntry[], mode: TrainingMode, formula?: MaxFormula, profiles: ExerciseProfile[] = []) {
+  const personal = new Map(profiles.map((profile) => [cleanName(profile.name), profile.guide]));
   const byId = new Map(catalogue.map((item) => [item.id, item]));
   const byName = new Map<string, CatalogEntry | null>();
   catalogue.forEach((item) => {
@@ -85,12 +97,15 @@ export function summarize(records: TrainingEntry[], catalogue: CatalogEntry[], m
   const total = blank();
   const daily = new Map<string, ReturnType<typeof blank>>();
   const exercises = new Map<string, ExerciseResult>();
-  const unlabelled = new Set<string>();
-  const primary: MuscleCounts = { regions: {}, buckets: {} };
-  const secondary: MuscleCounts = { regions: {}, buckets: {} };
+  const unlabelled = new Map<string, { choice: ExerciseChoice; sets: number }>();
+  const primary: MuscleCounts = { regions: {}, buckets: {}, shared: {} };
+  const secondary: MuscleCounts = { regions: {}, buckets: {}, shared: {} };
   const muscleWork = new Map<string, MuscleWork>();
   const addMuscles = (counts: MuscleCounts, keys: string[], count: number) => {
     keys.forEach((key) => { counts.regions[key] = (counts.regions[key] ?? 0) + count; });
+    for (const [part, muscle] of anatomyParts) {
+      if (keys.includes(muscle) && !keys.includes(part)) counts.shared[part] = (counts.shared[part] ?? 0) + count;
+    }
     const buckets = new Set(keys.map((muscle) => muscleBucket.get(muscle)).filter(Boolean) as string[]);
     buckets.forEach((key) => { counts.buckets[key] = (counts.buckets[key] ?? 0) + count; });
   };
@@ -113,7 +128,7 @@ export function summarize(records: TrainingEntry[], catalogue: CatalogEntry[], m
       const work = isWarmupMove(move) ? [] : rows.filter((line) => line.kind !== "warmup");
       if (!work.length) return;
       const referenceName = move.sourceName && researchedGuide(move.sourceName) ? move.sourceName : name;
-      const weights = exerciseMuscles(referenceName, catalog ?? undefined);
+      const weights = exerciseMuscles(referenceName, catalog ?? undefined, personal.get(cleanName(name)));
       const tags = Object.entries(weights).filter(([key, value]) => value > 0 && key !== "cardiovascular system");
       if (tags.length) {
         addMuscles(primary, tags.filter(([, value]) => value >= 75).map(([key]) => key), work.length);
@@ -136,11 +151,14 @@ export function summarize(records: TrainingEntry[], catalogue: CatalogEntry[], m
           }
         }
       } else if (!Object.keys(weights).length && !researchedGuide(referenceName)) {
-        unlabelled.add(id);
+        const other = unlabelled.get(id);
+        unlabelled.set(id, { choice: { name, catalogueId: move.catalogueId }, sets: (other?.sets ?? 0) + work.length });
       }
       const performance = exercises.get(id) ?? { name: catalog?.name ?? name, catalogueId: catalog?.id ?? move.catalogueId, sets: 0 };
       performance.sets += work.length;
+      const assisted = [move, { name: catalog?.name ?? "" }].some(recordsAssistance);
       work.forEach((line) => {
+        if (line.seconds > 0 || assisted) return;
         for (const side of [line, line.right]) {
           if (!side || side.weight <= 0 || side.reps <= 0) continue;
           const weight = toKg(side.weight, move.unit);
@@ -162,7 +180,11 @@ export function summarize(records: TrainingEntry[], catalogue: CatalogEntry[], m
     }
     daily.set(data.date, day);
   }
-  return { total, daily, exercises, primary, secondary, muscleWork, unlabelled: unlabelled.size };
+  for (const { regions, shared } of [primary, secondary]) {
+    for (const part of Object.keys(shared)) if (regions[part]) regions[part] += shared[part];
+  }
+  return { total, daily, exercises, primary, secondary, muscleWork,
+    unlabelled: [...unlabelled.values()].sort((a, b) => b.sets - a.sets) };
 }
 export type StatsSummary = ReturnType<typeof summarize>;
 

@@ -38,7 +38,9 @@ function readDisplayPreferences(raw: string | null): DisplayPreferences {
 export function useDisplayPreferences() {
   const [display, setDisplay] = useState(displayDefaults);
   useEffect(() => {
-    try { setDisplay(readDisplayPreferences(localStorage.getItem(storageKey))); } catch { /* Use defaults. */ }
+    let stored = displayDefaults;
+    try { stored = readDisplayPreferences(localStorage.getItem(storageKey)); } catch { /* Use defaults. */ }
+    setDisplay({ ...stored });
     const onStorage = (event: StorageEvent) => {
       if (event.key === storageKey || event.key === null) setDisplay(readDisplayPreferences(event.newValue));
     };
@@ -46,6 +48,8 @@ export function useDisplayPreferences() {
     return () => window.removeEventListener("storage", onStorage);
   }, []);
   useEffect(() => {
+    // The stored choices have not been read yet. The page already shows the stored theme, see themeScript.
+    if (display === displayDefaults) return;
     const root = document.documentElement;
     const system = window.matchMedia("(prefers-color-scheme: dark)");
     const applyTheme = () => { root.dataset.spotterTheme = display.theme === "system" ? (system.matches ? "dark" : "light") : display.theme; };

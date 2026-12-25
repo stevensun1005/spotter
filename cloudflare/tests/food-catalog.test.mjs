@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { registerHooks } from "node:module";
 import { test } from "node:test";
-import { foods, maxFoodGrams, searchFoods } from "../features/nutrition/foods.ts";
+
+registerHooks({ resolve: (specifier, context, next) =>
+  next(specifier === "./limits" ? "./limits.ts" : specifier, context) });
+const { foods, maxFoodGrams, searchFoods } = await import("../features/nutrition/foods.ts");
 
 const catalog = JSON.parse(readFileSync(new URL("../shared/food-catalog.json", import.meta.url), "utf8"));
 const coreFoods = foods.filter(({ id }) => id.startsWith("fdc-"));

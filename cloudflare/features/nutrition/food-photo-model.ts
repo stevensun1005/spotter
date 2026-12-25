@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { maxFoodGrams } from "./foods";
+import { maxFoodGrams } from "./limits";
 
 export const foodPhotoPrompt = [
   "请根据我上传的食品包装照片，整理一条可导入「训练搭子」常用食物库的记录。",

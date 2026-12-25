@@ -40,13 +40,14 @@ function NutritionInputs({ values, change, disabled }: {
   </div>;
 }
 
-export function ProteinWarehouse({ products, owner, personalFoods = [], defaultProductId, disabled = false, save, onUseAgent }: {
+export function ProteinWarehouse({ products, owner, personalFoods = [], defaultProductId, disabled = false, save, chooseDefault, onUseAgent }: {
   products: readonly ProteinProduct[];
   owner: string;
   personalFoods?: readonly PersonalFood[];
   defaultProductId?: string;
   disabled?: boolean;
   save: (products: ProteinProduct[]) => Promise<void>;
+  chooseDefault: (id?: string) => Promise<void>;
   onUseAgent?: () => void;
 }) {
   const [editor, setEditor] = useState<ProteinEditor>();
@@ -103,6 +104,20 @@ export function ProteinWarehouse({ products, owner, personalFoods = [], defaultP
       setNotice(success);
     } catch (reason) {
       setError(errorText(reason, "仓库未保存，请稍后重试。"));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  async function changeDefault(product: ProteinProduct, chosen: boolean) {
+    setPending(true);
+    setError("");
+    setNotice("");
+    try {
+      await chooseDefault(chosen ? product.id : undefined);
+      setNotice(chosen ? "结束训练打卡时会先选「" + product.name + "」。" : "已取消训练后默认。");
+    } catch (reason) {
+      setError(errorText(reason, "默认没有保存，请稍后重试。"));
     } finally {
       setPending(false);
     }
@@ -255,6 +270,7 @@ export function ProteinWarehouse({ products, owner, personalFoods = [], defaultP
     </form>}
 
     {notice && <p className={styles.notice} role="status">{notice}</p>}
+    {!editor && error && <p className="inline-error" role="alert">{error}</p>}
     {products.length ? <ul className={styles.products} aria-label="已保存的蛋白粉">{products.map((product) => {
       const serving = proteinServingNutrition(product);
       return <li className={`card ${styles.product}`} key={product.id}>
@@ -277,6 +293,9 @@ export function ProteinWarehouse({ products, owner, personalFoods = [], defaultP
             <div key={id}><dt>{name}</dt><dd>{displayNumber(serving[id])} <span>{unit}</span></dd></div>
           )}</dl>
         </div>}
+        {(products.length > 1 || product.id === defaultProductId) && <button type="button" className={`text-button ${styles.choose}`}
+          disabled={locked || Boolean(editor)} aria-label={(product.id === defaultProductId ? "取消训练后默认：" : "设为训练后默认：") + product.name}
+          onClick={() => void changeDefault(product, product.id !== defaultProductId)}>{product.id === defaultProductId ? "取消训练后默认" : "设为训练后默认"}</button>}
       </li>;
     })}</ul> : !editor && !disabled && <p className={`card ${styles.empty}`}>仓库里还没有蛋白粉。</p>}
   </div>;

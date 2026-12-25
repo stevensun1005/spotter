@@ -82,7 +82,8 @@ export async function sendPush(env: Cloudflare.Env, token: string, environment: 
   try {
     const response = await fetch(`${hosts[environment]}/3/device/${token.toLowerCase()}`, {
       method: "POST",
-      redirect: "error",
+      // The Workers runtime rejects redirect: "error" before sending. A redirect answer ends up as "retry" below.
+      redirect: "manual",
       headers: {
         authorization: `bearer ${jwt}`,
         "apns-topic": topic,
@@ -107,9 +108,12 @@ export async function sendPush(env: Cloudflare.Env, token: string, environment: 
     } else {
       await response.body?.cancel().catch(() => undefined);
     }
-    return response.status === 410 ? "invalid" : "retry";
-  } catch {
+    if (response.status === 410) return "invalid";
+    console.error("Spotter push was not accepted", environment, response.status);
+    return "retry";
+  } catch (error) {
     // The server's inbox record survives timeouts and provider errors.
+    console.error("Spotter push failed", environment, error instanceof Error ? error.name : "unknown");
     return "retry";
   }
 }

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { z } from "zod";
+import { keepReturnPath } from "./paths";
 import { isSpotterApp, oauthNoticeText, supportsNativeOAuth, type OAuthNotice } from "./oauth-ui";
 import styles from "./oauth-controls.module.css";
 
@@ -12,7 +13,7 @@ const names = { apple: "Apple", google: "Google" };
 const providerOrigins = { apple: "https://appleid.apple.com", google: "https://accounts.google.com" };
 type Provider = typeof providers[number];
 
-export function OAuthControls(props: { mode: "login"; notice?: OAuthNotice } | { mode: "link"; owner: string; notice?: OAuthNotice }) {
+export function OAuthControls(props: { mode: "login"; notice?: OAuthNotice; returnTo?: string } | { mode: "link"; owner: string; notice?: OAuthNotice }) {
   const { mode, notice } = props;
   const owner = props.mode === "link" ? props.owner : undefined;
   const [status, setStatus] = useState<z.infer<typeof OAuthStatus>>();
@@ -48,9 +49,15 @@ export function OAuthControls(props: { mode: "login"; notice?: OAuthNotice } | {
       if (response.status === 401 || response.status === 403) {
         throw new Error("当前登录状态已变更。请刷新后重试。");
       }
+      if (response.status === 409) {
+        // The server says what is in the way, such as an account that is signed in already.
+        const reply = z.object({ error: z.string().min(1) }).safeParse(await response.json().catch(() => null));
+        if (reply.success) throw new Error(reply.data.error);
+      }
       if (!response.ok) throw new Error(`暂时无法启动 ${names[provider]} 登录，请稍后重试。`);
       const next = z.object({ authorizationUrl: z.string().url() }).parse(await response.json());
       if (new URL(next.authorizationUrl).origin !== providerOrigins[provider]) throw new Error();
+      if (props.mode === "login" && props.returnTo !== undefined) keepReturnPath(props.returnTo);
       window.location.assign(next.authorizationUrl);
     } catch (reason) {
       setError(reason instanceof Error && reason.name === "Error" && reason.message

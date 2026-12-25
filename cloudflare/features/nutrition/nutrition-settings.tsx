@@ -6,7 +6,7 @@ import { SettingsLink, SettingsRows } from "@/features/settings/settings-hub";
 import { Dialog } from "@/shared/ui";
 import { clearNutritionCache } from "./nutrition-cache";
 import { NutritionCopy } from "./nutrition-copy";
-import { NutritionGoalsSettings, type NutritionPlanner, type SaveTargets, type TargetsRow } from "./nutrition-goals-settings";
+import { forgetGoalForm, NutritionGoalsSettings, type NutritionPlanner, type SaveTargets, type TargetsRow } from "./nutrition-goals-settings";
 import { nutritionShortcuts, useNutritionPreferences } from "./nutrition-preferences";
 
 const pageTitles = {
@@ -20,20 +20,28 @@ function SettingToggle({ label, checked, update, disabled }: { label: string; ch
     checked={checked} disabled={disabled} onChange={(event) => update(event.target.checked)} /></label>;
 }
 
-export function NutritionSettings({ owner, enabled, date, today, targets, trainingDays, readyToEditTargets = true, initialPage = "menu", onSaveTargets, onReload, onClose,
+export function NutritionSettings({ owner, enabled, date, today, targets, cutStage, trainingDays, readyToEditTargets = true, initialPage = "menu", onSaveTargets, onReload, onClose,
   onBody, onWeight, onDevices, onPlanning }: {
-  owner: string; enabled: boolean; date: string; today: string; targets?: TargetsRow; trainingDays?: number;
+  owner: string; enabled: boolean; date: string; today: string; targets?: TargetsRow; cutStage?: { date: string; calories: number }; trainingDays?: number;
   readyToEditTargets?: boolean; initialPage?: "menu" | "goals";
   onSaveTargets: SaveTargets; onReload: () => void; onClose: () => void; onBody: () => void;
   onWeight?: () => void; onDevices?: () => void; onPlanning?: (tool: NutritionPlanner) => void;
 }) {
   const [page, setPage] = useState<SettingsPage>(initialPage);
   const [status, setStatus] = useState("");
+  const [busy, setBusy] = useState(false);
   const { preferences, update } = useNutritionPreferences(owner);
 
   function open(next: SettingsPage) {
     setStatus("");
     setPage(next);
+  }
+
+  // A save that is still running can fail, and only this dialog says so.
+  function leave() {
+    if (busy) return;
+    forgetGoalForm();
+    onClose();
   }
 
   function moveMeal(index: number, offset: number) {
@@ -44,9 +52,9 @@ export function NutritionSettings({ owner, enabled, date, today, targets, traini
     update({ mealOrder: order });
   }
 
-  return <Dialog title={pageTitles[page]} onClose={onClose} className="nutrition-settings-dialog">
+  return <Dialog title={pageTitles[page]} onClose={leave} className="nutrition-settings-dialog">
     <div className="dialog-body feature-stack">
-      {page !== "menu" && initialPage === "menu" && <button type="button" className="settings-back" onClick={() => open("menu")}>
+      {page !== "menu" && initialPage === "menu" && <button type="button" className="settings-back" disabled={busy} onClick={() => open("menu")}>
         <ArrowLeft size={18} aria-hidden="true" />饮食设置</button>}
       {page === "menu" && <>
         <SettingsRows title="记录与目标">
@@ -69,9 +77,9 @@ export function NutritionSettings({ owner, enabled, date, today, targets, traini
         </SettingsRows>
       </>}
       {page === "goals" && <NutritionGoalsSettings key={String(readyToEditTargets)} owner={owner} enabled={enabled} readyToEdit={readyToEditTargets}
-        today={today} targets={targets} trainingDays={trainingDays} onSaveTargets={onSaveTargets}
-        onBody={onBody} onWeight={onWeight} onPlanning={onPlanning} />}
-      {page === "copy" && <NutritionCopy enabled={enabled} date={date} today={today} onReload={onReload} />}
+        today={today} targets={targets} cutStage={cutStage} trainingDays={trainingDays} onSaveTargets={onSaveTargets}
+        onBody={onBody} onWeight={onWeight} onPlanning={onPlanning} onBusy={setBusy} />}
+      {page === "copy" && <NutritionCopy enabled={enabled} date={date} today={today} onReload={onReload} onBusy={setBusy} />}
       {page === "shortcuts" && <SettingsRows title="首页显示">
         {nutritionShortcuts.map((key) => <SettingToggle key={key} label={key === "体重" ? "记体重" : key} checked={preferences.homeShortcuts.includes(key)}
           update={(visible) => update({ homeShortcuts: nutritionShortcuts.filter((shortcut) => shortcut === key ? visible : preferences.homeShortcuts.includes(shortcut)) })} />)}

@@ -1,17 +1,18 @@
 "use client";
 
-import { useId, useMemo, useState, type CSSProperties } from "react";
+import { Fragment, useContext, useId, useMemo, useState, type CSSProperties } from "react";
 import { BarChart3, CalendarDays, Check, ChevronLeft, ChevronRight, Clock3, Dumbbell, Settings2 } from "lucide-react";
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Anatomy, type AnatomyVariant } from "@/features/exercises/anatomy";
 import { muscleBlues, neutralMuscle } from "@/features/exercises/muscle-colors";
+import { OwnMoves } from "@/features/exercises/own-moves";
 import { type ExerciseChoice, useCatalogue } from "@/features/exercises/open-gym";
 import type { Person, TrainingEntry } from "@/shared/state";
-import { displayNumber } from "@/shared/ui";
+import { DateInput, displayNumber } from "@/shared/ui";
 import { offsetDate } from "@/shared/dates";
 import { ActivityCalendar } from "./activity-calendar";
 import {
-  cumulative, metrics, muscleGroups, periodLabel, periodRange, previousRange, rangeDays, summarize,
+  cumulative, elapsedRanges, metrics, muscleGroups, periodLabel, periodRange, previousRange, rangeDays, summarize,
   type Metric, type Period, type Range, type StatsSummary,
 } from "./model";
 
@@ -35,7 +36,8 @@ function Trend({ selected, set, current, comparison, range, compare }: {
   const here = cumulative(current, range, selected, points);
   const other = comparison && cumulative(comparison, compare, selected, points);
   const rows = here.map((value, i) => ({ value, previous: other?.[i],
-    day: offsetDate(range.from, Math.floor((rangeDays(range) - 1) * i / (points - 1))).slice(5) }));
+    day: offsetDate(range.from, Math.floor((rangeDays(range) - 1) * i / (points - 1))) }));
+  const long = rangeDays(range) > 366;
   const unit = metrics[selected].unit;
   return <section className="card padded stats-panel">
     <div className="stats-section-heading"><h2>累计趋势</h2><MetricSelect value={selected} set={set} label="趋势指标" /></div>
@@ -50,9 +52,9 @@ function Trend({ selected, set, current, comparison, range, compare }: {
           <stop offset="100%" stopColor="#74b587" stopOpacity={0.05} />
         </linearGradient></defs>
         <CartesianGrid vertical={false} strokeDasharray="3 3" stroke="var(--stroke)" />
-        <XAxis dataKey="day" tickLine={false} axisLine={false} minTickGap={24} tick={{ fontSize: 11, fill: "var(--stats-muted)" }} />
+        <XAxis dataKey="day" tickFormatter={(day: string) => long ? day.slice(0, 7) : day.slice(5)} tickLine={false} axisLine={false} minTickGap={24} tick={{ fontSize: 11, fill: "var(--stats-muted)" }} />
         <YAxis tickLine={false} axisLine={false} width={36} tick={{ fontSize: 11, fill: "var(--stats-muted)" }} tickFormatter={(n: number) => new Intl.NumberFormat("zh-CN", { notation: "compact" }).format(n)} />
-        <Tooltip labelFormatter={(day) => "本期 " + day} formatter={(value, name) => [displayNumber(Number(value)) + " " + unit, name === "value" ? "本期" : "对比期同进度"]} />
+        <Tooltip contentStyle={{ background: "var(--card)", borderColor: "var(--stroke)" }} itemStyle={{ color: "var(--text)" }} labelFormatter={(day) => "本期 " + (long ? day : String(day).slice(5))} formatter={(value, name) => [displayNumber(Number(value)) + " " + unit, name === "value" ? "本期" : "对比期同进度"]} />
         {other && <Area type="stepAfter" dataKey="previous" stroke="var(--stats-muted)" fill="none" strokeDasharray="5 4" isAnimationActive={false} />}
         <Area type="stepAfter" dataKey="value" stroke="var(--stats-accent)" fill={"url(#" + gradient + ")"} strokeWidth={2.5} isAnimationActive={false} />
       </AreaChart></ResponsiveContainer>
@@ -60,7 +62,10 @@ function Trend({ selected, set, current, comparison, range, compare }: {
   </section>;
 }
 
-function MusclePanel({ current, loading, error, sex }: { current: StatsSummary; loading: boolean; error: string; sex?: AnatomyVariant | null }) {
+function MusclePanel({ current, loading, error, sex, onExercise }: {
+  current: StatsSummary; loading: boolean; error: string; sex?: AnatomyVariant | null; onExercise: (choice: ExerciseChoice) => void;
+}) {
+  const missing = current.unlabelled;
   const [layer, setLayer] = useState<"primary" | "secondary">("primary");
   const muscles = current[layer];
   const max = Math.max(1, ...Object.values(muscles.buckets));
@@ -78,13 +83,15 @@ function MusclePanel({ current, loading, error, sex }: { current: StatsSummary; 
         const count = muscles.buckets[id] ?? 0;
         return <div className="stats-muscle" key={id}><strong>{name}</strong><span>{count} 组</span><progress value={count} max={max} aria-label={name + "相对训练量"} /></div>;
       })}</div>
-      {current.unlabelled > 0 && <p className="muted">{current.unlabelled} 个动作暂无肌群标注。</p>}
+      {missing.length > 0 && <p className="muted">没有肌群标注，未计入分布：{missing.slice(0, 5).map(({ choice, sets }, i) => <Fragment key={choice.catalogueId ?? choice.name}>
+        {i > 0 && "、"}<button type="button" className="text-button" onClick={() => onExercise(choice)}>{choice.name}</button> {sets} 组</Fragment>)}
+        {missing.length > 5 && "，还有 " + (missing.length - 5) + " 个动作"}。</p>}
     </>}
   </section>;
 }
 
-function Performance({ current, comparison, onExercise, pinned = defaultPins, savePins }: {
-  current: StatsSummary; comparison?: StatsSummary; onExercise: (choice: ExerciseChoice) => void;
+function Performance({ current, comparison, year, onExercise, pinned = defaultPins, savePins }: {
+  current: StatsSummary; year: string; comparison?: StatsSummary; onExercise: (choice: ExerciseChoice) => void;
   pinned?: string[]; savePins?: (ids: string[]) => Promise<void>;
 }) {
   const canPin = Boolean(savePins);
@@ -121,7 +128,7 @@ function Performance({ current, comparison, onExercise, pinned = defaultPins, sa
       return <div className="stats-lift" key={id}>
         <button className="stats-lift-link" onClick={() => onExercise(item)}><Dumbbell size={16} /><strong>{item.name}</strong><ChevronRight size={16} /></button>
         <strong className="stats-lift-value">{best ? displayNumber(best.value) : "—"} <small>kg</small></strong>
-        <span>{best ? displayNumber(best.weight) + " kg × " + best.reps + " 次 · " + best.date.slice(5) : "需要 1–10 次负重组"}</span>
+        <span>{best ? displayNumber(best.weight) + " kg × " + best.reps + " 次 · " : "需要 1–10 次负重组"}{best && <time dateTime={best.date} style={{ whiteSpace: "nowrap" }}>{best.date.slice(0, 4) === year ? best.date.slice(5) : best.date}</time>}</span>
         {comparison && <span>{compared ? "对比期 " + displayNumber(compared.value) + " kg" : "对比期暂无记录"}</span>}
         {editing && canPin && <button type="button" className="button outline small" aria-pressed={pinned.includes(id)} disabled={saving || !pinned.includes(id) && pinned.length >= 80} onClick={() => void togglePin(id)}>{pinned.includes(id) ? "取消关注" : "关注此动作"}</button>}
       </div>;
@@ -131,8 +138,10 @@ function Performance({ current, comparison, onExercise, pinned = defaultPins, sa
   </section>;
 }
 
-export function Stats({ today, logs, self, partner, onExercise, pinned, savePins, maxFormula }: {
+export function Stats({ today, logs, self, partner, partnerFrom, onExercise, pinned, savePins, maxFormula }: {
   today: string; logs: TrainingEntry[]; self: string; partner: Person | null;
+  /** The first day of the partner's training this person may see. */
+  partnerFrom?: string;
   onExercise: (choice: ExerciseChoice, owner: string) => void; pinned?: string[]; savePins?: (ids: string[]) => Promise<void>;
   maxFormula?: import("@/features/exercises/history").MaxFormula;
 }) {
@@ -149,16 +158,19 @@ export function Stats({ today, logs, self, partner, onExercise, pinned, savePins
   const range = periodRange(period, today, stepping, recent, custom);
   const activityEnd = range.to < today ? range.to : today;
   const customValid = range.from <= range.to && rangeDays(range) <= 3660 && range.from >= "1900-01-01";
-  const compare = comparison === "year"
+  // On a Friday the week so far is compared with Monday to Friday of the other week.
+  const { elapsed, compared: compare } = elapsedRanges(range, comparison === "year"
     ? { from: lastYear(range.from), to: lastYear(range.to) }
-    : previousRange(period, customValid ? range : { from: today, to: today }, today, stepping, recent);
+    : previousRange(period, customValid ? range : { from: today, to: today }, today, stepping, recent), today);
+  const { profiles } = useContext(OwnMoves);
   const { current, former } = useMemo(() => {
     const owned = logs.filter((log) => log.kind === "log" && log.owner === subject);
     const slice = (span: Range) => owned.filter((log) => log.data.date >= span.from && log.data.date <= span.to);
-    return { current: summarize(customValid ? slice(range) : [], data?.rows ?? [], "all", maxFormula),
-      former: comparison === "none" || !customValid ? undefined : summarize(slice(compare), data?.rows ?? [], "all", maxFormula) };
-  }, [logs, subject, range.from, range.to, compare.from, compare.to, data, comparison, customValid, maxFormula]);
-  const focus = metric === "volume" ? current.total.volume / (customValid ? rangeDays(range) : 1) : current.total[metric];
+    const own = subject === self ? profiles : [];
+    return { current: summarize(customValid ? slice(range) : [], data?.rows ?? [], "all", maxFormula, own),
+      former: comparison === "none" || !customValid ? undefined : summarize(slice(compare), data?.rows ?? [], "all", maxFormula, own) };
+  }, [logs, subject, self, profiles, range.from, range.to, compare.from, compare.to, data, comparison, customValid, maxFormula]);
+  const focus = metric === "volume" ? current.total.volume / (customValid ? rangeDays(elapsed) : 1) : current.total[metric];
   const formerFocus = former && (metric === "volume" ? former.total.volume / rangeDays(compare) : former.total[metric]);
   const max = Math.max(1, focus, formerFocus ?? 0);
   const scoreUnit = metrics[metric].unit + (metric === "volume" ? "/天" : "");
@@ -178,8 +190,8 @@ export function Stats({ today, logs, self, partner, onExercise, pinned, savePins
         {[7, 30, 90, 365].map((days) => <option key={days} value={days}>{days} 天</option>)}
       </select></label>}
       {period === "custom" && <div className="stats-dates">
-        <label>开始日期<input type="date" min="1900-01-01" max={today} value={custom.from} onChange={(e) => { if (e.target.value) setCustom({ ...custom, from: e.target.value }); }} /></label>
-        <label>结束日期<input type="date" min={custom.from} max={today} value={custom.to} onChange={(e) => { if (e.target.value) setCustom({ ...custom, to: e.target.value }); }} /></label>
+        <label>开始日期<DateInput max={today} value={custom.from} onDate={(from) => setCustom({ ...custom, from })} /></label>
+        <label>结束日期<DateInput min={custom.from} max={today} value={custom.to} onDate={(to) => setCustom({ ...custom, to })} /></label>
       </div>}
       <div className="stats-range-row">
         <div className="period-stepper">
@@ -194,6 +206,8 @@ export function Stats({ today, logs, self, partner, onExercise, pinned, savePins
         </div>}
       </div>
     </div>
+    {subject !== self && partnerFrom && range.from < partnerFrom && <p className="card padded muted" role="note">
+      你或搭子开启了「仅显示最近 3 天」，这里只统计 {partnerFrom} 起的训练。</p>}
     {!customValid ? <p className="card padded" role="alert">请选择有效日期，范围最长 10 年。</p> : <>
       <section className="stats-tiles stats-summary-tiles" aria-label="本期训练数据">{(Object.keys(metrics) as Metric[]).map((id) => {
         const item = metrics[id]; const Icon = metricIcons[id]; const value = current.total[id];
@@ -211,18 +225,19 @@ export function Stats({ today, logs, self, partner, onExercise, pinned, savePins
             <option value="previous">上一周期</option><option value="year">上年同期</option><option value="none">关闭对比</option>
           </select>
         </div></div>
-        <div className="stats-comparisons">{([{ label: "本期", span: range, value: focus, active: current.total.sessions }, ...(former ? [{ label: "对比期", span: compare, value: formerFocus!, active: former.total.sessions }] : [])]).map((item) =>
+        {former && elapsed.to < range.to && <p className="muted stats-description">按本期已过去的 {rangeDays(elapsed)} 天对比。</p>}
+        <div className="stats-comparisons">{([{ label: "本期", span: elapsed, value: focus, active: current.total.sessions }, ...(former ? [{ label: "对比期", span: compare, value: formerFocus!, active: former.total.sessions }] : [])]).map((item) =>
           <div className="stats-comparison" key={item.label}>
             <div><span>{item.label}</span><strong>{item.active ? displayNumber(item.value) : "—"} <small>{scoreUnit}</small></strong></div>
             <progress value={item.value} max={max} aria-label={item.label + " " + metrics[metric].label} />
             <span>{item.span.from} — {item.span.to}{!item.active && " · 暂无记录"}</span>
           </div>)}</div>
       </section>
-      <Trend selected={trend} set={setTrend} current={current} comparison={former} range={range} compare={compare} />
+      <Trend selected={trend} set={setTrend} current={current} comparison={former} range={elapsed} compare={compare} />
       <ActivityCalendar key={subject + "/" + activityEnd} logs={logs} owner={subject} end={activityEnd} />
       <MusclePanel key={"muscles/" + subject} current={current} loading={!data && !error} error={error}
-        sex={subject === self ? undefined : partner?.anatomyVariant ?? null} />
-      <Performance key={subject} current={current} comparison={former} onExercise={(choice) => onExercise(choice, subject)}
+        sex={subject === self ? undefined : partner?.anatomyVariant ?? null} onExercise={(choice) => onExercise(choice, subject)} />
+      <Performance key={subject} year={today.slice(0, 4)} current={current} comparison={former} onExercise={(choice) => onExercise(choice, subject)}
         pinned={subject === self ? pinned : undefined} savePins={subject === self ? savePins : undefined} />
     </>}
   </div>;

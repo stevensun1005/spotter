@@ -5,7 +5,7 @@ import { Trash2 } from "lucide-react";
 import { foodPortion } from "@/features/library/model";
 import { errorText } from "@/shared/client";
 import { displayNumber } from "@/shared/ui";
-import { maxFoodGrams } from "./foods";
+import { maxFoodGrams } from "./limits";
 import { portionKey, saveFoodPortion, type Portion } from "./portions";
 
 export function PortionEditor({ portions, save }: { portions: Portion[]; save: (portions: Portion[]) => Promise<void> }) {
@@ -39,7 +39,7 @@ export function PortionEditor({ portions, save }: { portions: Portion[]; save: (
     }}>
       {portions.map((portion) => <div key={portionKey(portion.name)} className="list-line">
         <button type="button" className="text-button" disabled={busy} onClick={() => { setName(portion.name); setGrams(String(portion.grams)); }}>
-          1 {portion.name} · {displayNumber(portion.grams)} g
+          {portion.name} · 每份 {displayNumber(portion.grams)} g
         </button>
         <button type="button" className="icon-button" aria-label={"移除" + portion.name} disabled={busy}
           onClick={() => void apply(portions.filter((item) => item !== portion))}><Trash2 size={16} /></button>
