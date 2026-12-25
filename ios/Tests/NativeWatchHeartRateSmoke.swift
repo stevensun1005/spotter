@@ -171,6 +171,9 @@ struct NativeWatchHeartRateSmoke {
         let recovery = try JSONDecoder().decode(NativeWatchOfflineWorkout.self, from: JSONEncoder().encode(draft))
         precondition(recovery.id == draft.id && recovery.state.snapshot.activeSetTimer?.position == a2)
         draft = recovery
+        // 计时组开着就忘了结束：从倒数走完算起，不把整夜算进时长。
+        let forgottenTimer = try draft.finalizing(now: now + 10 * 3_600_000)
+        precondition(forgottenTimer.finished["ended"].number == Double(now + 45_000) && forgottenTimer.finished["minutes"].number == 1)
         let pause = NativeWatchWorkoutCommand(token: draft.id, revision: 2, action: .setRunning, running: false)
         precondition(draft.apply(pause, now: now + 24_000))
         precondition(draft.state.snapshot.setRemainingSeconds(at: date.addingTimeInterval(75)) == 21)

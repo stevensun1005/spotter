@@ -142,6 +142,23 @@ struct NativeProductHelpSmoke {
         ] {
             precondition(!NativeCoachPlanRequest.matches(question), "Expected ordinary chat for \(question)")
         }
+        for (note, answering) in [
+            ("今天练腿，午餐吃了一碗牛肉面，帮我记一下", false), ("午餐吃了一碗牛肉面，帮我记一下", true),
+            ("吃了两个鸡蛋", true), ("中午吃了一碗牛肉面", true), ("记录晚饭：米饭和鱼", true),
+        ] {
+            precondition(NativeCoachPlanRequest.reportsMeal(note, answeringPlan: answering), "Expected a meal report for \(note)")
+        }
+        for note in ["帮我排一个增肌计划，记得避开晚饭时间", "给我排一个减脂计划，我晚饭吃得少", "晚饭吃了很多，帮我排个减脂计划",
+                     "三天，吃完晚饭之后", "晚饭吃完再练，每周三天", "不要给我写饮食计划，帮我制定下周的训练计划", "三天，家里有哑铃"] {
+            precondition(!NativeCoachPlanRequest.reportsMeal(note, answeringPlan: !NativeCoachPlanRequest.matches(note)), "Expected a plan message for \(note)")
+        }
+        for (note, earlier, days) in [("帮我排一个四周的增肌计划", nil, 28), ("每周三天，下周一开始", 28, 28), ("给我安排下周训练", nil, 14),
+                                      ("三天，家里有哑铃", 14, 14), ("12周", nil, 28)] as [(String, Int?, Int)] {
+            precondition(NativeCoachPlanRequest.draftDays(in: note, earlier: earlier) == days, "Wrong draft range for \(note)")
+        }
+        for note in ["帮我排一个周一周三周五的力量训练计划", "周二周四", "礼拜三周五", "每两周一次"] {
+            precondition(NativeCoachPlanRequest.draftDays(in: note, earlier: nil) == nil, "Weekdays are not a number of weeks: \(note)")
+        }
         print("PASS native product help: shared catalogue, routed answers, short follow-ups and write intent isolation")
     }
 }

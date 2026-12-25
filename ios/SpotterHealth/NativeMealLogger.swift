@@ -662,7 +662,7 @@ struct NativeMealLogger: View {
             Button("取消", role: .cancel) {}
             Button("保存") { saveTemplate() }
         } message: {
-            Text("把已选的 \(nutritionInput(selectedQuantity)) 份存为固定模版，以后可以一键加入。")
+            Text("把已选的 \(nutritionInput(selectedQuantity)) 份存为固定模版，以后可以一键加入。模版只保存在这台 iPhone。")
         }
         .alert("放弃已选的食物？", isPresented: $confirmingDiscard) {
             Button("放弃并返回", role: .destructive) {

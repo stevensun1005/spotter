@@ -1012,6 +1012,7 @@ private struct SpotterWatchTrainingView: View {
     @AppStorage("watch.crownInput") private var crownInput = true
     @State private var page = Page.focus
     @State private var showsSettings = false
+    @State private var confirmsDisconnect = false
     @State private var confirmation: Confirmation?
     @State private var editing: WatchSetTarget?
     @State private var pendingEdit: SetEdit?
@@ -1662,17 +1663,21 @@ private struct SpotterWatchTrainingView: View {
                 Text(crownInput ? "点选数值后旋转表冠。" : "使用加减按钮调整重量、次数或时长。")
                     .font(.caption2).foregroundStyle(WatchTrainingColors.secondary)
                 if workout.canStop && !workout.isTrainingOnWatch {
-                    Button("断开手表") {
-                        workout.stop()
-                        showsSettings = false
-                    }
-                    .buttonStyle(WatchTrainingButton())
+                    Button("断开手表") { confirmsDisconnect = true }
+                        .buttonStyle(WatchTrainingButton())
                 }
                 Button("完成") { showsSettings = false }
                     .buttonStyle(WatchTrainingButton(primary: true))
             }
             .padding(9)
         }
+        .confirmationDialog("断开这块手表？", isPresented: $confirmsDisconnect, titleVisibility: .visible) {
+            Button("断开手表", role: .destructive) {
+                workout.stop()
+                showsSettings = false
+            }
+            Button("取消", role: .cancel) {}
+        } message: { Text("手表会停止记录心率和热量，iPhone 上的训练会继续。") }
         .background(WatchTrainingColors.background.ignoresSafeArea())
         .foregroundStyle(WatchTrainingColors.text)
     }

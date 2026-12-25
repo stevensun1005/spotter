@@ -153,6 +153,13 @@ struct NativeWorkoutSmoke {
         run.data = NativeWorkoutSession.free(cardio: .running, now: started).raw
         run.data["cardio"] = .object(["activity": .string("running"), "durationSeconds": .number(1_820), "distanceKm": .number(5.2),
                                       "speedKmh": .number(10.3), "incline": .object(["kind": .string("percent"), "value": .number(1)])])
+        run.data["ended"] = .number(Double(started + 60_000))
+        run.data["clock"] = .object(["elapsed": .number(60_000), "runningSince": .null])
+        expect(run.workoutWindow?.from == started + 60_000 - 1_820_000 && run.workoutWindow?.to == started + 60_000,
+               "Cardio typed in afterwards looks for heart rate over the whole run")
+        run.data["cardio"]["durationSeconds"] = .number(10_800)
+        expect(run.heartWindow?.from == started + 60_000 - 10_800_000, "A long run typed in afterwards keeps its whole window")
+        run.data["cardio"]["durationSeconds"] = .number(1_820)
         let runPoster = NativeWorkoutShareSummary(entry: run, logs: [run])
         expect(runPoster.isCardio && Array(runPoster.tiles.map(\.label).dropFirst()) == ["km · 距离", "km/h · 速度"] &&
                runPoster.tiles[1].value == "5.2", "A cardio poster shows its readings instead of empty sets and volume")
@@ -479,6 +486,25 @@ struct NativeWorkoutSmoke {
         expect(decimals.exercises.map { $0["name"].string } == ["哑铃卧推", "侧平举", "深蹲", "硬拉"] &&
                decimals.exercises.map { $0["weight"].number } == [12.5, 7.5, 100, 60] && decimals.exercises[2]["sets"].number == 3,
                "A decimal comma and full-width digits are read as numbers")
+        func pasted(_ text: String) throws -> NativePlan { NativePlan(raw: try NativePlanImport.parse(text, today: "2026-11-24")[0]) }
+        let compact = try pasted("推日\n卧推4×8 60kg\n上斜哑铃卧推3组10次\n深蹲5×5\n1.划船4组8次\n硬拉 4组，8次，60kg\n弯举 4组/8次\n推举 100公斤，5组×5次")
+        expect(compact.title == "推日" && compact.exercises.map { $0["name"].string } == ["卧推", "上斜哑铃卧推", "深蹲", "划船", "硬拉", "弯举", "推举"] &&
+               compact.exercises.map { $0["sets"].number } == [4, 3, 5, 4, 4, 4, 5] && compact.exercises.map { $0["reps"].number } == [8, 10, 5, 8, 8, 8, 5] &&
+               compact.exercises.map { $0["weight"].number } == [60, 0, 0, 0, 60, 0, 100], "Chinese names directly followed by the sets are read")
+        expect(NativePlanImport.unreadLines("卧推 4×8\n卧推60×8×4\n划船 4组，60kg，8次\n深蹲第1组8次") == ["卧推60×8×4", "划船 4组，60kg，8次", "深蹲第1组8次"],
+               "Lines with the weight in the middle are reported instead of misread")
+        let holds = try pasted("平板支撑 3×1分30秒\n平板 3×1.5分钟\n侧平板 3x1min30s\n跑步 1×20分钟\n弓步 3×10 分左右做")
+        expect(holds.exercises.map { $0["seconds"].number } == [90, 90, 90, 1_200, 0] && holds.exercises[4]["reps"].number == 10, "Minutes with seconds and decimal minutes become timed sets")
+        let rests = try pasted("卧推 4×8 60kg 休息2分钟\n深蹲 5×5 休息 90–120 秒\n划船 3×10 休息1分30秒\n弯举 3×12 间歇60秒\n热身：跑步机 10分钟\n总时长 60 分钟（含热身 10 分钟）")
+        expect(rests.exercises.map { $0["restSeconds"].number } == [120, 90, 90, 60] && rests.raw["minutes"].number == 60, "Rest in minutes and ranges is kept, and a warm-up is not the length of the workout")
+        let restOnly = try pasted("卧推 4×8\n组间休息2分钟")
+        expect(restOnly.raw["minutes"].number == 0, "A rest line is not the length of the workout")
+        let loads = try pasted("卧推 4×8 60千克\n12.5kg 哑铃弯举 3×12\n100kg 深蹲 5×5\n哑铃卧推 3×10 每手20kg\n弓步蹲 3×10 每侧，20kg")
+        expect(loads.exercises.map { $0["name"].string } == ["卧推", "哑铃弯举", "深蹲", "哑铃卧推", "弓步蹲"] &&
+               loads.exercises.map { $0["weight"].number } == [60, 12.5, 100, 20, 20] &&
+               loads.exercises.map(NativeWorkoutSession.isPerSideLoad) == [false, false, false, true, false], "千克, leading weights and 每手 are kept")
+        let titles = try ["深蹲日\n深蹲 5×5 100kg\n最后拉伸10分钟", "5×5 力量计划\n深蹲 5×5", "深蹲 5×5\n最后拉伸10分钟"].map { try pasted($0).title }
+        expect(titles == ["深蹲日", "5×5 力量计划", "导入的力量训练"], "The heading above the first exercise is the title")
         let videos = try NativePlanImport.parse("https://b23.tv/test\nhttps://b23.tv/test", today: "2026-11-24")
         expect(videos.count == 1 && videos[0]["exercises"].array.isEmpty, "A unique video creates an exercise-free plan")
         let json = String(decoding: try JSONEncoder().encode(training.raw), as: UTF8.self)

@@ -16,6 +16,9 @@ struct NativeProgramPlanEditor: View {
     @State private var issue: String?
     @State private var original: NativeJSON
     @State private var confirmingLeave = false
+    /// 刚套用、还没改过的模板动作。改过以后换模板先确认。
+    @State private var applied: [NativeJSON]?
+    @State private var replacingTemplate: String?
 
     private var changed: Bool { plan != original || moves != original["exercises"].array }
 
@@ -34,13 +37,10 @@ struct NativeProgramPlanEditor: View {
             Section {
                 LabeledContent("训练日期", value: date)
                 if !templates.isEmpty {
-                    SpotterMenuPicker("个人模板", selection: $templateID,
-                                      options: [("", "自定义训练")] + templates.map { ($0.id, $0.title) })
-                    .onChange(of: templateID) { id in
-                        let source = templates.first { $0.id == id }?.plan ?? NativePlanDraft(day: date).plan
-                        plan = NativeTrainingProgram.privatePlan(source, date: date)
-                        moves = plan["exercises"].array
-                    }
+                    SpotterMenuPicker("个人模板", selection: Binding(get: { templateID }, set: { id in
+                        guard id != templateID else { return }
+                        if moves.isEmpty || moves == applied { applyTemplate(id) } else { replacingTemplate = id }
+                    }), options: [("", "自定义训练")] + templates.map { ($0.id, $0.title) })
                 }
                 TextField("训练名称", text: planText("title", limit: 100))
                 SpotterMenuPicker("训练类型", selection: planText("category", limit: 20),
@@ -79,6 +79,11 @@ struct NativeProgramPlanEditor: View {
             Button("放弃更改", role: .destructive) { dismiss() }
             Button("继续编辑", role: .cancel) {}
         } message: { Text("返回后，这一节的修改不会保存。") }
+        .confirmationDialog("替换已填的动作？", isPresented: Binding(get: { replacingTemplate != nil }, set: { if !$0 { replacingTemplate = nil } }),
+                            titleVisibility: .visible, presenting: replacingTemplate) { id in
+            Button("替换", role: .destructive) { applyTemplate(id) }
+            Button("取消", role: .cancel) {}
+        } message: { _ in Text("这一节已填的动作会被替换，不能撤销。") }
         .sheet(item: $catalogueSelection) { selection in
             if let store {
                 NavigationStack {
@@ -95,6 +100,14 @@ struct NativeProgramPlanEditor: View {
                 }.presentationDragIndicator(.visible)
             }
         }
+    }
+
+    private func applyTemplate(_ id: String) {
+        let source = templates.first { $0.id == id }?.plan ?? NativePlanDraft(day: date).plan
+        templateID = id
+        plan = NativeTrainingProgram.privatePlan(source, date: date)
+        moves = plan["exercises"].array
+        applied = moves
     }
 
     private func exerciseSection(warmup: Bool) -> some View {

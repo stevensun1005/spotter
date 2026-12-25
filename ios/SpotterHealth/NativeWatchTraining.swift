@@ -210,13 +210,20 @@ struct NativeWatchOfflineWorkout: Codable, Equatable, Sendable {
         self.raw = session.raw
     }
 
+    /// 最后一次操作的时间。有一组正在计时，就从倒数走完算起。
+    private var quietSince: Int64? {
+        guard let touched else { return nil }
+        guard let countdown, workout.isRunning else { return touched }
+        return touched + Int64(countdown.remaining(at: workout.elapsedMilliseconds(at: touched))) * 1_000
+    }
+
     mutating func apply(_ command: NativeWatchWorkoutCommand, now: Int64 = NativeWorkoutSession.nowMilliseconds) -> Bool {
         guard command.encoded() != nil, state.allows(command) else { return false }
         var workout = self.workout
         let position = command.position.map { NativeWorkoutSession.SetPosition(move: $0.move, row: $0.row) }
         // 隔了三小时以上才接着练：中间这段不算进计时。
-        if workout.isRunning, countdown == nil, let touched, now - touched > NativeWorkoutSession.idleLimit {
-            workout.pause(at: touched)
+        if workout.isRunning, let quietSince, now - quietSince > NativeWorkoutSession.idleLimit {
+            workout.pause(at: quietSince)
             workout.clearRest()
             workout.resume(at: now)
         }
@@ -260,7 +267,7 @@ struct NativeWatchOfflineWorkout: Codable, Equatable, Sendable {
     func finalizing(now: Int64 = NativeWorkoutSession.nowMilliseconds) throws -> NativeWatchOfflineCheckin {
         // 忘了在表上结束时，按最后一次操作的时间保存，日期和时长才对。
         var end = now
-        if countdown == nil, let touched, now - touched > NativeWorkoutSession.idleLimit { end = touched }
+        if let quietSince, now - quietSince > NativeWorkoutSession.idleLimit { end = quietSince }
         return .init(id: id, binding: binding, finished: try workout.finalizing(at: end).raw)
     }
 }

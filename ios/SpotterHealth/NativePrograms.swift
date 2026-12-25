@@ -688,9 +688,13 @@ private struct NativeProgramMetadataEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var draft: NativeTrainingProgram
     @State private var issue: String?
+    @State private var confirmingLeave = false
+    private let original: NativeTrainingProgram
+    private var changed: Bool { draft != original }
 
     init(draft: NativeTrainingProgram, save: @escaping (NativeTrainingProgram) -> Void) {
         _draft = State(initialValue: draft)
+        original = draft
         self.save = save
     }
 
@@ -699,9 +703,14 @@ private struct NativeProgramMetadataEditor: View {
             NativeProgramMetadataFields(draft: $draft)
             if let issue { Text(issue).font(.footnote).foregroundStyle(SpotterPalette.danger) }
         }
+        .interactiveDismissDisabled(changed)
+        .confirmationDialog("放弃这次修改？", isPresented: $confirmingLeave, titleVisibility: .visible) {
+            Button("放弃更改", role: .destructive) { dismiss() }
+            Button("继续编辑", role: .cancel) {}
+        } message: { Text("返回后，已填的内容不会保存。") }
         .navigationTitle("周期信息与阶段").navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+            ToolbarItem(placement: .cancellationAction) { Button("取消") { if changed { confirmingLeave = true } else { dismiss() } } }
             ToolbarItem(placement: .confirmationAction) { Button("应用") { apply() }.fontWeight(.bold) }
         }
     }
@@ -734,6 +743,7 @@ private struct NativeCreateProgram: View {
     @State private var parkedDays: [Int: NativeTrainingProgram.BaseDay] = [:]
     @State private var confirmingLeave = false
     @State private var editedDay: DayEditor?
+    @State private var replacing: Replacement?
     @State private var pending: NativeTrainingProgram?
     @State private var weeklyWeight = "0"
     @State private var weeklyReps = "0"
@@ -784,6 +794,11 @@ private struct NativeCreateProgram: View {
             Button("放弃", role: .destructive) { dismiss() }
             Button("继续编辑", role: .cancel) {}
         } message: { Text("返回后，已填的训练日和动作不会保存。") }
+        .confirmationDialog("替换这一天的内容？", isPresented: Binding(get: { replacing != nil }, set: { if !$0 { replacing = nil } }),
+                            titleVisibility: .visible, presenting: replacing) { item in
+            Button("替换", role: .destructive) { updateDay(item.day, templateID: item.templateID, plan: item.plan) }
+            Button("取消", role: .cancel) {}
+        } message: { item in Text("第 \(item.day) 天已填的训练会被替换，不能撤销。") }
         .sheet(item: $editedDay) { item in
             NavigationStack {
                 if let day = days.first(where: { $0.day == item.day }) {
@@ -823,7 +838,7 @@ private struct NativeCreateProgram: View {
                     if !templates.isEmpty {
                         SpotterMenuPicker("个人模板", selection: Binding(get: { days.first { $0.day == day.day }?.templateID ?? "" }, set: { id in
                             let plan = templates.first { $0.id == id }?.plan ?? NativePlanDraft(day: draft.date(week: 1, day: day.day)).plan
-                            updateDay(day.day, templateID: id.isEmpty ? nil : id, plan: plan)
+                            replaceDay(day.day, templateID: id.isEmpty ? nil : id, plan: plan)
                         }), options: [("", "自定义训练")] + templates.map { ($0.id, $0.title) })
                     }
                     if day.plan["exercises"].array.isEmpty, day.plan["video"].string.isEmpty {
@@ -835,7 +850,7 @@ private struct NativeCreateProgram: View {
                     if index > 0 {
                         Button("复制上一节内容", systemImage: "document.on.document") {
                             guard let current = days.firstIndex(where: { $0.day == day.day }), current > 0 else { return }
-                            updateDay(day.day, templateID: nil, plan: days[current - 1].plan)
+                            replaceDay(day.day, templateID: nil, plan: days[current - 1].plan)
                         }.buttonStyle(.spotterTextPress)
                     }
                 }
@@ -865,6 +880,14 @@ private struct NativeCreateProgram: View {
         }
     }
 
+    private func replaceDay(_ day: Int, templateID: String?, plan: NativeJSON) {
+        guard let old = days.first(where: { $0.day == day }) else { return }
+        let empty = old.plan["exercises"].array.isEmpty && old.plan["video"].string.isEmpty
+        // 有模板编号说明还是模板的原样副本，没有手填的内容。
+        if empty || old.templateID != nil { updateDay(day, templateID: templateID, plan: plan) }
+        else { replacing = Replacement(day: day, templateID: templateID, plan: plan) }
+    }
+
     private func updateDay(_ day: Int, templateID: String?, plan: NativeJSON) {
         guard let index = days.firstIndex(where: { $0.day == day }) else { return }
         days[index].templateID = templateID
@@ -892,6 +915,7 @@ private struct NativeCreateProgram: View {
     }
 
     private struct DayEditor: Identifiable { let day: Int; var id: Int { day } }
+    private struct Replacement { let day: Int; let templateID: String?; let plan: NativeJSON }
 }
 
 @MainActor
@@ -995,9 +1019,13 @@ private struct NativeProgramRulesEditor: View {
     @State private var avoid: String
     @State private var busy = false
     @State private var issue: String?
+    @State private var confirmingLeave = false
+    private let original: NativeProgramRules
+    private var changed: Bool { draft != original || avoid != original.avoid.joined(separator: "\n") }
 
     init(value: NativeProgramRules, save: @escaping (NativeProgramRules) async throws -> Void) {
         self.save = save
+        original = value
         _draft = State(initialValue: value)
         _avoid = State(initialValue: value.avoid.joined(separator: "\n"))
     }
@@ -1015,10 +1043,16 @@ private struct NativeProgramRulesEditor: View {
             } footer: { Text("偏好仅你可见，授权的 AI Agent 可以读取。") }
             if let issue { Text(issue).font(.footnote).foregroundStyle(SpotterPalette.danger) }
         }
-        .disabled(busy).interactiveDismissDisabled(busy)
+        .disabled(busy).interactiveDismissDisabled(busy || changed)
+        .confirmationDialog("放弃这次修改？", isPresented: $confirmingLeave, titleVisibility: .visible) {
+            Button("放弃更改", role: .destructive) { dismiss() }
+            Button("继续编辑", role: .cancel) {}
+        } message: { Text("返回后，已填的内容不会保存。") }
         .navigationTitle("我的编排偏好").navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() }.disabled(busy) }
+            ToolbarItem(placement: .cancellationAction) {
+                Button("取消") { if changed { confirmingLeave = true } else { dismiss() } }.disabled(busy)
+            }
             ToolbarItem(placement: .confirmationAction) { Button("保存偏好") { Task { await submit() } }.disabled(busy) }
         }
     }
@@ -1028,8 +1062,9 @@ private struct NativeProgramRulesEditor: View {
         busy = true
         defer { busy = false }
         do {
-            draft.avoid = avoid.components(separatedBy: .newlines)
-            try await save(draft.validated())
+            var next = draft
+            next.avoid = avoid.components(separatedBy: .newlines)
+            try await save(next.validated())
             dismiss()
         } catch { issue = error.localizedDescription }
     }

@@ -366,8 +366,8 @@ enum NativePlanImport {
         guard let first = raw.first, first != "[", first != "{" else { return [] }
         return textLines(raw).filter {
             !$0.contains("https://") && $0.rangeOfCharacter(from: .decimalDigits) != nil
-                && $0.range(of: #"组|次|[×xX*]\s*\d|\d\s*(?:kg|lbs?|公斤|磅|秒|sets?|reps?)"#, options: [.regularExpression, .caseInsensitive]) != nil
-                && captures(prescription, in: $0).isEmpty
+                && $0.range(of: #"组|次|[×xX*]\s*\d|\d\s*(?:kg|lbs?|公斤|千克|磅|秒|sets?|reps?)"#, options: [.regularExpression, .caseInsensitive]) != nil
+                && prescribed($0) == nil
         }
     }
 
@@ -379,30 +379,50 @@ enum NativePlanImport {
             return (0xFF10...0xFF19).contains(code) ? Character(UnicodeScalar(UInt8(code - 0xFEE0))) : character
         })
         return plain.components(separatedBy: .newlines).map {
-            $0.replacingOccurrences(of: #"^[\s#*>•-]+|^\d+[.)、]\s*"#, with: "", options: .regularExpression)
+            // 行首的「1.」是编号，「12.5kg」是重量。
+            $0.replacingOccurrences(of: #"^[\s#*>•-]+|^\d+[.)、](?!(?:5|25|75)\s*(?:kg|lbs?|公斤|千克|磅))\s*"#, with: "", options: [.regularExpression, .caseInsensitive])
                 .replacingOccurrences(of: "**", with: "")
                 .trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "|")))
         }.filter { !$0.isEmpty }
     }
 
-    private static let prescription = #"^(.+?)\s*(?:[：:|]\s*|\s+)(\d{1,2})\s*(?:组\s*(?:[×xX*]|[，,、]?\s*每组)?\s*|[×xX*]\s*)(\d{1,3})(?:\s*[-–~～至]\s*(\d{1,3}))?\s*(分钟|mins?\b|minutes?\b|秒钟?|s\b|secs?\b|seconds?\b|次)?(.*)$"#
+    /// 「卧推4×8 60kg」「深蹲 100公斤，5组×5次」。次数后面跟着重量单位或小数点时不算次数。
+    private static let prescription = #"^(.+?)\s*(?:[：:|，,]\s*|\s+|(?<=[\p{Han})）])(?<!第)(?=\d))(\d{1,2})\s*(?:组\s*[×xX*，,、/]?\s*(?:每组)?\s*|[×xX*]\s*)(\d{1,3})(?!\d|\.\d|\s*(?:kg|lbs?|公斤|千克|磅))(?:\s*[-–~～至]\s*(\d{1,3}))?\s*(分钟|分(?![两左右腿组开别次段])|mins?\b|minutes?\b|秒钟?|s\b|secs?\b|seconds?\b|次)?(.*)$"#
+
+    /// 组数超过 30 的多半是「60×8×4」这种重量在前的写法，按没识别处理。
+    private static func prescribed(_ line: String) -> [String]? {
+        captures(prescription, in: wholeSeconds(line)).first.flatMap { (1...30).contains(Int($0[2]) ?? 0) ? $0 : nil }
+    }
+
+    /// 「1分30秒」「1.5分钟」换成秒，组次和休息只认一个整数。
+    private static func wholeSeconds(_ line: String) -> String {
+        captures(#"(\d{1,2})\s*(?:分钟?|min)\s*(\d{1,2})\s*(?:秒钟?|s\b)|(\d{1,2}\.\d)\s*(?:分钟?|min\b)"#, in: line).reduce(line) { text, part in
+            let seconds = part[3].isEmpty ? (Double(part[1]) ?? 0) * 60 + (Double(part[2]) ?? 0) : (Double(part[3]) ?? 0) * 60
+            return seconds < 1_000 ? text.replacingOccurrences(of: part[0], with: "\(Int(seconds.rounded()))秒") : text
+        }
+    }
 
     private static func textPlans(_ raw: String, today: String) -> [NativeJSON] {
         let lines = textLines(raw)
         let separators = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "|：:,，@"))
         var others: [String] = []
         let moves = lines.compactMap { line -> NativeJSON? in
-            guard let fields = captures(prescription, in: line).first else { others.append(line); return nil }
+            guard let fields = prescribed(line) else { others.append(line); return nil }
             var name = fields[1].trimmingCharacters(in: separators)
             let unitText = fields[5].lowercased()
-            let minutesPerSet = unitText == "分钟" || unitText.hasPrefix("min")
+            let minutesPerSet = unitText.hasPrefix("分") || unitText.hasPrefix("min")
             let timed = minutesPerSet || unitText.hasPrefix("秒") || unitText.hasPrefix("s")
             // 小数点写成逗号的「12,5kg」也认，两位以上当成分开的数字。
-            var weight = captures(#"(\d+(?:\.\d+|,\d)?)\s*(kg|lbs?|公斤|磅)"#, in: fields[6]).first
+            var weight = captures(#"(\d+(?:\.\d+|,\d)?)\s*(kg|lbs?|公斤|千克|磅)"#, in: fields[6]).first
             // 「深蹲 100kg 5×5」：重量写在组次前面。
-            if weight == nil, let leading = captures(#"^(.*?\S)[\s,，@：:]*?(\d+(?:\.\d+|,\d)?)\s*(kg|lbs?|公斤|磅)$"#, in: name).first {
+            if weight == nil, let leading = captures(#"^(.*?\S)[\s,，@：:]*?(\d+(?:\.\d+|,\d)?)\s*(kg|lbs?|公斤|千克|磅)$"#, in: name).first {
                 name = leading[1].trimmingCharacters(in: separators)
                 weight = [leading[0], leading[2], leading[3]]
+            }
+            // 「20kg 哑铃弯举 3×12」：重量写在动作名前面。
+            if weight == nil, let leading = captures(#"^(\d+(?:\.\d+|,\d)?)\s*(kg|lbs?|公斤|千克|磅)\s*(\D.*)$"#, in: name).first {
+                name = leading[3].trimmingCharacters(in: separators)
+                weight = [leading[0], leading[1], leading[2]]
             }
             let unit = weight?[2].lowercased() ?? NativePreferenceKey.newMoveUnit
             var move = NativePreferenceKey.newMove(name: name, sets: Int(fields[2]) ?? 0,
@@ -411,17 +431,27 @@ enum NativePlanImport {
             move["weight"] = .number(weight.flatMap { Double($0[1].replacingOccurrences(of: ",", with: ".")) } ?? 0)
             if timed { move["seconds"] = .number((Double(fields[3]) ?? 0) * (minutesPerSet ? 60 : 1)) }
             if !timed, let maximum = Double(fields[4]) { move["repsMax"] = .number(maximum) }
-            if let rest = captures(#"(?:休息|rest)\s*[:：]?\s*(\d{1,3})\s*(?:秒|s\b)"#, in: fields[6]).first {
-                move["restSeconds"] = .number(Double(rest[1]) ?? 0)
+            if let rest = captures(#"(?:休息|间歇|歇|rest)\s*[:：]?\s*(\d{1,3})(?:\s*[-–~～至]\s*\d{1,3})?\s*(秒|s\b|分|min)"#, in: fields[6]).first {
+                let inMinutes = rest[2] == "分" || rest[2].lowercased() == "min"
+                move["restSeconds"] = .number(min(600, (Double(rest[1]) ?? 0) * (inMinutes ? 60 : 1)))
+            }
+            // 「每手 20kg」决定训练量怎么算，留在备注里。「每侧 10 次」说的是次数，不算。
+            if let side = captures("每手|单手|每侧(?:重量|配重|负重)|[/／]手", in: fields[6]).first {
+                move["cue"] = .string(side[0].hasPrefix("每侧") ? "每侧重量" : "每手")
             }
             if let tempo = NativeExerciseTempo.fromCue(fields[6]) { move["tempo"] = .string(tempo) }
             return move
         }
-        let title = lines.first { line in
-            !line.contains("https://") && !line.contains("|") && !moves.contains { line.contains($0["name"].string) }
+        // 标题写在第一个动作之前。没识别的动作行不当标题。
+        let headings = moves.isEmpty ? others : Array(lines.prefix { prescribed($0) == nil })
+        let title = headings.first {
+            !$0.contains("https://") && !$0.contains("|") &&
+                $0.range(of: #"\d\s*(?:组|kg|lbs?|公斤|千克|磅)|组间|休息"#, options: [.regularExpression, .caseInsensitive]) == nil
         }.map { $0.limited(toUTF16: 100) }
-        // 只看动作以外的文字，「平板支撑 3×1 分钟」不是整场时长。
-        let minutes = captures(#"(\d{1,3})\s*(?:分钟|min\b)"#, in: others.joined(separator: "\n")).first.flatMap { Double($0[1]) } ?? 0
+        // 只看动作以外的文字，「平板支撑 3×1 分钟」不是整场时长。写明「总时长」的优先，休息、热身和拉伸的分钟数不算。
+        let other = others.filter { $0.range(of: "休息|间歇|热身|拉伸|放松", options: .regularExpression) == nil }
+        let minutes = (captures(#"(?:时长|用时|全程|共)\s*[:：约]*\s*(\d{1,3})\s*(?:分钟|min\b)"#, in: others.joined(separator: "\n")).first
+            ?? captures(#"(\d{1,3})\s*(?:分钟|min\b)"#, in: other.joined(separator: "\n")).first).flatMap { Double($0[1]) } ?? 0
         var seen: Set<String> = []
         var links = captures(#"https://[^\s<>\"，。；）]+"#, in: raw).map {
             $0[0].replacingOccurrences(of: #"[\])!?，。；,;]+$"#, with: "", options: .regularExpression)
@@ -1492,7 +1522,7 @@ struct NativeWorkoutEntry: Codable, Equatable, Identifiable, Sendable {
     /// 读取训练心率的时间段。中途停了两小时以上时，只取结束前与计时等长的一段，另留 30 分钟给短暂停顿。
     var heartWindow: (from: Int64, to: Int64)? {
         guard let window = workoutWindow else { return nil }
-        let elapsed = Int64(data["clock"]["elapsed"].number)
+        let elapsed = max(Int64(data["clock"]["elapsed"].number), Int64(data["cardio"]["durationSeconds"].number) * 1000)
         guard elapsed > 0, window.to - window.from - elapsed > 2 * 3_600_000 else { return window }
         return (max(window.from, window.to - elapsed - 1_800_000), window.to)
     }
@@ -1508,7 +1538,9 @@ struct NativeWorkoutEntry: Codable, Equatable, Identifiable, Sendable {
         guard from > 0 else { return nil }
         let saved = Int64(data["ended"].number)
         let fallbackMinutes = min(Int64(max(1, data["minutes"].number)), (Int64.max - from) / 60_000)
-        return (from, saved > from ? saved : from + fallbackMinutes * 60_000)
+        let to = saved > from ? saved : from + fallbackMinutes * 60_000
+        // 有氧可以跑完再补记，那时页面只开了一两分钟。按填写的时长往前算，规则与网页相同。
+        return (min(from, to - Int64(data["cardio"]["durationSeconds"].number) * 1000), to)
     }
 }
 

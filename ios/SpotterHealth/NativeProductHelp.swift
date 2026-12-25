@@ -158,6 +158,22 @@ enum NativeCoachPlanRequest {
             }
     }
 
+    /// 排计划途中报的餐食照常记录。比服务器的 `asksToLogMeal`、`reportsEatenMeal` 窄，「晚饭吃完再练」仍算在回答计划。
+    static func reportsMeal(_ message: String, answeringPlan: Bool) -> Bool {
+        let note = message.precomposedStringWithCompatibilityMapping.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !has(note, #"[?]|吗[。!]*$|如果|假设|比如|例如|怎么|如何|还没|已经记|(?:不用|不要|不想|先不|暂不|别)(?:再|帮我)?记|(?:打算|准备|计划|考虑|想)要?[吃喝]"#) else { return false }
+        if has(note, "饮食|餐食|[早午晚][餐饭]|加餐|[吃喝][了的]"),
+           has(note, #"(?:^|[,，。;!\n]\s*|帮我|替我|给我|请|麻烦你?)\s*(?:补记|记(?:录|下|上|入|进|到|一下|餐|(?:今天|昨天|刚才)?的?(?:饮食|[早午晚][餐饭]|加餐)))"#) { return true }
+        return answeringPlan && !has(note, "[练天周]")
+            && has(note, #"^(?:我|自己|刚才|刚刚|刚|今天|昨天|早上|中午|下午|晚上|[早午晚][餐饭]|加餐|[的,\s])*[吃喝]了"#)
+    }
+
+    /// 说了几周或下周时放宽草稿的日期范围。「周一周三周五」和「每两周」不算几周。
+    static func draftDays(in message: String, earlier: Int?) -> Int? {
+        if has(message, #"(?<![周期拜每])[2-4二两三四]\s*(?:周|个星期)"#) { return 28 }
+        return earlier ?? (has(message, "下周|下个?星期") ? 14 : nil)
+    }
+
     private static func asksInChinese(_ clause: String) -> Bool {
         let request = drop(clause, lead)
         if has(request, session) { return true }

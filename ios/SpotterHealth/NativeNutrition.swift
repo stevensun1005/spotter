@@ -981,8 +981,13 @@ struct NativeNutritionDetail: View {
         }
         .confirmationDialog("删除这条记录？", isPresented: Binding(get: { deleteCandidate != nil }, set: { visible in
             if !visible { deleteCandidate = nil }
-        }), presenting: deleteCandidate) { row in
+        }), titleVisibility: .visible, presenting: deleteCandidate) { row in
             Button("删除", role: .destructive) { Task { await remove(row) } }
+        } message: { row in
+            if let entry = row.entry {
+                let name = entry.name ?? (entry.type == "water" ? "饮水" : entry.type == "weight" ? "体重" : "餐食")
+                Text(name + " · " + recordDetail(entry) + "。删除后不能恢复。")
+            }
         }
     }
 
@@ -2127,6 +2132,15 @@ private struct NativeNutritionEditor: View {
     @State private var busy = false
     @State private var error: String?
     @State private var quickItem: NativeRecentServing?
+    /// 打开时的内容。改过以后不能下拉关闭，用左上角「取消」离开。
+    @State private var opened: [String]?
+
+    private var fields: [String] { [shortcut.rawValue, name, quantity, calories, protein, carbs, fat] }
+    private var hasInput: Bool {
+        guard shortcut.isMeal else { return false }
+        if !isEditing, !name.isEmpty { return true }
+        return opened.map { $0 != fields } ?? false
+    }
 
     private static let waterPresets = [150, 250, 500, 750]
 
@@ -2234,7 +2248,8 @@ private struct NativeNutritionEditor: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { NutritionDismissButton(label: "取消") { dismiss() }.disabled(busy) } }
         }
-        .interactiveDismissDisabled(busy)
+        .onAppear { if opened == nil { opened = fields } }
+        .interactiveDismissDisabled(busy || hasInput)
         .presentationDetents(shortcut.isMeal ? [.large] : [.medium, .large])
         .presentationDragIndicator(.visible)
     }

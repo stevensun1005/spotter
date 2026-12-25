@@ -17,6 +17,9 @@ struct NativePlanImportView: View {
     @State private var receipt: String?
     @State private var unread: [String] = []
     @State private var confirmingLeave = false
+    /// 核对时改过内容。重新识别原文会丢掉这些修改。
+    @State private var corrected = false
+    @State private var confirmingRestart = false
     @FocusState private var editingText: Bool
 
     var body: some View {
@@ -46,6 +49,7 @@ struct NativePlanImportView: View {
             NavigationStack {
                 NativePlanEditorPanel(imported: draft) { edited in
                     guard let index = previews.firstIndex(where: { $0.id == edited.id }) else { return }
+                    if previews[index].plan != edited.plan { corrected = true }
                     previews[index] = edited
                 }
             }
@@ -70,11 +74,12 @@ struct NativePlanImportView: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("训练文本、计划 JSON 或跟练链接").font(.headline)
             TextField("例如：哑铃卧推 3×10，12 kg", text: Binding(get: { input }, set: { value in
+                guard value != input else { return }
                 input = value; previews = []; error = nil; receipt = nil
             }), axis: .vertical)
                 .lineLimit(6...10).font(.body).padding(11)
                 .background(SpotterPalette.background, in: RoundedRectangle(cornerRadius: 10))
-                .focused($editingText).disabled(busy)
+                .focused($editingText).disabled(busy || corrected)
             ViewThatFits(in: .horizontal) {
                 HStack { chooseFile; Spacer(); previewButton }
                 VStack(alignment: .leading) { chooseFile; previewButton }
@@ -84,13 +89,13 @@ struct NativePlanImportView: View {
 
     private var chooseFile: some View {
         Button { editingText = false; showingFiles = true } label: { Label("选择文件", systemImage: "doc.badge.plus") }
-            .buttonStyle(.spotterControl).disabled(busy)
+            .buttonStyle(.spotterControl).disabled(busy || corrected)
     }
 
     private var previewButton: some View {
         Button { preview(input) } label: { Label("预览导入", systemImage: "list.bullet.clipboard") }
             .buttonStyle(.spotterPrimaryControl)
-            .disabled(busy || input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            .disabled(busy || corrected || input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
 
     private var previewCard: some View {
@@ -118,11 +123,19 @@ struct NativePlanImportView: View {
             }
             Button { Task { await save() } } label: { Label(busy ? "正在排入日历…" : "保存到我的计划", systemImage: "calendar.badge.plus") }
                 .buttonStyle(SpotterNativeButtonStyle(primary: true))
+            if corrected {
+                Button("重新识别原文") { confirmingRestart = true }.buttonStyle(.spotterTextPress)
+                    .confirmationDialog("重新识别原文？", isPresented: $confirmingRestart, titleVisibility: .visible) {
+                        Button("清除修改", role: .destructive) { previews = []; corrected = false }
+                        Button("继续核对", role: .cancel) {}
+                    } message: { Text("核对时改过的内容会清除，粘贴的原文会保留。") }
+            }
         }.padding(14).spotterCard().disabled(busy)
     }
 
     private func preview(_ source: String) {
         editingText = false
+        corrected = false
         receipt = nil
         do {
             let plans = try NativePlanImport.parse(source, today: spotterDay())
@@ -153,6 +166,7 @@ struct NativePlanImportView: View {
             let result = try await api.request("/api/workout", method: "POST", json: JSONEncoder().encode(body))
             let saved = try JSONDecoder().decode(Receipt.self, from: result)
             previews = []
+            corrected = false
             error = nil
             receipt = "已保存 \(saved.added) 堂，跳过 \(saved.skipped) 堂重复计划。"
             await didImport()

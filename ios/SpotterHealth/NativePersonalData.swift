@@ -13,6 +13,8 @@ struct NativeRestSchedule: View {
     @State private var weekdays = Set<Int>()
     @State private var dates = Set<String>()
     @State private var chosenDay = Date.now
+    /// 选过日期但还没点「加入」。直接保存时一起存上。
+    @State private var pickedDay = false
     @State private var revision: String?
     @State private var ready = false
     @State private var busy = false
@@ -34,8 +36,9 @@ struct NativeRestSchedule: View {
                     Text("临时有事的日期").font(.headline)
                     HStack {
                         DatePicker("临时休息日期", selection: $chosenDay, displayedComponents: .date).labelsHidden()
+                            .onChange(of: chosenDay) { _ in pickedDay = true }
                         Spacer()
-                        Button { withAnimation(motion) { _ = dates.insert(spotterDay(chosenDay)) } } label: { Label("加入", systemImage: "plus") }
+                        Button { withAnimation(motion) { _ = dates.insert(spotterDay(chosenDay)) }; pickedDay = false } label: { Label("加入", systemImage: "plus") }
                             .buttonStyle(.spotterControl)
                             .disabled(!ready || busy || dates.count >= 180 || dates.contains(spotterDay(chosenDay)))
                     }
@@ -119,6 +122,7 @@ struct NativeRestSchedule: View {
         guard ready && !busy else { return }
         busy = true
         defer { busy = false }
+        if pickedDay, dates.count < 180 { dates.insert(spotterDay(chosenDay)); pickedDay = false }
         do {
             try await api.spotterSend("/api/library", body: [
                 "action": "save", "expectedOwner": owner, "revision": revision as Any? ?? NSNull(),

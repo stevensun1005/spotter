@@ -693,7 +693,8 @@ struct NativeCatalogIndex: Sendable {
             guard let family = familiesByRow[row.id] else { return row }
             // 自己置顶的变式、「置顶动作」和「常用动作」里的变式各占一张卡。
             if scope != .all || favoriteNames.contains(row.normalizedName) {
-                seenFamilies.insert(family.id)
+                // 置顶的变式不顶替标准动作，标准动作仍有自己的卡。
+                if row.id == family.primary { seenFamilies.insert(family.id) }
                 return shown.insert(row.id).inserted ? row : nil
             }
             guard seenFamilies.insert(family.id).inserted else { return nil }

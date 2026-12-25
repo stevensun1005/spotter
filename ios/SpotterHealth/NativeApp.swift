@@ -1368,7 +1368,7 @@ private struct NativeSpotterTabs: View {
                 }
             }
         }
-        .alert("搭子督练", isPresented: Binding(
+        .alert("给搭子打气", isPresented: Binding(
             get: { widgetCheerMessage != nil },
             set: { if !$0 { widgetCheerMessage = nil } }
         )) { Button("好", role: .cancel) {} } message: { Text(widgetCheerMessage ?? "") }

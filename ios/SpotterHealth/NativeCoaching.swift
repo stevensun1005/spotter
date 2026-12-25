@@ -262,7 +262,7 @@ struct NativeCoachingView: View {
     }
 
     private var invitations: some View {
-        Section("建立关系") {
+        Section {
             Button("生成学员邀请码") {
                 Task {
                     await mutate {
@@ -300,6 +300,10 @@ struct NativeCoachingView: View {
                 Text("连接后，教练能看到他发给你的训练有没有完成。实际组数和重量默认不分享，可以在「当前关系」里打开。其他训练、心率、身体和饮食记录不会分享。")
                     .font(.caption).foregroundStyle(.secondary)
             }
+        } header: {
+            Text("建立关系")
+        } footer: {
+            Text("邀请码 24 小时内有效，只能由一位学员使用，离开本页后不再显示。重新生成会停用之前的邀请码。")
         }
     }
 

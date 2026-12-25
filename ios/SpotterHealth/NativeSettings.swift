@@ -417,7 +417,7 @@ struct NativeSettings: View {
             Button("删除账号和数据", role: .destructive) { Task { await deleteAccount() } }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("你的训练、饮食、计划和登录绑定会一并删除，所有设备都会退出。想留一份记录，请先在「设置 → 数据导入与导出」保存备份。训练周期不在备份里，需要在「训练周期」逐个导出。")
+            Text("你的训练、饮食、计划和登录绑定会一并删除，所有设备都会退出。想留一份记录，请先在「设置 → 数据导入与导出」保存备份。训练周期不在备份里，需要在「训练周期」逐个导出。固定模版和收藏的食物会一起删除，也不在备份里。")
         }
     }
 
@@ -865,11 +865,11 @@ private struct NativeTimerPreferences: View {
                 sync?.save(rest: value)
             }), in: 0...600, step: 5).padding(13)
             Divider()
-            NativeSettingToggle(title: "提示声音", detail: "训练页面打开时，组间休息倒数结束后提示。", value: $sound)
+            NativeSettingToggle(title: "提示声音", detail: "组间休息倒数结束后响一声。「锁屏时提醒」是否出声或振动，也由这个开关决定。", value: $sound)
             Divider()
             NativeSettingToggle(title: "提示触感", detail: "训练页面打开时，组间休息倒数结束后振动。", value: $haptics)
             Divider()
-            NativeSettingToggle(title: "锁屏时提醒", detail: "App 进入后台或锁屏后，在组间休息结束时发送系统通知。", value: Binding(
+            NativeSettingToggle(title: "锁屏时提醒", detail: "App 进入后台或锁屏后，在组间休息结束时发送系统通知。要让通知出声或振动，请同时打开「提示声音」。", value: Binding(
                 get: { backgroundRestAlerts },
                 set: { value in
                     if value { Task { await requestRestNotifications() } }
@@ -1261,7 +1261,7 @@ private struct NativeBackupSettings: View {
                 Button { Task { await export() } } label: { SecondaryRow(title: "保存备份文件", icon: "square.and.arrow.up") }
                     .buttonStyle(.spotterPress).disabled(busy)
             }
-            Text("备份不包含训练周期、编排偏好、手表训练摘要和自己上传的动作动图。周期可以在「训练周期」里打开后逐个导出，文件会带上编排偏好。已排入日历的训练包含在备份里。")
+            Text("备份不包含训练周期、编排偏好、手表训练摘要和自己上传的动作动图。固定模版、收藏的食物和记住的条码只保存在这台 iPhone，也不在备份里。周期可以在「训练周期」里打开后逐个导出，文件会带上编排偏好。已排入日历的训练包含在备份里。")
                 .font(.caption).foregroundStyle(SpotterPalette.muted).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4)
             SecondaryGroup(title: "恢复备份") {
                 Button { isImporting = true } label: {

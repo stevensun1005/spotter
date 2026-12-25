@@ -307,6 +307,10 @@ struct NativeCoachView: View {
         var recommendationQuery: NativeCoachRecommendationQuery?
         /// 问卷的答案和蛋白粉标签的识别结果。等待途中收起面板，重新打开还在。
         @Published var guidedDraft: CoachGuidedSelection?
+        /// 正在排计划。收起面板再打开，下一句仍接着回答教练。
+        @Published var planMode = false
+        /// 开头那句话说的日期范围，接着回答教练时沿用。
+        var planDays: Int?
         @Published var proteinEditor: NativeProteinRecipeEditor?
         var proteinPhotoID = UUID().uuidString.lowercased()
         var proteinPhotoLogsDrink = false
@@ -381,7 +385,10 @@ struct NativeCoachView: View {
     @State private var showPhotoPicker = false
     @State private var camera = false
     @State private var showGuide = false
-    @State private var planMode = false
+    private var planMode: Bool {
+        get { session.planMode }
+        nonmutating set { session.planMode = newValue }
+    }
     private let entryMeal: String
     @State private var mode: Mode = .coach
     @State private var lastScrolledLayout: ConversationLayout?
@@ -828,7 +835,7 @@ struct NativeCoachView: View {
         session.recommendationQuery = nil
         session.textMealPendingDate = nil; session.textMealPendingReceiptID = nil
         session.textMealHistoryStart = 0; session.isTextMealDraft = false
-        clearMealPhoto(); planMode = false; session.weightPrompt = false; session.pendingWeight = nil
+        clearMealPhoto(); planMode = false; session.planDays = nil; session.weightPrompt = false; session.pendingWeight = nil
         session.guidedDraft = nil; session.proteinEditor = nil; session.awaitsMealAnswer = false
         includePlans = false; showOptions = false; copiedReply = nil; editingMessage = false
         session.pendingDrink = nil; session.duplicateDrink = nil; session.drinkOptions = []; session.lastDrink = nil
@@ -1343,6 +1350,7 @@ struct NativeCoachView: View {
                 if !session.planDrafts.isEmpty {
                     suggestion("调整这份计划", icon: "slider.horizontal.3") {
                         planMode = true
+                        session.awaitsMealAnswer = false
                         editingMessage = true
                     }
                     suggestion("重新定制计划", icon: "calendar") { openGuide() }
@@ -1562,8 +1570,16 @@ struct NativeCoachView: View {
             text = ""
             openGuide()
         } else {
-            let startsPlan = session.planDrafts.isEmpty && NativeCoachPlanRequest.matches(input)
-            submit(planMode || startsPlan || !session.planDrafts.isEmpty && asksToRevisePlan(input) ? .plan : .chat)
+            let asksPlan = NativeCoachPlanRequest.matches(input)
+            let revises = !session.planDrafts.isEmpty && asksToRevisePlan(input)
+            // 已有草稿时，写明要计划才重新排，「明天练腿」不会顶掉没保存的草稿。
+            let startsPlan = !planMode && !revises && asksPlan && (session.planDrafts.isEmpty
+                || input.range(of: "计划|方案|日程|训练表|plan|program|routine", options: [.regularExpression, .caseInsensitive]) != nil)
+            let meal = planMode && awaitsMealAnswer && !asksPlan
+                || session.textMealLoggingEnabled != false
+                && NativeCoachPlanRequest.reportsMeal(input, answeringPlan: planMode && !asksPlan)
+            let plans = !meal && (planMode || startsPlan || revises)
+            submit(plans ? .plan : .chat, fresh: plans && startsPlan)
         }
     }
 
@@ -1902,6 +1918,7 @@ struct NativeCoachView: View {
             coachPrimary("保存到我的训练计划") { Task { await savePlans() } }
             Button("在对话中调整草稿") {
                 planMode = true
+                session.awaitsMealAnswer = false
                 editingMessage = true
             }
             .font(.footnote.weight(.semibold)).buttonStyle(.spotterTextPress).disabled(session.busy || hasReachedLimit)
@@ -2051,7 +2068,7 @@ struct NativeCoachView: View {
         return false
     }
 
-    private func submit(_ kind: RequestKind) {
+    private func submit(_ kind: RequestKind, fresh: Bool = false) {
         guard !session.busy, !cleanText.isEmpty || kind == .photo || kind == .guided, canSendConversation() else { return }
         if kind == .chat || kind == .plan, cleanText.utf16.count > 4000 {
             error = "一条消息最多 4000 个字符，现在有 \(cleanText.utf16.count) 个。请分成几条发送。已有的计划可以在「训练 → 添加计划」粘贴导入。"
@@ -2062,10 +2079,11 @@ struct NativeCoachView: View {
             error = Self.sharingDisabledMessage
             return
         }
-        Task { await send(kind) }
+        Task { await send(kind, fresh: fresh) }
     }
 
-    private func send(_ kind: RequestKind) async {
+    /// `fresh`：已有草稿时重新排一份，不是改旧草稿。
+    private func send(_ kind: RequestKind, fresh: Bool = false) async {
         guard !session.busy, NativeCoachConsent.isAllowed(owner: owner), canSendConversation() else { return }
         session.busy = true
         error = nil
@@ -2103,7 +2121,7 @@ struct NativeCoachView: View {
         session.lines.append(Line(role: "local-user", content: user.content))
         text = ""
         do {
-            let revisesDraft = kind == .plan && !session.planDrafts.isEmpty
+            let revisesDraft = kind == .plan && !fresh && !session.planDrafts.isEmpty
             // 改草稿时用草稿自己的日期范围，不附日历，和网页一样。
             let attachingPlans = selection == nil && includePlans && !revisesDraft
             var request: [String: Any] = [
@@ -2124,12 +2142,9 @@ struct NativeCoachView: View {
             if attachingPlans { request["contextRange"] = contextRange }
             if let selection { request["guided"] = selection.values; request["draftDays"] = selection.days }
             if kind == .plan, !revisesDraft {
-                // 服务器默认只排一周。说了几周或下周，就放宽日期范围。
-                if user.content.range(of: "[2-4二两三四]\\s*(?:周|个星期)", options: .regularExpression) != nil {
-                    request["draftDays"] = 28
-                } else if user.content.range(of: "下周|下个?星期", options: .regularExpression) != nil {
-                    request["draftDays"] = 14
-                }
+                // 服务器默认只排一周。说了几周或下周，就放宽日期范围；接着回答教练时沿用。
+                session.planDays = NativeCoachPlanRequest.draftDays(in: user.content, earlier: planMode ? session.planDays : nil)
+                if let days = session.planDays { request["draftDays"] = days }
             }
             if revisesDraft {
                 request["priorDraft"] = ["plans": session.planDrafts.map(\.data)]
@@ -2152,7 +2167,10 @@ struct NativeCoachView: View {
             let object = try JSONSerialization.jsonObject(with: result) as? [String: Any]
             let plans = (object?["draft"] as? [String: Any])?["plans"] as? [[String: Any]]
             // 教练反问时留在计划对话里，下一句接着排。普通回答照旧退出，免得之后的记餐也被当成改计划。
-            planMode = kind == .plan && plans == nil && response.reply.range(of: "[?？]", options: .regularExpression) != nil
+            // 途中记的餐食走普通对话，不结束没排完的计划。
+            if kind != .chat { planMode = kind == .plan && plans == nil && response.reply.range(of: "[?？]", options: .regularExpression) != nil }
+            // 重新排的计划到了，或教练先反问，才放下旧草稿。
+            if fresh, plans != nil || planMode { session.planDrafts = [] }
             if plans != nil || kind != .guided { session.guidedDraft = nil }
             if kind == .chat, let action = response.mealAction {
                 try await applyTextMeal(action, reply: response.reply, anchorDate: mealAnchorDate, savedMealID: savedMealID)
