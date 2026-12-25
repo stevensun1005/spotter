@@ -1,4 +1,4 @@
-import { canonicalCatalogueId, parsePlanMove } from "@/features/exercises/move-name";
+import { canonicalCatalogueId, parsePlanMove, recordsAssistance } from "@/features/exercises/move-name";
 import type { Move } from "@/features/plans/model";
 import type { TrainingEntry } from "@/shared/state";
 import type { SetLine } from "./model";
@@ -86,6 +86,7 @@ function historyProfile(move: Move, history: LoadHistory) {
   // Loads missed for the repetitions of this plan in newer workouts. An older and heavier success is out of date then.
   // A light day that reached its own lower count missed nothing.
   const missed: Load[] = [];
+  const assisted = recordsAssistance(move);
   for (const previous of matchingHistory(move, history)) {
     const sameLoadBasis = isPerSideLoad(previous.move) === isPerSideLoad(move);
     const loads = previous.rows.map((line) => {
@@ -97,7 +98,8 @@ function historyProfile(move: Move, history: LoadHistory) {
     const solid = loads.filter((load): load is Load => Boolean(load));
     const latest = solid.at(-1);
     if (!latest) {
-      missed.push(...previous.rows.flatMap((line) => {
+      // Help that was too small says nothing against an older session with more help.
+      if (!assisted) missed.push(...previous.rows.flatMap((line) => {
         if (!line.done || repsDone(line) >= Math.min(move.reps, previous.move.reps) || !line.right && !sameLoadBasis) return [];
         const value = recordedLoad(line, previous.move.unit, move.unit);
         return validLoad(value) ? [value] : [];
@@ -107,7 +109,7 @@ function historyProfile(move: Move, history: LoadHistory) {
     if (missed.length && solid.some((proven) => missed.every((load) => heavierLoad(proven, load)))) continue;
     // A successful heavier finish becomes the next baseline. Preserve descending set profiles
     // when the lifter recorded back-off sets, and use the latest proven load for extra sets.
-    const raised = solid.some((load) => heavierLoad(latest, load)) && solid.every((load) => atLeastLoad(latest, load));
+    const raised = !assisted && solid.some((load) => heavierLoad(latest, load)) && solid.every((load) => atLeastLoad(latest, load));
     return { loads, latest, raised };
   }
 }
@@ -165,6 +167,12 @@ export function recommendLoads(move: Move, rows: readonly SetLine[], history: Lo
   if (!last) return output;
   const lastLoad = recordedLoad(last, move.unit);
   const scheduled = recordedLoad(next.line, move.unit);
+
+  // More weight on an assisted machine is more help, so it is neither a step up nor a way to back off.
+  if (recordsAssistance(move)) {
+    if (workable(last, move.reps) && !maintainedLoad(lastLoad, scheduled)) output[next.index] = { ...lastLoad, reason: "current" };
+    return output;
+  }
 
   // A short overload is an attempt, not a new working weight. Never raise either side to back off.
   if (!workable(last, move.reps)) {

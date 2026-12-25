@@ -2,7 +2,7 @@ import type { TrainingEntry } from "@/shared/state";
 import { setVolumeKg, toKg } from "@/features/training/volume";
 import type { Move } from "@/features/plans/model";
 import type { SetLine } from "@/features/training/model";
-import { canonicalCatalogueId, parsePlanMove } from "./move-name";
+import { canonicalCatalogueId, parsePlanMove, recordsAssistance } from "./move-name";
 
 export type MaxFormula = "epley" | "brzycki";
 
@@ -19,7 +19,7 @@ function setMetrics(line: SetLine, move: Move, formula: MaxFormula) {
     volume: setVolumeKg(line, move),
     weight: Math.max(left, right),
     // A timed set has no repetitions to estimate from, even when an old count is stored with it.
-    max: line.seconds > 0 ? null
+    max: line.seconds > 0 || recordsAssistance(move) ? null
       : Math.max(estimatedMax(left, line.reps, formula) ?? 0, estimatedMax(right, line.right?.reps ?? 0, formula) ?? 0) || null,
   };
 }

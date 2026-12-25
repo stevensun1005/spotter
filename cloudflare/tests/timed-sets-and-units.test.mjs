@@ -19,6 +19,7 @@ const { convertWeight, setVolumeKg } = await import("../features/training/volume
 const { flipWeightUnit } = await import("../features/training/set-editor.ts");
 const { exerciseHistory } = await import("../features/exercises/history.ts");
 const { newCatalogMove } = await import("../features/exercises/replacements.ts");
+const { recordsAssistance } = await import("../features/exercises/move-name.ts");
 const { summarize } = await import("../features/stats/model.ts");
 
 const done = (weight, reps, seconds = 0) => ({ weight, reps, seconds, done: true });
@@ -60,6 +61,20 @@ test("a session without a set of 1 to 10 repetitions has no estimated maximum in
   const move = { ...moveBlank(), name: "哑铃侧平举", weight: 10, reps: 15 };
   const rows = exerciseHistory(move.name, [log(move, [done(10, 15)], "2026-12-01"), log(move, [done(12, 10)], "2026-12-03")], "me");
   assert.deepEqual(rows.map((row) => row.max && Math.round(row.max)), [16, null]);
+});
+
+test("help on an assisted machine is no record, and a part of a muscle also gets the sets of the whole muscle", () => {
+  for (const name of ["辅助引体向上", "助力引体机", "Assisted Pull-Up", "assisted triceps dips"]) assert.ok(recordsAssistance({ name }), name);
+  for (const name of ["引体向上", "辅助引体机站姿单腿下踩", "assisted hamstring stretch", "负重臂屈伸"]) assert.ok(!recordsAssistance({ name }), name);
+  const help = { ...moveBlank(), name: "辅助引体向上", weight: 40, reps: 8 };
+  const logs = [log(help, [done(40, 8)], "2026-12-01")];
+  assert.equal(exerciseHistory(help.name, logs, "me")[0].max, null);
+  assert.ok([...summarize(logs, [], "all").exercises.values()].every((item) => item.sets === 1 && !item.max && !item.weight));
+
+  const entry = (id, muscles) => ({ id, name: id, en: id, part: "chest", equipment: "barbell", type: "strength", muscles });
+  const catalogue = [entry("平板", { chest: 100 }), entry("上斜", { "upper-chest": 100 }), entry("划船", { "upper-back": 100 })];
+  const day = (id) => log({ ...moveBlank(), name: id, catalogueId: id }, [done(60, 8), done(60, 8)], "2026-12-0" + (catalogue.findIndex((item) => item.id === id) + 1));
+  assert.deepEqual(summarize(catalogue.map(({ id }) => day(id)), catalogue, "all").primary.regions, { chest: 2, "upper-chest": 4, "upper-back": 2 });
 });
 
 test("pound plates keep their weight through kilograms", () => {

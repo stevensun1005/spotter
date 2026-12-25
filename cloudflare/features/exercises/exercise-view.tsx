@@ -8,6 +8,7 @@ import type { TrainingEntry } from "@/shared/state";
 import { blankProfile, exerciseName, type ExerciseProfile } from "@/features/library/model";
 import { guides, exerciseNames } from "./catalog";
 import { exerciseHistory, type MaxFormula } from "./history";
+import { recordsAssistance } from "./move-name";
 import { ExerciseProgress } from "./progress";
 import { MuscleBreakdown, type AnatomyVariant } from "./anatomy";
 import { ExerciseAnimation } from "./exercise-animation";
@@ -192,7 +193,7 @@ function ExerciseVariantContent({ choice, select, profiles, names, logs, owner, 
           <td>{line.kind === "warmup" ? "热身" : line.kind === "drop" ? "递减" : index + 1}</td><td>{line.seconds ? line.seconds + " 秒" : displayNumber(line.weight) + " " + item.unit + " × " + line.reps}{line.right && <small>右 {displayNumber(line.right.weight)} {item.unit} × {line.right.reps}</small>}</td><td>{max === null ? "—" : displayNumber(max) + " kg"}</td>
         </tr>)}</tbody></table>
       </section>) : <p className="empty-copy">暂无该动作的完成记录。</p>)}
-      {tab === "chart" && <ExerciseProgress history={history} />}
+      {tab === "chart" && <ExerciseProgress history={history} assisted={recordsAssistance({ name, sourceName: item?.name })} />}
       {tab === "versions" && <section className="card padded feature-stack"><h3>动作版本</h3>
         <p className="muted">给不同器械、握法或幅度建立版本。每个版本分别记训练历史。</p>
         {[base, ...profiles.filter((item) => item.versionOf === base).map((item) => item.name)].map((item) =>

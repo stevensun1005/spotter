@@ -28,3 +28,11 @@ export function parsePlanMove(value: string, { preserveQualifiers = false } = {}
     sourceSlot,
   };
 }
+
+/** On an assisted pull-up or dip the entered weight is the help, so more weight is easier and says nothing about strength. */
+export function recordsAssistance(move: { name: string; sourceName?: string }) {
+  return [move.name, move.sourceName ?? ""].some((name) => /辅助|助力/.test(name)
+    // 辅助引体机站姿单腿下踩 only borrows the machine, and its weight is a real load.
+    ? /(?:辅助|助力)(?!引体机.*(?:下踩|腿)).*(?:引体|臂屈伸)/.test(name)
+    : /\bassisted\b.*\b(?:pull[- ]?up|chin[- ]?up|dip)s?\b/i.test(name));
+}

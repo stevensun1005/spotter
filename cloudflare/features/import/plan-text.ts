@@ -28,8 +28,8 @@ const leadingWeight = new RegExp("^" + weightText + "\\s+(.+)$", "i");
 const restTime = new RegExp("(?:休息|间歇|\\brest)[^\\d\\n]{0,6}(\\d{1,3})(?:" + range + "\\d{1,3})?\\s*(" + minuteUnit + "|" + secondUnit + ")|\\d{1,3}\\s*(?:" + minuteUnit + "|" + secondUnit + ")\\s*(?:休息|间歇|rest)", "i");
 const looksLikeSets = /\d\s*(?:组|sets?\b|次|reps?\b|[×xX*]\s*(?:\d|力竭|max\b|amrap\b)|kg|公斤|千克|lbs?\b|磅)/i;
 
-// @8 or RPE 7.5 is the effort. @60kg is a weight.
-const effort = /(?:RPE\s*[：:]?\s*|@\s*)(10|\d(?:\.5)?)(?![\d.%]|\s*(?:kg|lb|公斤|千克|磅))/i;
+// @8 or RPE 7.5 is the effort. @60kg is a weight, @6RM and @75-80% are loads, @2RIR counts what is left, and @3-1-1 is a tempo.
+const effort = new RegExp("(?:RPE\\s*[：:]?\\s*|@\\s*)(10|\\d(?:\\.5)?)(?![\\d.]|\\s*[-–—/]\\s*\\d+\\s*[-–—/]\\s*[\\dx]|\\s*(?:kg|lb|公斤|千克|磅)|\\s*(?:" + range + "\\d+(?:\\.\\d+)?\\s*)?(?:[%％]|rm|rir))", "i");
 
 const isMinutes = (unit = "") => /^(?:分|min)/i.test(unit);
 const isSeconds = (unit = "") => /^(?:秒|s)/i.test(unit);
@@ -59,6 +59,8 @@ function readSets(line: string) {
 }
 
 // 每个动作3组12次 and 热身2组15次 describe the training without naming a movement.
+// 冲刺30秒，慢跑90秒，8组 alternates two efforts, and 胸肌 每周2次 16组 is a weekly amount.
+const notAName = /\d\s*(?:秒|分钟|min(?:ute)?s?\b|sec(?:ond)?s?\b)|(?:每|一)(?:周|天|日|个?月)\s*$/i;
 const notAMove = /^(?:(?:每个|每项|所有|全部|其他|其它|其余|以上|各个?)的?(?:动作|练习)?|动作|热身|正式组|训练)$/u;
 
 const warmUp = /^(?:热身|拉伸|有氧|跑步|慢跑|快走|爬坡|单车|椭圆机|划船机|warm|cool|stretch|cardio|treadmill|run)\D{0,12}\d/i;
@@ -70,7 +72,7 @@ function readMove(line: string): { move: Move; partly: boolean } | undefined {
   const { sets, low, high, unit } = found;
   // A1. and B2) order the movements of a superset.
   let name = found.name.replace(/[|：:，,\s–—-]+$/, "").replace(/^[A-Ha-h]\d[.)、：:]\s*/, "");
-  if (notAMove.test(name.trim())) return;
+  if (notAMove.test(name.trim()) || notAName.test(name)) return;
   // A second movement on the line keeps its own weight and rest.
   const second = readSets(found.rest.replace(/^[\s，,、;；+＋]+/, ""));
   const partly = Boolean(second && /\p{L}{2}/u.test(second.name.replace(new RegExp(weightText, "gi"), "")));

@@ -1,9 +1,9 @@
 import { offsetDate, weekdayIndex } from "@/shared/dates";
 import type { TrainingEntry } from "@/shared/state";
 import { estimatedMax, type MaxFormula } from "@/features/exercises/history";
-import { parsePlanMove } from "@/features/exercises/move-name";
+import { parsePlanMove, recordsAssistance } from "@/features/exercises/move-name";
 import type { CatalogEntry } from "@/features/exercises/open-gym";
-import { expandAnatomyWeights } from "@/features/exercises/labels";
+import { anatomyParts, expandAnatomyWeights } from "@/features/exercises/labels";
 import { exerciseMuscles, researchedGuide } from "@/features/exercises/guidance";
 import type { Session } from "@/features/training/model";
 import { isWarmupMove } from "@/features/training/sequence";
@@ -60,7 +60,8 @@ const blank = () => ({ sessions: 0, sets: 0, minutes: 0, volume: 0 });
 const cleanName = (text: string) => parsePlanMove(text).name.normalize("NFKC").toLowerCase();
 type Best = { value: number; weight: number; reps: number; date: string };
 export type ExerciseResult = { name: string; catalogueId?: string; weight?: Best; max?: Best; sets: number };
-type MuscleCounts = { regions: Record<string, number>; buckets: Record<string, number> };
+/** `shared` holds the sets that a part such as the upper chest gets from moves tagged with the whole muscle. */
+type MuscleCounts = { regions: Record<string, number>; buckets: Record<string, number>; shared: Record<string, number> };
 type MuscleWork = { loaded: number; unloaded: number; direct: boolean };
 export const muscleGroups = [
   { id: "chest", name: "胸部", muscles: ["chest", "upper-chest", "lower-chest", "serratus"] },
@@ -86,11 +87,14 @@ export function summarize(records: TrainingEntry[], catalogue: CatalogEntry[], m
   const daily = new Map<string, ReturnType<typeof blank>>();
   const exercises = new Map<string, ExerciseResult>();
   const unlabelled = new Set<string>();
-  const primary: MuscleCounts = { regions: {}, buckets: {} };
-  const secondary: MuscleCounts = { regions: {}, buckets: {} };
+  const primary: MuscleCounts = { regions: {}, buckets: {}, shared: {} };
+  const secondary: MuscleCounts = { regions: {}, buckets: {}, shared: {} };
   const muscleWork = new Map<string, MuscleWork>();
   const addMuscles = (counts: MuscleCounts, keys: string[], count: number) => {
     keys.forEach((key) => { counts.regions[key] = (counts.regions[key] ?? 0) + count; });
+    for (const [part, muscle] of anatomyParts) {
+      if (keys.includes(muscle) && !keys.includes(part)) counts.shared[part] = (counts.shared[part] ?? 0) + count;
+    }
     const buckets = new Set(keys.map((muscle) => muscleBucket.get(muscle)).filter(Boolean) as string[]);
     buckets.forEach((key) => { counts.buckets[key] = (counts.buckets[key] ?? 0) + count; });
   };
@@ -140,8 +144,9 @@ export function summarize(records: TrainingEntry[], catalogue: CatalogEntry[], m
       }
       const performance = exercises.get(id) ?? { name: catalog?.name ?? name, catalogueId: catalog?.id ?? move.catalogueId, sets: 0 };
       performance.sets += work.length;
+      const assisted = [move, { name: catalog?.name ?? "" }].some(recordsAssistance);
       work.forEach((line) => {
-        if (line.seconds > 0) return;
+        if (line.seconds > 0 || assisted) return;
         for (const side of [line, line.right]) {
           if (!side || side.weight <= 0 || side.reps <= 0) continue;
           const weight = toKg(side.weight, move.unit);
@@ -162,6 +167,9 @@ export function summarize(records: TrainingEntry[], catalogue: CatalogEntry[], m
       day[key] += score[key];
     }
     daily.set(data.date, day);
+  }
+  for (const { regions, shared } of [primary, secondary]) {
+    for (const part of Object.keys(shared)) if (regions[part]) regions[part] += shared[part];
   }
   return { total, daily, exercises, primary, secondary, muscleWork, unlabelled: unlabelled.size };
 }

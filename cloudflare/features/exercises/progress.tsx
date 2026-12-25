@@ -60,18 +60,19 @@ function Plot({ rows, metric }: { rows: ReturnType<typeof measured>; metric: typ
   </section>;
 }
 
-export function ExerciseProgress({ history }: { history: ExerciseSession[] }) {
+/** `assisted`: the weight is the help of the machine, so a larger one is not a record. */
+export function ExerciseProgress({ history, assisted }: { history: ExerciseSession[]; assisted?: boolean }) {
   const years = [...new Set(history.map((item) => item.date.slice(0, 4)))];
   const [year, setYear] = useState("all");
   const filtered = year === "all" ? history : history.filter((item) => item.date.startsWith(year));
   const rows = [...filtered].reverse();
-  const plots = charts.map((metric) => ({ metric, points: measured(rows, metric) }));
+  const plots = charts.filter(({ label }) => !assisted || label !== "最大重量" && label !== "估算 1RM").map((metric) => ({ metric, points: measured(rows, metric) }));
   if (!rows.length) return <p className="empty-copy">完成这个动作的打卡后，就能在这里查看变化。</p>;
   return <div className="feature-stack">
     <label className="exercise-period">时间范围<select value={year} onChange={(event) => setYear(event.target.value)}><option value="all">全部</option>{years.map((item) => <option key={item}>{item}</option>)}</select></label>
     <div className="exercise-records">{plots.filter(({ metric }) => metric.unit === "kg").map(({ metric, points }) => <div key={metric.label}><small>{metric.label}纪录</small><strong>{points.length
       ? <>{displayNumber(Math.max(...points.map(({ value }) => value)))} <small>kg</small></> : "—"}</strong></div>)}</div>
     {plots.map(({ metric, points }) => points.length > 0 && <Plot key={metric.label} rows={points} metric={metric} />)}
-    <p className="muted">1RM 由 1–10 次的负重组估算，分侧动作按单侧较高值计算。</p>
+    <p className="muted">{assisted ? "这个动作填写的是器械给的助力，越大越轻松，所以不显示最大重量和 1RM。" : "1RM 由 1–10 次的负重组估算，分侧动作按单侧较高值计算。"}</p>
   </div>;
 }

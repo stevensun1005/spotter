@@ -178,6 +178,11 @@ test("pasted lines keep weights, minutes and rest, and unread lines are reported
   assert.deepEqual(parseImport(table, today)[0].exercises.map(({ name, sets, reps, seconds, weight, targetRpe, restSeconds }) => [name, sets, reps, seconds, weight, targetRpe, restSeconds]),
     [["卧推", 4, 12, 0, 60, 8, 90], ["平板支撑", 3, 0, 60, 0, undefined, 45]]);
   assert.deepEqual(unreadImportLines("| 动作 | 组数×次数 | 重量 |\n|---|---|---|\n| 卧推 | 4×8 | 60 |\n| 飞鸟 | 3×12 | 10kg |"), ["卧推 | 4×8 | 60"], "60 of what");
+  // Repetitions in reserve, a maximum, a tempo and a share of the maximum are not the effort.
+  assert.deepEqual(["@8", "@7-8", "RPE 7.5", "@2RIR", "@6RM", "@3-1-1", "@75-80%", "@80%"].map((note) => move("卧推 4×6 " + note).name && parseImport("卧推 4×6 " + note, today)[0].exercises[0].targetRpe),
+    [8, 7, 7.5, undefined, undefined, undefined, undefined, undefined]);
+  const intervals = "推日\n冲刺30秒，慢跑90秒，8组\n胸肌 每周2次 16组\n卧推 4×8";
+  assert.deepEqual(unreadImportLines(intervals), ["冲刺30秒，慢跑90秒，8组", "胸肌 每周2次 16组"]);
   // Cardio with its minutes is listed, and is neither the length nor the name of the training.
   const mixed = "热身 10分钟\n**划船** — 4×8\nA1. 卧推 4×8\n跑步机 20分钟\n预计时长：60分钟";
   const [day] = parseImport(mixed, today);

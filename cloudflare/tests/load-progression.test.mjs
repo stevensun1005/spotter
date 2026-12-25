@@ -157,3 +157,19 @@ test("a per-side weight counts both sides for 每手 in the name or cue and for 
     ["哑铃卧推", "每手 20 公斤"], ["Single-arm row", undefined]]) assert.equal(volume(name, cue), 400, name + " / " + cue);
   for (const [name, cue] of [["杠铃卧推", ""], ["哑铃深蹲", "单臂扶稳架子"], ["单臂哑铃划船", "总重"], ["哑铃推举（只做左侧）", "单臂"]]) assert.equal(volume(name, cue), 200, name + " / " + cue);
 });
+
+test("on an assisted pull-up the weight is help, so it is repeated but never raised or lowered as a load", () => {
+  const move = trainingMove({ name: "辅助引体向上", catalogueId: "0017", sets: 3, weight: 0, unit: "kg" });
+  const rows = (...done) => [...done, ...Array.from({ length: 4 - done.length }, () => pending(30))];
+  // More help in the later sets is fatigue, not a new working weight.
+  const tired = history([log(move, [completed(20, 8), completed(25, 8), completed(30, 8)], "2026-11-20")]);
+  assert.deepEqual(recommendLoads(move, [pending(0), pending(0), pending(0)], tired).map((item) => item?.weight), [20, 25, 30]);
+  // A failed try with less help does not hide the session that worked.
+  const tried = history([log(move, [completed(10, 3)], "2026-11-21"), log(move, [completed(20, 8)], "2026-11-20")]);
+  assert.equal(recommendLoads(move, [pending(0)], tried)[0]?.weight, 20);
+  const steady = [completed(30, 12), completed(30, 12), completed(30, 12)];
+  assert.equal(recommendLoads(move, rows(...steady), history(), 2.5)[3], null, "no step up to 32.5 kg of help");
+  assert.equal(recommendLoads({ ...move, name: "高位下拉", catalogueId: "0150" }, rows(...steady), history(), 2.5)[3]?.reason, "increase");
+  assert.deepEqual(recommendLoads(move, rows(completed(20, 8)), history())[1], { weight: 20, reason: "current" });
+  assert.equal(recommendLoads(move, rows(completed(20, 3)), history([log(move, [completed(25, 8)], "2026-11-20")]))[1], null, "less help is not backing off");
+});
