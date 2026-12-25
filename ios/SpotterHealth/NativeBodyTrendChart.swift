@@ -18,7 +18,7 @@ struct NativeBodyTrendChart: View {
 
         func position(_ value: Double) -> Double { (value - start) / (end - start) }
         func label(at fraction: Double) -> String {
-            (start + fraction * (end - start)).formatted(.number.precision(.fractionLength(0...1)))
+            (start + fraction * (end - start)).formatted(.number.precision(.fractionLength(0...1)).rounded(rule: .toNearestOrAwayFromZero))
         }
     }
 
@@ -113,7 +113,7 @@ struct NativeBodyTrendChart: View {
                     .foregroundStyle(fatColor.opacity(0.70))
                     .symbolSize(25)
                     .accessibilityLabel(snapshot.periodLabel(at: point.periodStart))
-                    .accessibilityValue("\(point.value.formatted(.number.precision(.fractionLength(0...1)))) %")
+                    .accessibilityValue("\(point.value.formatted(.number.precision(.fractionLength(0...1)).rounded(rule: .toNearestOrAwayFromZero))) %")
             } else {
                 AreaMark(x: x, yStart: baseline, yEnd: y, series: segment)
                     .foregroundStyle(fatFill)
@@ -123,7 +123,7 @@ struct NativeBodyTrendChart: View {
                     .foregroundStyle(fatColor.opacity(0.54))
                     .lineStyle(StrokeStyle(lineWidth: 1, lineCap: .round, lineJoin: .round))
                     .accessibilityLabel(snapshot.periodLabel(at: point.periodStart))
-                    .accessibilityValue("\(point.value.formatted(.number.precision(.fractionLength(0...1)))) %")
+                    .accessibilityValue("\(point.value.formatted(.number.precision(.fractionLength(0...1)).rounded(rule: .toNearestOrAwayFromZero))) %")
             }
         }
     }
@@ -137,7 +137,7 @@ struct NativeBodyTrendChart: View {
                 .foregroundStyle(weightColor)
                 .lineStyle(StrokeStyle(lineWidth: 2.6, lineCap: .round, lineJoin: .round))
                 .accessibilityLabel(snapshot.periodLabel(at: point.periodStart))
-                .accessibilityValue("\(point.value.formatted(.number.precision(.fractionLength(0...1)))) kg")
+                .accessibilityValue("\(point.value.formatted(.number.precision(.fractionLength(0...1)).rounded(rule: .toNearestOrAwayFromZero))) kg")
 
             // 单独一天连不成线，圆点必须保留。
             if snapshot.weight.points.count <= 180 || segmentSizes[point.segment] == 1 {

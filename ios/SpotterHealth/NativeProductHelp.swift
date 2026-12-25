@@ -118,7 +118,7 @@ enum NativeProductHelp {
     private enum Question {
         /// 对页面或记录做的事。「改善」「看待」「开始」「加重」说的是训练本身。
         private static let interfaceVerb = "打开(?!胸|髋|肩|背)|找|看(?!待|出|法|作|成|起来)|查|改(?!善|进|变)|修改|更改|更换|编辑|换|设|开(?!始|胸|肩|髋|背)|关(?!节|注)|进(?!步)|点|新建|创建|建(?!议)|添加|加(?!重|强|速|量|大|进)|"
-            + "删|注销|移除|记(?!住)|写(?!出|[^,，。;?!]{0,8}计划)|填(?!满|补)|输入|收藏|排序|调整动作|(?:开始|结束|暂停|继续)(?:今天的?|自由)?训练|导|倒入|粘贴|下载|上传|拍|扫|管理|操作|切换|绑|解绑|解除|连(?!续)|断开|登录|退出|保存|存|复制|分享|约(?!束)|邀请|接收|通过|举报|拉黑|隐藏|撤销|取消|恢复|备份|授权|同步|顺延|移动|请假|打卡|用(?=ai|模板)|买(?=会员)|重新|有(?!问题|不|毛病|错|差|进步|缺|漏|待|改进|可以|需要|点|些|没|疼|痛|伤|感觉|卖)"
+            + "删|注销|移除|记(?!住)|写(?!出|[^,，。;?!]{0,8}计划)|填(?!满|补)|输入|收藏|排序|调整动作|(?:开始|结束|暂停|继续)(?:今天的?|自由)?训练|导|倒入|粘贴|下载|上传|拍|扫|管理|操作|切换|绑|解绑|解除|连(?!续)|断开|登录|退出|保存|存|复制|分享|约(?!束)|邀请|接收|通过|举报|拉黑|隐藏|撤销|取消|恢复|备份|授权|同步|顺延|移动|请假|打卡|用(?=ai|模板)|买(?=会员)|重新(?=看|打开|显示|登录|连|绑|导|授权|设|下载)|有(?!低|高|改善|问题|不|毛病|错|差|进步|缺|漏|待|改进|可以|需要|点|些|没|疼|痛|伤|感觉|卖)"
         /// 「训练计划在哪」「在哪里改昵称」是找入口。「区别在哪」「哪里不合理」「练哪里」不是。
         private static let location = regex("(?<!(?:区别|不同|差别|差异|问题|原因|毛病|优势|好处|坏处|意义|关键|重点|好|错|差|卡|出|练|吃|住|痛|疼|酸|伤|弱|强|到)出?在?)哪(?:里|儿)?(?![个一种些天组])"
             + "\\s*(?:可以|才能|能够|能)?\\s*(?:(?:\(interfaceVerb))|[啊呀呢吗嘛]?\\s*(?:[?!.,，;]|$))"
@@ -132,7 +132,7 @@ enum NativeProductHelp {
         /// 「划船机怎么用」问的是器械。
         private static let gymMachine = regex("(?:器械|划船机|椭圆机|跑步机|动感单车|史密斯|龙门架|蝴蝶机|哑铃|杠铃|壶铃|弹力带)[^,，?。]{0,4}(?:怎么|如何|怎样)(?:使)?用|(?:怎么|如何|怎样)(?:使)?用[^,，?。]{0,6}(?:器械|划船机|椭圆机|跑步机|动感单车|史密斯|龙门架|蝴蝶机|哑铃|杠铃|壶铃|弹力带)")
         private static let appName = regex("训练搭子|这个\\s*(?:软件|应用|app)|应用里|软件里|app\\s*[里内上]|网页版|苹果手表版|\(word("spotter|(?:this|the) app|in app|the website"))")
-        private static let action = regex("使用|打开|进入|切换|找到|查看|查询|添加|导入|导出|连接|绑定|同步|授权|设置|修改|更改|更换|分享|关闭|开启|删除|提醒|记录|记餐|记下|记(?:早餐|午餐|晚餐|饮食|体重|饭|水|训练)|取消|停用|管理|发给|编辑|新增|保存|退出|注销账号|手动填写营养目标|打卡|打气|拍照|查找|找(?:动作|搭子|好友|计划|入口)|看(?!待|出|法|作|成|起来)|加(?:好友|搭子|计划|食物|器械|备注)|(?:开|关)(?:通知|推送)|(?:改|换)(?:昵称|头像|名字|用户名|tag|日期|训练日期|备注)|复制\\s*(?:提示词|prompt|连接令牌)|改(?:个人)?模板|上传(?:动作\\s*)?gif|移除(?:动作\\s*gif|演示动图|备注)|(?:好友|搭子)备注|开始计时|动作倒计时|拉黑|举报|轮换|撤销|碳循环"
+        private static let action = regex("使用|打开|进入|切换|找到|查看|查询|添加|导入|导出|连接|绑定|同步|授权|设置|修改|更改|更换|分享|关闭|开启|删除|提醒|记录|记餐|记下|记(?:早餐|午餐|晚餐|饮食|体重|饭|水|训练)|取消|停用|管理|发给|编辑|新增|保存|退出|注销账号|手动填写营养目标|打卡|打气|拍照|查找|找(?:动作|搭子|好友|计划|入口)|看(?!待|出|法|作|成|起来)|加(?:好友|搭子|计划|食物|器械|备注)|(?:开|关)(?:通知|推送)|(?:改|换)(?:昵称|头像|名字|用户名|tag|日期|训练日期|备注)|复制\\s*(?:提示词|prompt|连接令牌)|改(?:个人)?模板|上传(?:动作\\s*)?gif|移除(?:动作\\s*gif|演示动图|备注)|(?:好友|搭子)备注|开始计时|动作倒计时|拉黑|举报|(?:a1|计划b|组合|超级组).{0,10}轮换|轮换.{0,4}(?:a1|组合|超级组)|撤销|碳循环.{0,4}设置"
             + "|动作齿轮|动作排序|替换动作|调整(?:组间|某个动作)休息|\(word("use|open|find|see|view|check|add|import|export|connect|link|sync|allow|change|edit|share|enable|disable|delete|log|record|save"))")
         private static let shortNavigation = regex("(?:怎么|如何|怎样)(?:找|点|加|删|改|设|开|关|用|进|记|看|弄)[啊呀吗呢]?[。.!?]*$")
         private static let coaching = regex("(?:如何|怎样|怎么)(?:给自己|为自己|科学地|合理地)?(?:安排|编排|制定|训练|练|增肌|增加|降低|减少|控制|减脂|减肥|改善|提高|选择|计算|评估)|\(word("how (?:to |(?:can|do|should) (?:i|we) )?(?:train|build muscle|lose weight|improve|calculate)"))")
@@ -263,8 +263,8 @@ enum NativeCoachPlanRequest {
            has(note, #"(?:^|[,，。;!\n]\s*|帮我|替我|给我|请|麻烦你?)\s*(?:补记|记(?:录|下|上|入|进|到|一下|餐|(?:今天|昨天|刚才)?的?(?:饮食|[早午晚][餐饭]|加餐)))"#) { return true }
         // 「吃了晚饭再去健身房」「吃了饭才有时间」没说吃的是什么，是在回答什么时候练。
         return answeringPlan
-            && !has(note, #"[练天周]|健身房|[吃喝]了(?:个|顿|点)?(?:[早中午晚]?饭|[早午晚]餐)(?![团盒肉奶饼包剩]|\s*[和加跟配与、:]|[,\s]*\p{Han}{0,8}?[一二两三四五六七八九十半\d]+\s*(?:个(?!半?小时|动作|月|星期|礼拜|人|哑铃|壶铃)|碗|杯|盘|份(?!计划|方案)|片|根|块|只(?!哑铃|壶铃)|笼|屉))"#)
-            && has(note, #"^(?:我|自己|刚才|刚刚|刚|今天|昨天|早上|中午|下午|晚上|[早午晚][餐饭]|加餐|[的,\s])*[吃喝]了"#)
+            && !has(note, #"[练周]|(?<![今昨前])天|健身房|[吃喝]了(?:什么|多少)|吃了[^,。]{0,4}药|[吃喝]了(?:个|顿|点)?(?:[早中午晚]?饭|[早午晚]餐)(?![团盒肉奶饼包剩]|\s*[和加跟配与、:]|[,\s]*\p{Han}{0,8}?[一二两三四五六七八九十半\d]+\s*(?:个(?!半?小时|动作|月|星期|礼拜|人|哑铃|壶铃)|碗|杯|盘|份(?!计划|方案)|片|根|块|只(?!哑铃|壶铃)|笼|屉))"#)
+            && has(note, #"^(?:我|自己|刚才|刚刚|刚|今天|昨天|前天|今早|昨晚|早上|中午|下午|晚上|[早午晚][餐饭]|加餐|[的,\s])*(?:[吃喝]了|(?<=[餐饭])(?:是|:)(?!\s*(?:在|不|最|必须|家里|[\d一二两三四五六七八九十]{1,3}\s*[点:])))"#)
     }
 
     /// 说了几周或下周时放宽草稿的日期范围。「周一周三周五」和「每两周」不算几周。
@@ -358,4 +358,160 @@ enum NativeCoachDrinkRequest {
         + "(?:训?练[完后前]|运动[完后前])?喝?[的吧了呀啊]*[。.!\\s]*$"
 
     private static func has(_ text: String, _ pattern: String) -> Bool { text.range(of: pattern, options: .regularExpression) != nil }
+}
+
+/// 教练里记体重的话。规则和例句与网页的 `weightDialogue`（features/ai-coach/weight-dialogue.ts）相同，两边一起改。
+/// 只多认两种写法：「记录体重 80.5」没写单位时按 kg 记，「80,5 kg」的逗号当小数点。
+enum NativeCoachWeight {
+    /// 问过体重、还在等回答。说过的日期留到下一句。
+    struct Pending: Equatable {
+        var date: String?
+        var dayOffset: Int?
+        var dateRequired = false
+        /// 刚问过「多少公斤」，只回数字就按 kg。
+        var assumeKg = false
+    }
+    enum Reply: Equatable {
+        case pass(clearsPending: Bool)
+        case ask(String, Pending)
+        case cancel(String)
+        case record(kg: Double, date: String?, dayOffset: Int?)
+    }
+
+    static let datesFromNowOn = "体重记录需要实际测量的日期。请告诉我今天或之前的日期和体重。"
+
+    static func read(_ message: String, pending: Pending? = nil) -> Reply {
+        var text = message.precomposedStringWithCompatibilityMapping.lowercased()
+            .replacingOccurrences(of: "’", with: "'").replacingOccurrences(of: "‘", with: "'")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        text = removing(decimalComma, from: text, template: "$1.$2")
+        let subject = has(text, weightSubject)
+        let explicit = subject && (has(text, chineseWrite) || has(text, englishWrite))
+        let answering = pending != nil
+        if answering && has(text, shortCancel) || (answering || subject) && has(text, cancelRequest) {
+            return .cancel("已取消这次体重记录。")
+        }
+        let othersWeight = has(text, otherPerson)
+        if (answering || subject) && othersWeight && has(text, writes) { return .cancel("这次只记录你本人的体重。") }
+        if !answering && !explicit || has(text, methodQuestion) { return .pass(clearsPending: answering) }
+
+        var context = pending ?? Pending()
+        context.assumeKg = false
+        // 「比昨天轻了」是在比较，不是说哪天称的。
+        let measured = removing(comparison, from: text)
+        let named = day(in: measured)
+        let date = named ?? context
+        if othersWeight { return .cancel("这次只记录你本人的体重。请在你自己的体重记录里填写确认过的数值。") }
+        if has(text, advice) {
+            return explicit ? .ask("请单独发你实测的体重和单位，再记录这次体重。", date) : .pass(clearsPending: answering)
+        }
+
+        let reply = removing(dayWords, from: removing(daysAgo, from: measured, firstOnly: true))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let amounts = matches(amountWithUnit, in: reply)
+        let bareKg = !amounts.isEmpty ? nil
+            : (pending?.assumeKg == true ? matches(bareAmount, in: reply).first?[1] : nil)
+                ?? (explicit ? matches(writtenAmount, in: reply).first?[1] : nil)
+        let uncertain = has(reply, uncertainty)
+        if !explicit, !subject, !has(reply, startsWithAmount), !has(reply, weighed), !reply.isEmpty || named == nil {
+            return .pass(clearsPending: answering)
+        }
+        if date.dateRequired {
+            return .ask("这次是哪一天称的？请写明日期和体重，例如 2026-11-24 80.5 kg。", Pending(dateRequired: true))
+        }
+        if bareKg == nil && amounts.count != 1 || uncertain {
+            if amounts.count > 1 || uncertain { return .ask("请选择一个确定的实测体重，并带上单位。", date) }
+            var next = date
+            next.assumeKg = true
+            return .ask("你称了多少公斤？可以直接回 80.5，用磅或斤时请标出单位。", next)
+        }
+        let unit = amounts.first?[2] ?? "kg"
+        let scale = ["磅", "lb", "lbs", "pound", "pounds"].contains(unit) ? 0.45359237 : ["斤", "市斤"].contains(unit) ? 0.5 : 1
+        guard let value = Double(amounts.first?[1] ?? bareKg ?? ""), (10...700).contains(value * scale) else {
+            return .ask("请核对数值和单位，体重需要在 10 到 700 kg 之间。", date)
+        }
+        return .record(kg: (value * scale * 100).rounded() / 100, date: date.date, dayOffset: date.dayOffset)
+    }
+
+    /// 句子里说的是哪一天。没提日期时返回 nil，说了但定不下来时要求写明。
+    private static func day(in text: String) -> Pending? {
+        let written = matches(writtenDate, in: text)
+        if written.count == 1, let year = Int(written[0][1]), let month = Int(written[0][2]), let day = Int(written[0][3]),
+           DateComponents(calendar: Calendar(identifier: .gregorian), year: year, month: month, day: day).isValidDate {
+            return Pending(date: String(format: "%04d-%02d-%02d", year, month, day))
+        }
+        if !written.isEmpty { return Pending(dateRequired: true) }
+        if let ago = matches(daysAgo, in: text).first { return Pending(dayOffset: -min(number(ago[1]), 36_500)) }
+        if text.contains("大前天") { return Pending(dayOffset: -3) }
+        if has(text, dayBefore) { return Pending(dayOffset: -2) }
+        if has(text, yesterday) { return Pending(dayOffset: -1) }
+        if has(text, today) { return Pending(dayOffset: 0) }
+        return has(text, unclearDay) ? Pending(dateRequired: true) : nil
+    }
+
+    /// 3、三、十二、二十五、一百。
+    private static func number(_ text: String) -> Int {
+        if let value = Int(text) { return value }
+        var total = 0
+        var digit: Int?
+        for character in text {
+            if character == "百" || character == "十" {
+                total += (digit ?? 1) * (character == "百" ? 100 : 10)
+                digit = nil
+            } else { digit = ["零": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9][character] }
+        }
+        return total + (digit ?? 0)
+    }
+
+    private static let person = "(?:女朋友|男朋友|老公|老婆|媳妇|伴侣|朋友|搭子|同事|客户|儿子|女儿|孩子|爸爸?|妈妈?|父亲|母亲)"
+    private static let decimalComma = regex(#"(\d),(\d)(?!\d)"#)
+    private static let weightSubject = regex(#"体重|晨重|\b(?:body[ -]?)?weight\b"#)
+    private static let writes = regex(#"记|录入|登记|\b(?:log|record|save)\b"#)
+    private static let chineseWrite = regex(#"(?:^|[,。;\n:]\s*)(?:(?:教练|请问|请|麻烦你?|能不能|可不可以|可以|能|想|要|我想|我要|我需要|帮我|给我|替我|为我|帮忙)\s*)*(?:记(?!得|着|住)|登记|录入|存(?:下|一下)|保存|补记|写(?:下|入)|加[入上]|体重打卡|晨重打卡)|(?:帮我|给我|替我|为我|请把|麻烦把)[^,。;\n]{0,60}(?:记(?!得|着|住)|登记|录入|保存|补记|写(?:下|入))"#)
+    private static let englishWrite = regex(#"(?:^|[,.!;\n]\s*)(?:(?:please|can you|could you|would you|help me|i want you to|i need you to|i'd like you to)\s+)*(?:log|record|save|add|track)\b"#)
+    private static let cancelRequest = regex(#"(?:不要|别|暂不|先不|不用|不必|不想再?)\s*(?:记|录|存|写入)|取消\s*(?:记录|记|录|保存|体重)|\b(?:don't|do not|stop|never)\s+(?:log|record|save|track)\b"#)
+    private static let shortCancel = regex(#"^(?:取消|算了|先不用了?|不用了?|先这样|放弃|取消吧|不记了?|不录了?|cancel|never mind|nevermind)[\s。!.]*$"#)
+    private static let otherPerson = regex("(?:他|她)的?(?:体重|晨重|称重)|" + person + "的?(?:体重|晨重|称重)|(?:帮|给|替|为)(?:他|她|我?" + person + #")\s*(?:记|录|登记|称)|\b(?:his|her|their|someone else's|(?:my )?(?:partner|wife|husband|friend|parent|child)'s)\s+(?:body )?weight\b|\b(?!(?:today|yesterday|morning)'s\b)[a-z][a-z'-]{1,30}'s (?:body )?weight\b|(?:帮|替)(?!我|自己|本人|忙)\p{L}{1,8}(?:记|录入|登记)\s*(?:体重|晨重)"#)
+    private static let methodQuestion = regex(#"(?:怎么|如何|怎样|在哪[儿里]?)\s*(?:才能?)?\s*(?:记|录|存|看)|\b(?:how|where|why|whether)\b[^?。]*\b(?:log|record|track|save)\b|为什么[^?。]*(?:记录|记)体重"#)
+    private static let advice = regex(#"目标|理想|想(?:减|降|瘦|增|达到)|(?:正常|合适|健康)吗|算不算|给(?:点|些)?.?建议|如何|怎么|多少才|制定|减肥计划|体重建议|\b(?:target|goal|ideal|advice|recommend|should|healthy|bmi)\b"#)
+    private static let uncertainty = regex(#"大概|大约|差不多|也许|可能是|不确定|以上|以下|左右|约\s*\d|\d+(?:\.\d+)?\s*(?:到|至|或者?|[~–—-])\s*\d|\b(?:roughly|approximately|about|around|maybe|or)\b"#)
+    private static let startsWithAmount = regex(#"^(?:(?:是|大概|大约|约|可能是|我刚(?:称|测)的(?:是)?|i weigh|it's|[~≈])\s*)?[+-]?(?:\d|\.\d)"#)
+    private static let weighed = regex(#"^(?:我(?:现在|刚才|今早|刚)?)?\s*(?:称(?:了|出来是|重是)|测(?:了|出来是))\s*[+-]?\d"#)
+    private static let amountWithUnit = regex(#"(?<![\d.+-])(?<!\d,)([+-]?(?:\d+(?:\.\d+)?|\.\d+))\s*(公斤|千克|kg|kgs|kilogram|kilograms|磅|lbs?|pounds?|市斤|斤)(?![a-z])"#)
+    private static let bareAmount = regex(#"^(?:是\s*)?([+-]?(?:\d+(?:\.\d+)?|\.\d+))[\s。!]*$"#)
+    private static let writtenAmount = regex(#"^(?:(?:帮我|我要|我想|请)\s*)*(?:记录|记下|记一下|记)\s*(?:我(?:的)?\s*)?的?\s*体重\s*(?:是|为|[:=])?\s*(\d+(?:\.\d+)?)[\s。!]*$"#)
+    private static let comparison = regex(#"(?:比|较|跟|和|与|同)\s*(?:大?前[天晚]|昨[天日晚早]|上(?:个?(?:周|星期|礼拜|月)|次)(?:[一二三四五六日天])?|之前|以前)的?(?:比|相比|一样|差不多)?|\b(?:than|compared (?:to|with)) (?:yesterday|last (?:time|week|month))\b"#)
+    private static let daysAgo = regex(#"(\d{1,5}|[零一二两三四五六七八九十百]+)\s*天(?:以)?前"#)
+    private static let writtenDate = regex(#"\b(\d{4})-(\d{1,2})-(\d{1,2})\b"#)
+    private static let dayWords = regex(#"\b\d{4}-\d{1,2}-\d{1,2}\b|大前天|前天|昨天|昨日|今日|今天|今早|今晚|昨早|昨晚|\b(?:day before yesterday|today|yesterday|this morning)\b"#)
+    private static let dayBefore = regex(#"前[天晚]|\bday before yesterday\b"#)
+    private static let yesterday = regex(#"昨[天日晚早]|\byesterday\b"#)
+    private static let today = regex(#"今[天日早晚]|\btoday\b|\bthis morning\b"#)
+    private static let unclearDay = regex(#"明天|明早|后天|上次|[上下这本](?:周|星期|月|年)|(?:周|星期)[一二三四五六日天]|前几天|那天|\d{1,2}\s*月\s*\d{1,2}|\d{1,2}\s*[号日](?!常)|\b(?:\d{4}[/.]\d{1,2}[/.]\d{1,2}|\d{1,2}/\d{1,2})(?=\s|$|的|体重)|\b(?:tomorrow|last (?:time|week|month)|next (?:week|month))\b"#)
+
+    /// 系统的 `\b` 把汉字也算作单词，「体重kg」中间就没有边界。换成只看英文字母和数字，和网页一致。
+    private static func regex(_ pattern: String) -> NSRegularExpression? {
+        let boundary = "(?:(?<![a-z0-9_])(?=[a-z0-9_])|(?<=[a-z0-9_])(?![a-z0-9_]))"
+        return try? NSRegularExpression(pattern: pattern.replacingOccurrences(of: #"\b"#, with: boundary))
+    }
+
+    private static func has(_ text: String, _ regex: NSRegularExpression?) -> Bool {
+        regex?.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
+    }
+
+    private static func matches(_ regex: NSRegularExpression?, in text: String) -> [[String]] {
+        (regex?.matches(in: text, range: NSRange(text.startIndex..., in: text)) ?? []).map { match in
+            (0..<match.numberOfRanges).map { Range(match.range(at: $0), in: text).map { String(text[$0]) } ?? "" }
+        }
+    }
+
+    private static func removing(_ regex: NSRegularExpression?, from text: String, firstOnly: Bool = false, template: String = "") -> String {
+        guard let regex else { return text }
+        var range = NSRange(text.startIndex..., in: text)
+        if firstOnly {
+            guard let first = regex.firstMatch(in: text, range: range) else { return text }
+            range = first.range
+        }
+        return regex.stringByReplacingMatches(in: text, range: range, withTemplate: template)
+    }
 }

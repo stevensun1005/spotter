@@ -252,7 +252,7 @@ struct NativeBodyTrendScreen: View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title).font(.caption2.weight(.semibold)).foregroundStyle(SpotterPalette.muted)
             if let value {
-                (Text(value.formatted(.number.precision(.fractionLength(0...1)))).font(.title2.weight(.bold))
+                (Text(value.formatted(.number.precision(.fractionLength(0...1)).rounded(rule: .toNearestOrAwayFromZero))).font(.title2.weight(.bold))
                  + Text(" \(unit)").font(.caption.weight(.semibold)))
                     .foregroundStyle(color).monospacedDigit()
             } else {
@@ -473,6 +473,6 @@ private struct NativeBodyTrendDetail: View {
 
     private func valueLabel(_ point: NativeBodyTrendSnapshot.Point?, unit: String) -> String {
         guard let point else { return "—" }
-        return point.value.formatted(.number.precision(.fractionLength(0...1))) + " " + unit
+        return point.value.formatted(.number.precision(.fractionLength(0...1)).rounded(rule: .toNearestOrAwayFromZero)) + " " + unit
     }
 }

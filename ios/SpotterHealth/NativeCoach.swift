@@ -297,7 +297,8 @@ struct NativeCoachView: View {
         var photoMealSelectedByUser = false
         @Published var photoMealHistory: [[String: String]] = []
         @Published var photoNeedsReply = false
-        @Published var weightPrompt = false
+        /// 问过体重、还在等回答时有值。
+        @Published var weightPrompt: NativeCoachWeight.Pending?
         var pendingWeight: (id: String, date: String, kg: Double)?
         @Published var pendingDrink: SavedDrink?
         @Published var duplicateDrink: SavedDrink?
@@ -452,15 +453,15 @@ struct NativeCoachView: View {
     private var cleanText: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var reducesMotion: Bool { reduceMotion || systemReduceMotion }
     private var panelTransition: AnyTransition { reducesMotion ? .identity : .opacity.combined(with: .offset(y: 6)) }
-    private var showsOptions: Bool { showOptions && session.picture == nil && !session.weightPrompt }
+    private var showsOptions: Bool { showOptions && session.picture == nil && session.weightPrompt == nil }
     private var showsSuggestions: Bool {
-        !showsOptions && session.picture == nil && !session.weightPrompt && session.mealDraft == nil && !awaitsMealAnswer
+        !showsOptions && session.picture == nil && session.weightPrompt == nil && session.mealDraft == nil && !awaitsMealAnswer
             && session.pendingDrink == nil && !editingMessage && cleanText.isEmpty
     }
     private var showsAgentInvitationCard: Bool {
         showAgentInvitation && mode == .coach && showsSuggestions && !session.busy
     }
-    private var showsContextChip: Bool { includePlans && !planMode && !showsOptions && !session.weightPrompt && session.picture == nil }
+    private var showsContextChip: Bool { includePlans && !planMode && !showsOptions && session.weightPrompt == nil && session.picture == nil }
     private var hasReachedLimit: Bool { session.quota?.limitMessage != nil }
     private var canUseCamera: Bool { UIImagePickerController.isSourceTypeAvailable(.camera) }
     private let mealOptions = ["早餐", "午餐", "晚餐", "加餐"].map { ($0, $0) }
@@ -736,7 +737,7 @@ struct NativeCoachView: View {
             Button(showOptions ? "收起对话选项" : "对话选项", systemImage: "slider.horizontal.3") {
                 editingMessage = false
                 showOptions.toggle()
-            }.disabled(session.busy || session.picture != nil || session.weightPrompt || guide?.step == .coachMenu)
+            }.disabled(session.busy || session.picture != nil || session.weightPrompt != nil || guide?.step == .coachMenu)
             if let onStartWorkout {
                 Button("开始训练", systemImage: "dumbbell", action: onStartWorkout)
                     .disabled(session.busy || guide?.step == .coachMenu)
@@ -837,7 +838,7 @@ struct NativeCoachView: View {
         session.recommendationQuery = nil
         session.textMealPendingDate = nil; session.textMealPendingReceiptID = nil
         session.textMealHistoryStart = 0; session.isTextMealDraft = false
-        clearMealPhoto(); planMode = false; session.planDays = nil; session.weightPrompt = false; session.pendingWeight = nil
+        clearMealPhoto(); planMode = false; session.planDays = nil; session.weightPrompt = nil; session.pendingWeight = nil
         session.guidedDraft = nil; session.proteinEditor = nil; session.awaitsMealAnswer = false
         includePlans = false; showOptions = false; copiedReply = nil; editingMessage = false
         session.pendingDrink = nil; session.duplicateDrink = nil; session.drinkOptions = []; session.lastDrink = nil
@@ -1236,11 +1237,11 @@ struct NativeCoachView: View {
                     }.buttonStyle(.spotterPress).disabled(session.busy).accessibilityLabel("移除照片")
                 }
                 .font(.footnote).padding(5).coachPanel().transition(panelTransition)
-            } else if planMode || session.weightPrompt {
+            } else if planMode || session.weightPrompt != nil {
                 HStack {
-                    Text(session.weightPrompt ? "记录体重" : session.planDrafts.isEmpty ? "正在排训练计划" : "正在调整训练草稿")
+                    Text(session.weightPrompt != nil ? "记录体重" : session.planDrafts.isEmpty ? "正在排训练计划" : "正在调整训练草稿")
                     Spacer()
-                    Button("取消") { planMode = false; session.weightPrompt = false }
+                    Button("取消") { planMode = false; session.weightPrompt = nil }
                         .buttonStyle(.spotterTextPress).disabled(session.busy)
                 }.font(.footnote).foregroundStyle(CoachColors.muted).padding(.horizontal, 4)
                     .transition(panelTransition)
@@ -1274,7 +1275,7 @@ struct NativeCoachView: View {
         .animation(controlMotion, value: showsOptions)
         .animation(controlMotion, value: showsContextChip)
         .animation(controlMotion, value: session.picture != nil)
-        .animation(controlMotion, value: planMode || session.weightPrompt)
+        .animation(controlMotion, value: planMode || session.weightPrompt != nil)
         .animation(controlMotion, value: hasReachedLimit)
     }
 
@@ -1428,7 +1429,7 @@ struct NativeCoachView: View {
         }
         if awaitsMealAnswer { return "继续补充这餐…" }
         if session.pendingDrink != nil { return "补充这一杯的信息…" }
-        if session.weightPrompt { return "例如 80.5 kg" }
+        if session.weightPrompt != nil { return "例如 80.5 kg" }
         if planMode { return session.planDrafts.isEmpty ? "回答教练，继续排计划…" : "想怎么调整这份草稿？" }
         return "问问 Spotter 教练…"
     }
@@ -1461,8 +1462,14 @@ struct NativeCoachView: View {
 
     private func askWeight() {
         session.lines += [Line(role: "local-user", content: "记体重"),
-                  Line(role: "local", content: "今天体重是多少？可以输入 kg 或 lb。")]
-        session.weightPrompt = true
+                  Line(role: "local", content: "今天体重是多少？直接写 80.5 就按 kg 记，用磅或斤时请写上单位。")]
+        session.weightPrompt = NativeCoachWeight.Pending(assumeKg: true)
+        editingMessage = true
+    }
+
+    private func answerWeight(_ input: String, _ reply: String) {
+        text = ""; error = nil
+        session.lines += [Line(role: "local-user", content: input), Line(role: "local", content: reply)]
         editingMessage = true
     }
 
@@ -1487,7 +1494,7 @@ struct NativeCoachView: View {
             }
             return
         }
-        if session.picture == nil, !session.weightPrompt,
+        if session.picture == nil, session.weightPrompt == nil,
            let receipt = latestMealReceipt,
            addsReportedMeal || repeatedMealSupplement(input) || ["就这些", "没有了", "没别的"].contains(shortReply) {
             text = ""
@@ -1549,16 +1556,29 @@ struct NativeCoachView: View {
             Task { await recordDrink(next) }
             return
         }
-        let weightPrefix = "^(?:(?:帮我|我要|请)\\s*)?(?:记录|记下|记一下|记)\\s*(?:我(?:的)?\\s*)?(?:今天的?\\s*)?体重\\s*[：:=]?\\s*"
-        if let range = input.range(of: weightPrefix, options: .regularExpression) {
-            text = String(input[range.upperBound...])
-            if cleanText.isEmpty { askWeight() } else { session.weightPrompt = true; Task { await recordWeight() } }
-        } else if session.weightPrompt {
-            if ["取消", "不记了", "算了"].contains(input) {
-                session.weightPrompt = false; session.pendingWeight = nil; text = ""
-                session.lines.append(Line(role: "local", content: "已取消这次体重记录。"))
-            } else { Task { await recordWeight() } }
-        } else if ["看本周训练统计", "看训练统计", "本周训练统计", "查看本周训练统计"].contains(input) {
+        switch NativeCoachWeight.read(input, pending: session.weightPrompt) {
+        case .ask(let question, let pending):
+            answerWeight(input, question)
+            session.weightPrompt = pending
+            return
+        case .cancel(let message):
+            answerWeight(input, message)
+            session.weightPrompt = nil; session.pendingWeight = nil
+            return
+        case .record(let kg, let date, let dayOffset):
+            let day = date ?? spotterDay(Calendar.current.date(byAdding: .day, value: dayOffset ?? 0, to: .now) ?? .now)
+            guard day <= spotterDay() else {
+                answerWeight(input, NativeCoachWeight.datesFromNowOn)
+                session.weightPrompt = NativeCoachWeight.Pending(dateRequired: true)
+                return
+            }
+            Task { await recordWeight(kg, on: day) }
+            return
+        case .pass(let clearsPending):
+            // 换了话题：放下体重，按平常的方式处理这句话。
+            if clearsPending { session.weightPrompt = nil; session.pendingWeight = nil }
+        }
+        if ["看本周训练统计", "看训练统计", "本周训练统计", "查看本周训练统计"].contains(input) {
             text = ""; Task { await trainingStats() }
         } else if input == "拍照记饮食" || (session.textMealLoggingEnabled == false && ["记饮食", "记录饮食"].contains(input)) {
             text = ""; showPhotoHelp()
@@ -1611,7 +1631,7 @@ struct NativeCoachView: View {
     }
 
     private func productHelpReply(to input: String) -> String? {
-        guard !input.isEmpty, session.picture == nil, !session.weightPrompt,
+        guard !input.isEmpty, session.picture == nil,
               !session.isTextMealDraft, session.mealDraft == nil, !awaitsMealAnswer,
               session.pendingDrink == nil, session.pendingProteinPhotoPrompt == nil,
               !isProteinRecipeCommand(input), !isDrinkCommand(input) else { return nil }
@@ -1885,27 +1905,19 @@ struct NativeCoachView: View {
         } catch { self.error = error.localizedDescription }
     }
 
-    private func recordWeight() async {
-        let input = cleanText.lowercased()
-        let pounds = input.hasSuffix("lb") || input.hasSuffix("磅")
-        let numeric = input.replacingOccurrences(of: "(kg|lb|公斤|磅)$", with: "", options: .regularExpression)
-            .trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")
-        guard let weight = Double(numeric), weight.isFinite else { error = "请输入体重数字，可选 kg 或 lb。"; return }
-        let kg = ((pounds ? weight * 0.45359237 : weight) * 100).rounded() / 100
-        guard (10...700).contains(kg) else { error = "请核对体重或单位。"; return }
+    private func recordWeight(_ kg: Double, on date: String) async {
         guard !session.busy else { return }
         session.busy = true
         error = nil
         defer { session.busy = false }
-        let date = spotterDay()
         let id = session.pendingWeight.flatMap { $0.date == date && $0.kg == kg ? $0.id : nil } ?? UUID().uuidString.lowercased()
         session.pendingWeight = (id, date, kg)
         do {
             try await api.spotterSend("/api/library", body: ["action": "save", "expectedOwner": owner,
                 "data": ["kind": "nutrition", "id": id, "date": date, "entry": ["type": "weight", "kg": kg]]])
             session.lines += [Line(role: "local-user", content: cleanText),
-                      Line(role: "status", content: "已记录体重 \(kg.formatted(.number.precision(.fractionLength(0...2)))) kg。")]
-            text = ""; session.weightPrompt = false; editingMessage = false; session.pendingWeight = nil
+                      Line(role: "status", content: "已记录\(date == spotterDay() ? "" : " \(date) 的")体重 \(kg.formatted(.number.precision(.fractionLength(0...2)))) kg。")]
+            text = ""; session.weightPrompt = nil; editingMessage = false; session.pendingWeight = nil
             NotificationCenter.default.post(name: .spotterNativeNutritionUpdated, object: nil)
         } catch { self.error = error.localizedDescription }
     }
@@ -2617,6 +2629,15 @@ struct NativeCoachView: View {
         let confirmation: String
         let save: (MealReceipt) async -> String?
 
+        /// 与服务器相同的范围，发出前先检查，提示才能说明哪里要改。
+        private var valid: Bool {
+            let draft = receipt.draft
+            return (1...100).contains(draft.name.trimmingCharacters(in: .whitespacesAndNewlines).utf16.count) &&
+                (0...30_000).contains(draft.calories) &&
+                [draft.protein, draft.carbs, draft.fat].allSatisfy { (0...20_000).contains($0) } &&
+                (draft.grams.map { (0.1...3_000).contains($0) } ?? true)
+        }
+
         init(receipt: MealReceipt, title: String = "编辑饮食记录", confirmation: String = "保存",
              save: @escaping (MealReceipt) async -> String?) {
             _receipt = State(initialValue: receipt)
@@ -2647,6 +2668,10 @@ struct NativeCoachView: View {
                     ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() }.disabled(busy) }
                     ToolbarItem(placement: .confirmationAction) {
                         Button(busy ? "保存中…" : confirmation) {
+                            guard valid else {
+                                error = "请核对：名称最多 100 字，重量 0.1 到 3000 克（不清楚可留空），热量最多 30000 千卡，蛋白质、碳水和脂肪各最多 20000 克。"
+                                return
+                            }
                             Task {
                                 busy = true
                                 error = await save(receipt)

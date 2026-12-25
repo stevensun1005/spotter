@@ -633,7 +633,7 @@ private struct NativeNutritionDailySummary: View {
 }
 
 func nutritionNumber(_ value: Double) -> String {
-    value.formatted(.number.precision(.fractionLength(0...1)))
+    value.formatted(.number.precision(.fractionLength(0...1)).rounded(rule: .toNearestOrAwayFromZero))
 }
 
 func nutritionCalories(protein: Double, carbs: Double, fat: Double) -> Double {
@@ -2446,7 +2446,7 @@ private struct NativeNutritionEditor: View {
         if shortcut.isMeal {
             let food = name.trimmingCharacters(in: .whitespacesAndNewlines)
             let energy = calories.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? estimatedCalories : number(calories)
-            guard (1...100).contains(food.count), let energy, (0...30_000).contains(energy), let macros = mealMacros else { return nil }
+            guard (1...100).contains(food.utf16.count), let energy, (0...30_000).contains(energy), let macros = mealMacros else { return nil }
             var entry: [String: Any] = ["type": "meal", "meal": shortcut.rawValue, "name": food,
                                         "calories": energy, "protein": macros.protein, "carbs": macros.carbs, "fat": macros.fat]
             if !quantity.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -2974,7 +2974,9 @@ private struct NativeNutritionVoice: View {
         do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
         let foods = personal
         let work = Task.detached(priority: .userInitiated) { () -> [NativeNutritionFood] in
-            let found = NativeFoodSearchIndex.matching(foods, text: text, includeCatalog: true)
+            // 「三文鱼60克」先去掉重量再找，和添加饮食页一样。
+            let query = nativeFoodQuery(text.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))).name
+            let found = NativeFoodSearchIndex.matching(foods, text: query, includeCatalog: true)
             guard !Task.isCancelled else { return [] }
             // 「一个梨」这类一个字的食物名：先去掉已经找到的名称，剩下的话里还有才补在后面。
             var rest = NativeNutritionFood.searchKey(text)
@@ -3053,8 +3055,11 @@ private struct NativeNutritionVoice: View {
     }
 
     private var spokenGrams: Double? {
-        guard let range = voice.text.range(of: #"[0-9]+(?:\.[0-9]+)?\s*(?:克|g)"#, options: .regularExpression),
-              let number = nutritionValue(String(voice.text[range].dropLast())), (0.1...3000).contains(number) else { return nil }
+        let amounts = voice.text.precomposedStringWithCompatibilityMapping
+            .matches(of: #/([0-9]+(?:\.[0-9]+)?)\s*(公克|克|毫升|(?i:grams?|g|ml)(?!\p{Script=Latin}))/#)
+        // 说了几个份量时分不清属于哪种食物，留给本人填。
+        guard amounts.count == 1, let amount = amounts.first, !["毫升", "ml"].contains(amount.output.2.lowercased()),
+              let number = Double(amount.output.1), (0.1...3_000).contains(number) else { return nil }
         return number
     }
 }

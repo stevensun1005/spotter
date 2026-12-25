@@ -616,8 +616,11 @@ struct NativeCatalogIndex: Sendable {
     func results(query: String = "", area: String = "", type: String = "", equipment: String = "",
                  terms: Set<String> = [], any: Bool = false, gear: Set<String> = [], scope: NativeCatalogScope = .all,
                  favorites: Set<String> = [], frequent: Set<String> = [], personal: [NativeCatalogEntry] = [],
-                 byMuscle: Bool = false, loosened: Bool = false) -> NativeCatalogResults {
+                 byMuscle: Bool = false) -> NativeCatalogResults {
+        // 目录里写 push-up，几种拼法都能搜到。
         let phrase = catalogSearchKey(canonicalName(query))
+            .replacingOccurrences(of: #"\b(push|pull|chin|sit|step) ?ups?\b"#, with: "$1 up", options: .regularExpression)
+        let loose = looseParts(phrase)
         let words = phrase.split(separator: " ").map(String.init)
         let preferredFamily = metadata.preferredFamilies[phrase]
         let preferredMuscles = terms.map { term in metadata.groups.first { "group:" + $0.id == term }?.muscles ?? [term] }
@@ -629,8 +632,9 @@ struct NativeCatalogIndex: Sendable {
             }
         let modifiersPattern = #"杠铃|哑铃|壶铃|绳索|弹力带|自重|史密斯|器械|上斜|下斜|平板|跪姿|坐姿|站姿|单臂|单腿|负重|助力|后踢"#
         let modifiers = substrings(in: phrase, matching: modifiersPattern)
+        let modifierWords = modifiers.map { term in Self.sameWords.first { $0.words.contains(term) }?.words ?? [term] }
         let bench = benchSearch(phrase)
-        var scores: [String: Int] = [:]
+        var scores: [String: Double] = [:]
         let matching = (rows + customRows).filter { row in
             guard matchesArea(row, area) else { return false }
             if equipment.isEmpty, !gear.isEmpty, row.equipment != "body weight",
@@ -650,20 +654,18 @@ struct NativeCatalogIndex: Sendable {
             let related = ownText + " " + aliases.joined(separator: " ")
             let familyMatch = modifiers.allSatisfy { ownText.contains($0) } && words.allSatisfy { related.contains($0) }
             let benchMatch = bench.map { matchesBench(row, angle: $0.angle, gear: $0.gear) } ?? false
-            guard words.allSatisfy({ ownText.contains($0) }) || familyMatch || benchMatch else { return false }
+            guard words.allSatisfy({ ownText.contains($0) }) || familyMatch || benchMatch else {
+                // 换了顺序或说法的排在直接匹配后面，名称短的在前。
+                guard let loose, loose.allSatisfy({ part in
+                    part.words.contains { related.contains($0) } && !part.excluded.contains { row.normalizedName.contains($0) }
+                }), modifierWords.allSatisfy({ words in words.contains { ownText.contains($0) } }) else { return false }
+                scores[row.id] = Double(phrase.count) / Double(phrase.count + row.normalizedName.count)
+                return true
+            }
             let exact = row.normalizedName == phrase || row.normalizedEnglish == phrase
             let starts = row.normalizedName.hasPrefix(phrase) || row.normalizedEnglish.hasPrefix(phrase)
             scores[row.id] = exact ? 4 : (benchMatch || (familyMatch && aliases.contains(phrase)) ? 3 : (starts ? 2 : 1))
             return true
-        }
-
-        if matching.isEmpty, !phrase.isEmpty, !loosened {
-            let looser = Self.looserQuery(phrase)
-            if looser != phrase {
-                return results(query: looser, area: area, type: type, equipment: equipment, terms: terms, any: any, gear: gear,
-                               scope: scope, favorites: favorites, frequent: frequent, personal: personal,
-                               byMuscle: byMuscle, loosened: true)
-            }
         }
 
         let validTypes = Set(matching.map(\.type))
@@ -716,12 +718,25 @@ struct NativeCatalogIndex: Sendable {
                                     activeType: activeType, activeEquipment: activeEquipment)
     }
 
-    /// 目录里叫「绳索站姿交叉夹胸」，常见叫法是「绳索夹胸」。整句搜不到时，把器械和姿势拆成单独的词再搜。
-    private static func looserQuery(_ phrase: String) -> String {
-        catalogSearchKey(phrase.replacingOccurrences(of: "助力", with: "辅助").replacingOccurrences(of: "肩推", with: "推肩")
-            .replacingOccurrences(of: #"\b(push|pull|chin|sit) ?ups?\b"#, with: "$1 up", options: .regularExpression)
-            .replacingOccurrences(of: "(杠铃|哑铃|壶铃|绳索|龙门架|弹力带|自重|史密斯|器械|上斜|下斜|平板|跪姿|坐姿|站姿|俯身|单臂|单腿|负重|辅助)",
-                                  with: " $1 ", options: .regularExpression))
+    /// 健身房里的叫法和动作库里的写法，与网页 catalog-search.ts 的 sameWords 相同。
+    private static let sameWords: [(words: [String], excluded: [String])] = [
+        (["肩推", "推肩", "肩部推举", "肩上推举"], []), (["夹胸", "飞鸟"], ["反向", "后束"]), (["摇摆", "甩摆", "摆荡", "摆动"], []),
+        (["举腿", "抬腿"], []), (["登山跑", "登山者"], []), (["臀推", "髋推"], []), (["箭步蹲", "弓步蹲", "弓步"], []),
+        (["翻握", "反握"], []), (["单手", "单臂"], []), (["龙门架", "绳索"], []), (["助力", "辅助"], []),
+    ]
+
+    /// 「坐姿哑铃肩推」拆成坐姿、哑铃和肩推，每一部分都要对得上。
+    private func looseParts(_ phrase: String) -> [(words: [String], excluded: [String])]? {
+        let pattern = Self.sameWords.flatMap(\.words).joined(separator: "|")
+            + "|杠铃|哑铃|壶铃|弹力带|自重|史密斯|器械|上斜|下斜|平板|跪姿|坐姿|站姿|单腿|负重|后踢"
+        let known = substrings(in: phrase, matching: pattern)
+        let rest = phrase.replacingOccurrences(of: pattern, with: " ", options: .regularExpression).split(separator: " ").map(String.init)
+        guard !known.isEmpty, rest.allSatisfy({ $0.count > 1 }) else { return nil }
+        return (known + rest).map { part in
+            guard let same = Self.sameWords.first(where: { $0.words.contains(part) }) else { return (words: [part], excluded: []) }
+            // 搜「反向飞鸟」时不排除反向的动作。
+            return (words: same.words, excluded: same.excluded.contains { phrase.contains($0) } ? [] : same.excluded)
+        }
     }
 
     private func canonicalName(_ raw: String) -> String {

@@ -239,7 +239,7 @@ private let nativeFoodQueryPatterns: [(NSRegularExpression, name: Int, grams: In
 }()
 
 /// Splits "鸡胸肉 150g" or "150 克 米饭" into the food name and an optional gram amount.
-private func nativeFoodQuery(_ input: String) -> (name: String, grams: Double?) {
+func nativeFoodQuery(_ input: String) -> (name: String, grams: Double?) {
     let value = input.precomposedStringWithCompatibilityMapping.trimmingCharacters(in: .whitespacesAndNewlines)
     let range = NSRange(value.startIndex..., in: value)
     for (regex, nameGroup, gramsGroup) in nativeFoodQueryPatterns {
@@ -515,6 +515,7 @@ struct NativeMealLogger: View {
     private let suggestedMeal: NutritionShortcut
     private let recents: [NativeRecentServing]
     private let savedPersonal: [NativeNutritionFood]
+    private let portionsByFood: [String: [NativeFoodPortion]]
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.spotterAccent) private var accent
@@ -574,6 +575,7 @@ struct NativeMealLogger: View {
         self.suggestedMeal = suggestedMeal
         self.recents = payload.recentServings(for: suggestedMeal)
         let portionsByFood = payload.savedFoodPortions
+        self.portionsByFood = portionsByFood
         self.savedPersonal = payload.rows.compactMap { row in
             guard row.kind == "food", let id = row.id, let name = row.name, let facts = row.per100g else { return nil }
             var food = NativeNutritionFood(id: id, name: name, facts: facts)
@@ -1070,7 +1072,16 @@ struct NativeMealLogger: View {
         .spotterCard(radius: 16)
     }
 
+    /// 本人给食物库里的食物设过常用份量（在网页设置）时，用本人的份量代替食物库的份量。
+    private func withSavedPortions(_ food: NativeNutritionFood) -> NativeNutritionFood {
+        guard !food.isPersonal, let saved = portionsByFood[food.id] else { return food }
+        var food = food
+        food.portions = saved
+        return food
+    }
+
     private func card(_ food: NativeNutritionFood, grams: Double? = nil) -> some View {
+        let food = withSavedPortions(food)
         let count = basket.lazy.filter { $0.foodId == food.id }.reduce(0) { $0 + $1.selectedQuantity }
         return HStack(spacing: 12) {
             Button { sheet = .portion(food, grams) } label: {

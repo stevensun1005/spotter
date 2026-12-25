@@ -477,10 +477,19 @@ struct SecondaryMusclePanel: View {
         let byName: [String: [String: Int]]
         let guides: [String: [String: Int]]
 
+        /// 动作库里没有同名条目的常见动作，与网页内置的动作说明相同。
+        static let common: [String: [String: Int]] = [
+            "坐姿划船": ["upper-back": 100, "biceps": 40],
+            "高位下拉": ["upper-back": 100, "biceps": 40],
+            "哑铃肩推": ["front-delts": 100, "triceps": 40, "abs": 40],
+            "哑铃弯举": ["biceps": 100],
+            "罗马尼亚硬拉": ["hamstring": 100, "gluteal": 100, "upper-back": 40, "abs": 40]
+        ]
+
         func muscles(_ move: NativeJSON, name: String, personal: [String: [String: Int]]) -> [String: Int] {
             let key = SecondaryMusclePanel.nameKey(name)
             return personal[key] ?? guides[SecondaryMusclePanel.nameKey(move["sourceName"].string)] ?? guides[key]
-                ?? byID[move["catalogueId"].string] ?? byName[key] ?? [:]
+                ?? byID[move["catalogueId"].string] ?? byName[key] ?? Self.common[key] ?? [:]
         }
     }
     private struct MuscleCatalogue: Decodable {

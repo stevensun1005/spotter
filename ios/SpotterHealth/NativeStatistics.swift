@@ -830,7 +830,7 @@ struct NativeSpotterStats: View {
     }
 }
 
-func statNumber(_ value: Double) -> String { value.formatted(.number.precision(.fractionLength(0...1))) }
+func statNumber(_ value: Double) -> String { value.formatted(.number.precision(.fractionLength(0...1)).rounded(rule: .toNearestOrAwayFromZero)) }
 
 @ViewBuilder
 private func stepButton(_ name: String, symbol: String, compact: Bool = false, action: @escaping () -> Void) -> some View {
@@ -1083,8 +1083,9 @@ private struct SecondaryPerformance: View {
     }
 
     var body: some View {
-        let prior = compared.map(results)
-        let current = results(entries).values.sorted { $0.value > $1.value }
+        let linked = linkedIDs
+        let prior = compared.map { results($0, linked: linked) }
+        let current = results(entries, linked: linked).values.sorted { $0.value > $1.value }
         let gain = mostImproved(current, compared: prior)
         return VStack(alignment: .leading, spacing: 10) {
             Text("动作表现").font(.headline)
@@ -1144,7 +1145,18 @@ private struct SecondaryPerformance: View {
         return best
     }
 
-    private func results(_ records: [NativeWorkoutEntry]) -> [String: Result] {
+    /// 同一个动作有的记录带动作库编号，有的只有名称（例如粘贴的计划）。名称只对应一个编号时算同一个动作，与训练历史一致。
+    private var linkedIDs: [String: String] {
+        var ids = [String: Set<String>]()
+        for entry in entries + (compared ?? []) {
+            for move in entry.session?.plan.exercises ?? [] where !move["catalogueId"].string.isEmpty {
+                ids[NativeExerciseLabel(move, preservingNameQualifiers: true).name.lowercased(), default: []].insert(move["catalogueId"].string)
+            }
+        }
+        return ids.compactMapValues { $0.count == 1 ? $0.first : nil }
+    }
+
+    private func results(_ records: [NativeWorkoutEntry], linked: [String: String]) -> [String: Result] {
         var result = [String: Result]()
         for entry in records {
             guard let session = entry.session else { continue }
@@ -1155,7 +1167,7 @@ private struct SecondaryPerformance: View {
                 guard !label.warmup, !NativeExerciseHistory.recordsAssistance(move) else { continue }
                 let title = label.name
                 let identifier = move["catalogueId"].string
-                let key = identifier.isEmpty ? title.lowercased() : identifier
+                let key = identifier.isEmpty ? linked[title.lowercased()] ?? title.lowercased() : identifier
                 let factor = move["unit"].string == "lb" ? 0.45359237 : 1
                 for row in session.rows[index] where row["done"].bool && row["kind"].string != "warmup" && row["seconds"].number <= 0 {
                     for side in [row, row["right"]] {

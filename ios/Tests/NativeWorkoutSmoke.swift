@@ -541,6 +541,29 @@ struct NativeWorkoutSmoke {
         expect(heading.title == "胸部训练 60分钟（组间休息90秒）" && heading.raw["minutes"].number == 60, "A rest note in brackets keeps the heading")
         let titles = try ["深蹲日\n深蹲 5×5 100kg\n最后拉伸10分钟", "5×5 力量计划\n深蹲 5×5", "深蹲 5×5\n最后拉伸10分钟"].map { try pasted($0).title }
         expect(titles == ["深蹲日", "5×5 力量计划", "导入的力量训练"], "The heading above the first exercise is the title")
+        let dashed = try pasted("卧推 4×8 - 60kg\nSquat – 5 x 5 – 100kg\n深蹲 4×8-60kg\n划船 4×8-10 60kg")
+        expect(dashed.exercises.map { $0["name"].string } == ["卧推", "Squat", "深蹲", "划船"] && dashed.exercises.map { $0["weight"].number } == [60, 100, 60, 60] &&
+               dashed.exercises.map { $0["repsMax"].number } == [0, 0, 0, 10], "A weight after a dash is not the end of a repetition range")
+        let perHand = try pasted("哑铃卧推 4×10 每只20kg\n哑铃卧推 4×10 20kg一只\nDB press 4x10 20kg/hand\nDB press 4x10 20kg each\n哑铃卧推（每只20kg）4×10\n哑铃卧推 4×10 20kg/只\n杠铃深蹲 4×10 每侧重量20kg\n卧推 3×10/侧 16kg")
+        expect(perHand.exercises.map(NativeWorkoutSession.isPerSideLoad) == [true, true, true, true, true, false, true, false] &&
+               perHand.exercises[7]["cue"].string == "每侧分别做", "The load of one hand is recognised in every common spelling")
+        let english = try pasted("Overhead Press 3 sets of 10\nGoblet Squat: 3 sets x 12 reps @ 20kg rest 60s\nRow 3 sets of 8-12 reps, 90 sec rest\n卧推 60kg×10×4\n弓步蹲 3×每侧10次")
+        expect(english.exercises.map { $0["sets"].number } == [3, 3, 3, 4, 3] && english.exercises.map { $0["reps"].number } == [10, 12, 8, 10, 10] &&
+               english.exercises.map { $0["restSeconds"].number } == [0, 60, 90, 0, 0] && english.exercises[3]["weight"].number == 60, "English sets and a weight-first line are read")
+        let table = "腿日\n深蹲 5×5 100kg\n| 组别 | 动作 | 组数 | 次数 | 重量(kg) | 休息 | RPE |\n|---|:--:|---|---|---|---|---|\n| A1 | **腿举** | 3 | 8–12 | 80 | 90 | 8 |\n| A2 | 腿弯举 | 3组 | 15次 | | 2分钟 | |\n| | 平板支撑 | 3 | 60秒 | - | 60s | |\n| | 引体向上 | 4 | 力竭 | | | |"
+        let tabled = try pasted(table)
+        expect(tabled.title == "腿日" && tabled.exercises.map { $0["name"].string } == ["深蹲", "A1 腿举", "A2 腿弯举", "平板支撑"] &&
+               tabled.exercises.map { $0["weight"].number } == [100, 80, 0, 0] && tabled.exercises.map { $0["restSeconds"].number } == [0, 90, 120, 60] &&
+               tabled.exercises[1]["repsMax"].number == 12 && tabled.exercises[1]["targetRpe"].number == 8 && tabled.exercises[3]["seconds"].number == 60 &&
+               NativePlanImport.unreadLines(table) == ["引体向上 4组×力竭"], "A Markdown table is read by its header")
+        let sharedColumn = try pasted("| 动作 | 组数×次数 | 重量(kg) |\n|---|---|---|\n| 卧推 | 4×8 | 60 |")
+        expect(sharedColumn.exercises[0]["weight"].number == 60, "Sets and repetitions may share a column")
+        let days = "Day 1 Push\nA1. Bench 4x8\n热身 10分钟\nDay 2 Pull\nb2) Row 4x10"
+        let twoDays = try pasted(days)
+        expect(twoDays.exercises.map { $0["name"].string } == ["A1 Bench", "B2 Row"] && NativePlanImport.unreadLines(days) == ["热身 10分钟", "Day 2 Pull"],
+               "A warm-up without sets and a second day are listed")
+        let warmedUp = try pasted("热身 10分钟\n卧推 4×8")
+        expect(warmedUp.title == "导入的力量训练", "A warm-up is not the title")
         let videos = try NativePlanImport.parse("https://b23.tv/test\nhttps://b23.tv/test", today: "2026-11-24")
         expect(videos.count == 1 && videos[0]["exercises"].array.isEmpty, "A unique video creates an exercise-free plan")
         let json = String(decoding: try JSONEncoder().encode(training.raw), as: UTF8.self)
@@ -568,7 +591,7 @@ struct NativeWorkoutSmoke {
             NativeWorkoutSession.isPerSideLoad(.object(["name": .string(name), "cue": .string(cue)]))
         }
         expect(perSide("哑铃卧推（每手）") && perSide("单臂哑铃划船") && perSide("哑铃卧推", "每手 20 kg") &&
-               !perSide("哑铃划船", "单臂支撑，背部放平") && !perSide("哑铃卧推", "两侧总重"), "A supporting arm in the cue is not a per-side load")
+               perSide("A1 哑铃推举（单臂）") && !perSide("A1 哑铃推举 · 单臂扶稳") && !perSide("哑铃划船", "单臂支撑，背部放平") && !perSide("哑铃卧推", "两侧总重"), "A supporting arm in the cue is not a per-side load")
         if CommandLine.arguments.contains("--contract-fixture") {
             struct Upload: Encodable { let action = "log"; let expectedOwner = "synthetic-owner"; let id: String; let data: NativeJSON }
             let data = try JSONEncoder().encode(Upload(id: id, data: result.raw))
@@ -701,6 +724,10 @@ struct NativeWorkoutSmoke {
                                                                 "library": library, "heart": heart] as [String: Any])
         let small = try NativeBackupFile(whole)
         precondition(small.parts == [whole] && small.training == 40 && small.library == 10 && small.heart == 5, "A small backup is sent as it is")
+
+        let many = (0..<1_200).map { ["kind": "food", "id": "m\($0)", "name": String(repeating: "燕麦", count: 60)] as [String: Any] }
+        let large = try NativeBackupFile(try JSONSerialization.data(withJSONObject: ["format": "spotter-backup", "version": 1, "training": [[String: Any]](), "library": many, "heart": [[String: Any]]()] as [String: Any]))
+        precondition(large.parts.count > 3 && large.parts.allSatisfy { $0.count < 101_000 }, "A large backup is sent in parts of about 100 KB")
 
         let split = try NativeBackupFile(whole, partLimit: 1_000)
         var seen: [String: [String]] = [:]

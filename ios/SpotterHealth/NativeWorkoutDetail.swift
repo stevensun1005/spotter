@@ -174,7 +174,7 @@ struct NativeWorkoutDetailView: View {
                 layout {
                     summary("分钟", value: current.durationMinutes.formatted())
                     summary("完成组数", value: session.completedSets.formatted())
-                    summary("容量 kg", value: session.volumeKg.formatted(.number.precision(.fractionLength(0...1))))
+                    summary("容量 kg", value: session.volumeKg.formatted(.number.precision(.fractionLength(0...1)).rounded(rule: .toNearestOrAwayFromZero)))
                 }
             }
         }.padding(14).frame(maxWidth: .infinity, alignment: .leading).spotterCard()

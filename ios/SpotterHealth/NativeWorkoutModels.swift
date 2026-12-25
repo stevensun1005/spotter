@@ -165,7 +165,8 @@ struct NativeExerciseTempo {
     }
 }
 
-/// A Spotter JSON backup picked for restoring. The server takes 8 MB in one request, so a larger file is sent in parts.
+/// A Spotter JSON backup picked for restoring. The server checks every field of a request, so a file above about 100 KB
+/// is sent in small parts, as on the web.
 struct NativeBackupFile {
     static let sizeLimit = 50_000_000
     let parts: [Data]
@@ -173,7 +174,7 @@ struct NativeBackupFile {
     let library: Int
     let heart: Int
 
-    init(_ data: Data, partLimit: Int = 2_000_000) throws {
+    init(_ data: Data, partLimit: Int = 100_000) throws {
         guard let file = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               file["format"] as? String == "spotter-backup", file["version"] as? Int == 1,
               let training = file["training"] as? [[String: Any]], let library = file["library"] as? [[String: Any]],
@@ -373,11 +374,25 @@ enum NativePlanImport {
     static func unreadLines(_ input: String) -> [String] {
         let raw = cleaned(input)
         guard let first = raw.first, first != "[", first != "{" else { return [] }
-        return textLines(raw).filter {
-            !$0.contains("https://") && $0.rangeOfCharacter(from: .decimalDigits) != nil
-                && $0.range(of: #"组|次|[×xX*]\s*(?:\d|[做练至到]*力竭|max|amrap|failure)|\d\s*(?:kg|lbs?|公斤|千克|磅|秒|sets?|reps?)"#, options: [.regularExpression, .caseInsensitive]) != nil
-                && (prescribed($0).map(isPartlyRead) ?? true)
-        }
+        let lines = textLines(raw)
+        let firstMove = lines.firstIndex { prescribed($0) != nil }
+        return lines.enumerated().filter { index, line in
+            guard !line.contains("https://") else { return false }
+            if let fields = prescribed(line) { return isPartlyRead(fields) }
+            // 「跑步机 20分钟」没有组数，没进计划。第一个动作后面的「周三 拉」说明原文分了几天，这里合成了一堂。
+            if isTimedPart(line) || (firstMove.map { index > $0 } ?? false) && isDayHeading(line) { return true }
+            return line.rangeOfCharacter(from: .decimalDigits) != nil
+                && line.range(of: #"组|次|[×xX*]\s*(?:\d|[做练至到]*力竭|max|amrap|failure)|\d\s*(?:kg|lbs?|公斤|千克|磅|秒|sets?|reps?)"#, options: [.regularExpression, .caseInsensitive]) != nil
+        }.map(\.element)
+    }
+
+    private static func isTimedPart(_ line: String) -> Bool {
+        line.range(of: #"^(?:热身|拉伸|有氧|跑步|慢跑|快走|爬坡|单车|椭圆机|划船机|warm|cool|stretch|cardio|treadmill|run)[^\d,，。；;]{0,12}\d+\s*(?:分|min|秒|s\b|sec|km|公里|米)"#,
+                   options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
+    private static func isDayHeading(_ line: String) -> Bool {
+        line.range(of: #"^(?:(?:周|星期|礼拜)[一二三四五六日天](?!次)|day\s*\d|第\s*[一二三四五六七\d]\s*[天日])"#, options: [.regularExpression, .caseInsensitive]) != nil
     }
 
     private static func textLines(_ raw: String) -> [String] {
@@ -387,20 +402,60 @@ enum NativePlanImport {
             if code == 0xFF0E { return "." }
             return (0xFF10...0xFF19).contains(code) ? Character(UnicodeScalar(UInt8(code - 0xFEE0))) : character
         })
-        return plain.components(separatedBy: .newlines).map {
+        let lines = plain.components(separatedBy: .newlines).map {
             // 行首的「1.」是编号，「12.5kg」是重量。
             $0.replacingOccurrences(of: #"^[\s#*>•-]+|^\d+[.)、](?!(?:5|25|75)\s*(?:kg|lbs?|公斤|千克|磅))\s*"#, with: "", options: [.regularExpression, .caseInsensitive])
                 .replacingOccurrences(of: "**", with: "")
-                .trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "|")))
+                // 表格每行两头的竖线。空着的第一格要留下，后面几格才对得上表头。
+                .replacingOccurrences(of: #"^\s*\|?\s*|\s*\|?\s*$"#, with: "", options: .regularExpression)
         }.filter { !$0.isEmpty }
+        return tableRows(lines)
+    }
+
+    /// AI 常把计划写成 Markdown 表格。按表头把每一行换成「动作 组×次 其余」，表头和分隔线不留下。
+    private static func tableRows(_ lines: [String]) -> [String] {
+        var header: [String]?
+        return lines.compactMap { line in
+            guard line.contains("|") else { header = nil; return line }
+            let cells = line.components(separatedBy: "|").map { $0.trimmingCharacters(in: .whitespaces) }
+            if line.rangeOfCharacter(from: .decimalDigits) == nil {
+                if line.rangeOfCharacter(from: .letters) != nil { header = cells }
+                return nil
+            }
+            guard let titles = header else { return line }
+            func column(_ pattern: String) -> Int? {
+                titles.firstIndex { $0.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil }
+            }
+            guard let name = column("动作|名称|项目|练习|exercise|movement|lift"), let sets = column("组数|^组$|^sets?$"),
+                  let reps = column("次|^reps?$"), max(name, sets, reps) < cells.count else { return line }
+            let rest = column("休息|间歇|^rest"), load = column("重量|负重|weight|load"), effort = column("^rpe$")
+            let others = cells.indices.filter { $0 > name && $0 != sets && $0 != reps && !cells[$0].isEmpty }.map { index -> String in
+                let cell = cells[index]
+                let bare = cell.range(of: #"^\d+(?:\.\d+)?$"#, options: .regularExpression) != nil
+                if index == rest { return "休息" + cell + (bare ? "秒" : "") }
+                if index == effort { return cell.first?.isNumber == true ? "RPE " + cell : cell }
+                guard index == load, bare else { return cell }
+                return cell + (captures("lb|磅|kg|公斤|千克", in: titles[index]).first?[0] ?? "")
+            }
+            // 「组数×次数」写在同一列时，这一格已经是「4×8」。
+            let amount = sets == reps ? cells[sets] : cells[sets].replacingOccurrences(of: "组", with: "") + "组×" + cells[reps]
+            // 「组别」一列写着 A1、A2 时放回动作名前面，用来分组。
+            let slot = cells.first { $0.range(of: "^[A-Ha-h][0-9]$", options: .regularExpression) != nil }.map { [$0.uppercased()] } ?? []
+            return (slot + [cells[name], amount] + others.filter { $0.uppercased() != slot.first }).joined(separator: " ")
+        }
     }
 
     /// 「卧推4×8 60kg」「深蹲 100公斤，5组×5次」。次数后面跟着重量单位或小数点时不算次数。
-    private static let prescription = #"^(.+?)\s*(?:[：:|，,]\s*|\s+|(?<=[\p{Han})）])(?<!第)(?=\d))(\d{1,2})\s*(?:组\s*[×xX*，,、/]?\s*(?:每组|每[侧边])?\s*|[×xX*]\s*)(\d{1,3})(?!\d|\.\d|\s*(?:kg|lbs?|公斤|千克|磅))(?:\s*[-–~～至]\s*(\d{1,3}))?\s*(分钟|分(?![两左右腿组开别次段])|mins?\b|minutes?\b|秒钟?|s\b|secs?\b|seconds?\b|次)?(.*)$"#
+    private static let prescription = #"^(.+?)\s*(?:[：:|，,]\s*|\s+|(?<=[\p{Han})）])(?<!第)(?=\d))(\d{1,2})\s*(?:组\s*[×xX*，,、/]?\s*|[×xX*|]\s*)(?:每组\s*)?(?:(?:(?:左右)?每[侧边腿]|左右各)\s*)?(\d{1,3})(?!\d|\.\d|\s*(?:kg|lbs?|公斤|千克|磅))(?:\s*[-–~～至]\s*(\d{1,3})(?!\d|\.\d|\s*(?:kg|lbs?|公斤|千克|磅)))?\s*(分钟|分(?![两左右腿组开别次段])|mins?\b|minutes?\b|秒钟?|s\b|secs?\b|seconds?\b|次)?(.*)$"#
 
     /// 组数超过 30 的多半是「60×8×4」这种重量在前的写法，按没识别处理。
     private static func prescribed(_ line: String) -> [String]? {
-        let plain = wholeSeconds(line)
+        // 「3 sets of 10」和「60kg×10×4」（重量 × 次数 × 组数）先换成「3组10」「4组×10次 60kg」。
+        let plain = [(#"(\d)\s*sets?\b(?:\s+of\b)?"#, "$1组"), (#"(\d)\s*reps?\b"#, "$1次"),
+                     (#"(\d+(?:\.\d+)?\s*(?:kg|lbs?|公斤|千克|磅))\s*[×xX*]\s*(\d{1,3})\s*次?\s*[×xX*]\s*(\d{1,2})(?!\d)\s*组?"#, " $3组×$2次 $1 ")]
+            .reduce(wholeSeconds(line)) {
+                $0.replacingOccurrences(of: $1.0, with: $1.1, options: [.regularExpression, .caseInsensitive])
+            }
         // 「卧推 每组8次 4组」「平板支撑 90秒×3组」：次数写在组数前面。
         let reordered = plain.replacingOccurrences(of: #"(?:每组\s*)?(?:(?:(?:左右)?每[侧边腿]|左右各|单[侧边])\s*)?(?<![\d×xX*.])(\d{1,3}(?:\s*[-–~～至]\s*\d{1,3})?)\s*(次|秒|分钟(?=\s*[×xX*]))\s*[×xX*，,、]?\s*(\d{1,2})\s*组(?!间)"#,
                                                    with: " $3组×$1$2", options: .regularExpression)
@@ -437,7 +492,7 @@ enum NativePlanImport {
 
     private static func textPlans(_ raw: String, today: String) -> [NativeJSON] {
         let lines = textLines(raw)
-        let separators = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "|：:,，@"))
+        let separators = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "|：:,，@-–—"))
         var others: [String] = []
         let moves = lines.compactMap { line -> NativeJSON? in
             guard let fields = prescribed(line) else { others.append(line); return nil }
@@ -468,6 +523,8 @@ enum NativePlanImport {
                 weight = [inside[0], inside[3], inside[4]]
                 detail += " " + inside[2] + inside[5]
             }
+            // 「A1. 划船」「b2）飞鸟」和「A1 划船」一样，编号用来分组。
+            if let slot = captures(#"^([A-H]\d)[.、)：:]\s*(\S.*)$"#, in: name).first { name = slot[1].uppercased() + " " + slot[2] }
             let unit = weight?[2].lowercased() ?? NativePreferenceKey.newMoveUnit
             var move = NativePreferenceKey.newMove(name: name, sets: Int(fields[2]) ?? 0,
                                                     reps: timed ? 0 : Int(fields[3]) ?? 0,
@@ -475,14 +532,15 @@ enum NativePlanImport {
             move["weight"] = .number(weight.flatMap { Double($0[1].replacingOccurrences(of: ",", with: ".")) } ?? 0)
             if timed { move["seconds"] = .number((Double(fields[3]) ?? 0) * (minutesPerSet ? 60 : 1)) }
             if !timed, let maximum = Double(fields[4]), maximum >= (Double(fields[3]) ?? 0) { move["repsMax"] = .number(maximum) }
-            if let rest = captures(#"(?:休息|间歇|歇|rest)\s*[:：]?\s*(\d{1,3})(?:\s*[-–~～至]\s*\d{1,3})?\s*(秒|s\b|分|min)"#, in: fields[6]).first {
+            if let rest = captures(#"(?:休息|间歇|歇|rest)\s*[:：]?\s*(\d{1,3})(?:\s*[-–~～至]\s*\d{1,3})?\s*(秒|s(?:ec(?:ond)?s?)?\b|分|min)"#, in: fields[6]).first
+                ?? captures(#"(\d{1,3})(?:\s*[-–~～至]\s*\d{1,3})?\s*(秒|s|分|min)(?:钟|ec(?:ond)?s?|s|utes?)?\s*的?(?:组间)?(?:休息|间歇|rest)"#, in: fields[6]).first {
                 let inMinutes = rest[2] == "分" || rest[2].lowercased() == "min"
                 move["restSeconds"] = .number(min(600, (Double(rest[1]) ?? 0) * (inMinutes ? 60 : 1)))
             }
             // 「每手 20kg」决定训练量怎么算，留在备注里。「每侧 10 次」说的是次数，不算。
-            if let side = captures("每手|单手|每侧(?:重量|配重|负重)|[/／]手", in: detail).first {
+            if let side = captures(#"每手|单手|每侧(?:重量|配重|负重)|[/／]\s*(?:每?只?手|hand)|(?:kg|lbs?|公斤|千克|磅)\s*(?:每只|一只|each\b|per hand)|每只\s*(?:\d|$)"#, in: detail).first {
                 move["cue"] = .string(side[0].hasPrefix("每侧") ? "每侧重量" : "每手")
-            } else if line.range(of: #"(?:每[侧边腿]|左右各|单[侧边](?=\s*\d)|(?<!kg|lb|bs|公斤|千克|磅)[/／][侧边])(?![平支卧桥蹲弓举拉绳压推向]|\s*(?:各|加|挂|配)?\s*\d+(?:\.\d+)?\s*(?:kg|lbs?|公斤|千克|磅))"#,
+            } else if line.range(of: #"\d\s*(?:次|reps?)?\s*[/／]\s*(?:[单每]?[侧边腿]|side|leg)(?!\p{Han}|[a-z])|(?:每[侧边腿]|左右各|单[侧边](?=\s*\d)|(?<!kg|lb|bs|公斤|千克|磅)[/／][侧边])(?![平支卧桥蹲弓举拉绳压推向]|\s*(?:各|加|挂|配)?\s*\d+(?:\.\d+)?\s*(?:kg|lbs?|公斤|千克|磅))"#,
                                  options: [.regularExpression, .caseInsensitive]) != nil {
                 // 「每侧 40kg」说的是配重片，「前平举/侧平举」是两个动作，都不是分侧做。
                 move["cue"] = .string("每侧分别做")
@@ -500,7 +558,7 @@ enum NativePlanImport {
         let title = headings.first { line in
             // 「推日（组间休息90秒）」「推日 5个动作 共18组」是标题，「每个动作组间休息90秒」不是。
             let lead = line.components(separatedBy: clauseMarks).first { !$0.isEmpty } ?? line
-            return !line.contains("https://") && !line.contains("|") && lead.range(of: "组间|休息", options: .regularExpression) == nil &&
+            return !line.contains("https://") && !line.contains("|") && !isTimedPart(line) && lead.range(of: "组间|休息", options: .regularExpression) == nil &&
                 line.range(of: #"(?<![共\d]|共\s)\d+\s*(?:组|kg|lbs?|公斤|千克|磅|[×xX*]\s*(?:[做练至到]*力竭|max|amrap|failure))"#, options: [.regularExpression, .caseInsensitive]) == nil
         }.map { $0.limited(toUTF16: 100) }
         // 只看动作以外的文字，「平板支撑 3×1 分钟」不是整场时长。写明「总时长」的优先，休息、热身和拉伸的分钟数不算。
@@ -770,7 +828,7 @@ struct NativeWorkoutSession: Equatable, Sendable {
         if description.range(of: "每手|单手|每侧(?:重量|配重|负重)", options: .regularExpression) != nil { return true }
         let oneArm = #"单臂|双(?:绳索|滑轮).*推胸|\b(?:single|one)[ -]arm\b"#
         guard move["name"].string.range(of: oneArm, options: [.regularExpression, .caseInsensitive]) != nil else { return false }
-        return NativeExerciseLabel(move).name.range(of: oneArm, options: [.regularExpression, .caseInsensitive]) != nil
+        return NativeExerciseLabel(move, preservingNameQualifiers: true).name.range(of: oneArm, options: [.regularExpression, .caseInsensitive]) != nil
     }
     static func setVolumeKg(_ line: NativeJSON, move: NativeJSON, perSide: Bool) -> Double {
         // 改成计时的组可能还留着原来的次数，页面只显示秒数，容量也不算它。
@@ -1326,7 +1384,7 @@ struct NativeExerciseHistory: Sendable {
         }
 
         func estimatedMaxKg(_ row: NativeJSON, formula: String) -> Double? {
-            guard strength, !isTimed, !warmup, row["done"].bool, row["kind"].string.isEmpty,
+            guard !isTimed, !warmup, row["done"].bool, row["kind"].string.isEmpty,
                   row["seconds"].number <= 0 else { return nil }
             let factor = unit == "lb" ? 0.45359237 : 1
             return [row, row["right"]].compactMap { side -> Double? in
@@ -1651,7 +1709,7 @@ struct NativeWorkoutShareSummary {
         let duration = Tile(label: "分钟 · 时长", value: String(minutes))
         tiles = isCardio
             ? [duration] + Self.cardioReadings(single?.raw["cardio"] ?? .null).prefix(2).map { Tile(label: $0.unit + " · " + $0.name, value: Self.number($0.value)) }
-            : [duration, Tile(label: "组 · 已完成", value: String(sets)), Tile(label: "kg · 容量", value: Self.number(volume))]
+            : [duration, Tile(label: "组 · 已完成", value: String(sets)), Tile(label: "kg · 容量", value: Self.number(volume.rounded()))]
         workouts = logs.map { log in
             var moves: [Move] = []
             if let session = log.session {
@@ -1788,7 +1846,7 @@ struct NativeProteinRecipeEditor: Identifiable, Equatable {
     }
 
     func product() throws -> NativeJSON {
-        guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, name.count <= 100,
+        guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, name.utf16.count <= 100,
               let grams = Self.number(scoop), (0.1...250).contains(grams), let ml = Self.number(cup), (1...2000).contains(ml) else {
             throw NativeProteinRecipeProblem.fields
         }
@@ -1802,7 +1860,7 @@ struct NativeProteinRecipeEditor: Identifiable, Equatable {
         if estimated { result["powderEstimated"] = .bool(true) } else { result.removeValue(forKey: "powderEstimated") }
         if scoopEstimated { result["scoopEstimated"] = .bool(true) } else { result.removeValue(forKey: "scoopEstimated") }
         if usesMixer {
-            guard !mixerName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, mixerName.count <= 60 else { throw NativeProteinRecipeProblem.fields }
+            guard !mixerName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, mixerName.utf16.count <= 60 else { throw NativeProteinRecipeProblem.fields }
             var mixer = original["mixer"].object
             mixer["name"] = .string(mixerName.trimmingCharacters(in: .whitespacesAndNewlines)); mixer["per100ml"] = try nutrition(liquid, multiplier: 1)
             result["mixer"] = .object(mixer)

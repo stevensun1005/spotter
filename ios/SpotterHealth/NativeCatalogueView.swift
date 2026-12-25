@@ -599,7 +599,7 @@ struct NativeCatalogueBrowser: View {
     private func newSearchName(in index: NativeCatalogIndex) -> String? {
         let name = index.exerciseName(filters.query).trimmingCharacters(in: .whitespacesAndNewlines)
         let key = index.nameKey(name)
-        guard !key.isEmpty, name.count <= 100, !index.knows(name),
+        guard !key.isEmpty, name.utf16.count <= 100, !index.knows(name),
               !request.names.contains(where: { index.nameKey($0) == key }),
               !store.catalogueProfiles.contains(where: { index.nameKey($0["name"].string) == key }) else { return nil }
         return name
@@ -1030,7 +1030,7 @@ private struct NativeCatalogueCustomEditor: View {
 
     private var normalizedName: String { index.exerciseName(name).trimmingCharacters(in: .whitespacesAndNewlines) }
     private var validName: Bool {
-        normalizedName.count <= 100 && !index.nameKey(normalizedName).isEmpty
+        normalizedName.utf16.count <= 100 && !index.nameKey(normalizedName).isEmpty
     }
 
     private var duplicate: Bool {
@@ -2069,7 +2069,7 @@ private struct NativeExerciseLogDetail: View {
     private func inUnit(_ kg: Double) -> Double { NativeExerciseHistory.convert(kg, from: "kg", to: unit) }
 
     private func quantity(_ amount: Double) -> String {
-        amount.formatted(.number.precision(.fractionLength(0...1)))
+        amount.formatted(.number.precision(.fractionLength(0...1)).rounded(rule: .toNearestOrAwayFromZero))
     }
 
     private func loadLabel(_ kg: Double) -> String { quantity(inUnit(kg)) + " " + unit }

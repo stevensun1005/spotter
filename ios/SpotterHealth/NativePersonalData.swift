@@ -455,7 +455,7 @@ struct NativeBodyData: View {
     }
 
     private func format(_ value: Double, _ unit: String) -> String {
-        let digits = value.formatted(.number.grouping(.never).precision(.fractionLength(0...2)))
+        let digits = value.formatted(.number.grouping(.never).precision(.fractionLength(0...2)).rounded(rule: .toNearestOrAwayFromZero))
         return unit.isEmpty ? digits : digits + " " + unit
     }
 
@@ -710,7 +710,7 @@ private struct NativeAppleBodyTrends: View {
     }
 
     private func amount(_ value: Double) -> String {
-        value.formatted(.number.grouping(.never).precision(.fractionLength(0...1)))
+        value.formatted(.number.grouping(.never).precision(.fractionLength(0...1)).rounded(rule: .toNearestOrAwayFromZero))
     }
 
     private func insight(for comparisons: [Comparison]) -> String {

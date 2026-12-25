@@ -686,6 +686,11 @@ struct NativePlanEditorPanel: View {
             draft.plan["title"] = .string("未命名" + kindName)
         }
         draft.plan["video"] = .string(NativePlanImport.videoLink(in: draft.plan["video"].string))
+        if let blank = moves.firstIndex(where: { $0["name"].string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
+            openedMove = blank
+            error = "请填写第 \(blank + 1) 个动作的名称，或删除这个动作。"
+            return
+        }
         if let reviewed {
             do { try NativePlanImport.validate(draft.plan); reviewed(draft); dismiss() }
             catch { self.error = error.localizedDescription }

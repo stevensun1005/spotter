@@ -147,7 +147,7 @@ struct NativeBodyTrendShareView<TrendChart: View>: View {
     }
 
     private func measurementValue(_ value: Double?, color: Color) -> some View {
-        Text(value?.formatted(.number.precision(.fractionLength(0...1))) ?? "—")
+        Text(value?.formatted(.number.precision(.fractionLength(0...1)).rounded(rule: .toNearestOrAwayFromZero)) ?? "—")
             .font(.system(size: 31, weight: .heavy))
             .monospacedDigit()
             .foregroundStyle(color)

@@ -199,7 +199,7 @@ struct NativeProteinView: View {
     private static func servingText(_ product: NativeJSON) -> String {
         let powder = product["powder"], mixer = product["mixer"]["per100ml"]
         let grams = product["scoopGrams"].number, ml = product["cupMl"].number
-        let value: (String) -> String = { key in ((powder[key].number * grams + mixer[key].number * ml) / 100).formatted(.number.precision(.fractionLength(0...1))) }
+        let value: (String) -> String = { key in ((powder[key].number * grams + mixer[key].number * ml) / 100).formatted(.number.precision(.fractionLength(0...1)).rounded(rule: .toNearestOrAwayFromZero)) }
         return "每杯 \(value("calories")) 千卡 · 蛋白质 \(value("protein")) g · 碳水 \(value("carbs")) g · 脂肪 \(value("fat")) g"
     }
 }

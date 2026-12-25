@@ -75,6 +75,7 @@ struct NativeProductHelpSmoke {
         }
         // 例句与 cloudflare/tests/product-help.test.mjs 相同：提到了 App 里的东西，问的是训练、饮食和身体。
         for question in [
+            "停练两周后怎么重新开始训练", "碳循环高碳日怎么吃", "胸背训练计划怎么轮换", "哪里有低卡早餐",
             "哪里都行，没有器械", "在家练，器械就一对哑铃，练哪里都行", "按我的训练计划，明天练哪里？", "今天该练哪里？看看我的训练计划",
             "这个训练计划哪里可以改进", "训练计划哪里有问题", "体重一直不掉问题出在哪", "体重卡在哪里", "有氧和力量的区别在哪", "超级组好在哪里",
             "怎么看待体重波动？", "体重怎么看才准", "午餐怎么样？", "我的训练计划怎么样", "蛋白粉怎么喝", "划船机怎么用", "怎么用哑铃练胸",
@@ -86,7 +87,7 @@ struct NativeProductHelpSmoke {
         }
         for (question, step) in [
             ("怎么加计划", "新建计划"), ("怎么把这个计划删了", "删除计划"), ("官方模板在哪？我找不到", "功能模块"), ("哪里有官方模板", "功能模块"),
-            ("在哪里修改昵称", "昵称"), ("怎么扫条码", "条码"), ("训练心得怎么写", "心得"), ("头像怎么换", "保存头像"), ("怎么恢复备份", "备份"),
+            ("在哪里修改昵称", "昵称"), ("怎么轮换超级组", "第 1 组"), ("超级组怎么轮换动作", "第 1 组"), ("怎么扫条码", "条码"), ("训练心得怎么写", "心得"), ("头像怎么换", "保存头像"), ("怎么恢复备份", "备份"),
             ("怎么约下次训练", "约"), ("怎么删好友", "删除好友"),
         ] {
             precondition(help.reply(to: question)?.contains(step) == true, "Expected steps for \(question)")
@@ -170,6 +171,7 @@ struct NativeProductHelpSmoke {
         for (note, answering) in [
             ("今天练腿，午餐吃了一碗牛肉面，帮我记一下", false), ("午餐吃了一碗牛肉面，帮我记一下", true),
             ("吃了两个鸡蛋", true), ("中午吃了一碗牛肉面", true), ("记录晚饭：米饭和鱼", true),
+            ("今天中午吃了牛肉面", true), ("今天吃了两个包子", true), ("昨晚吃了烧烤", true), ("早餐是两个鸡蛋", true),
             ("午餐吃了牛肉面，之后喝了杯咖啡", true), ("吃了饭团", true), ("晚饭吃了饭和排骨", true),
             ("刚吃了早饭，两个包子一杯豆浆", true), ("吃了晚饭 牛肉面一碗", true), ("刚吃了早饭，包子两个，豆浆一杯", true),
         ] {
@@ -178,6 +180,7 @@ struct NativeProductHelpSmoke {
         for note in ["帮我排一个增肌计划，记得避开晚饭时间", "给我排一个减脂计划，我晚饭吃得少", "晚饭吃了很多，帮我排个减脂计划",
                      "三天，吃完晚饭之后", "晚饭吃完再练，每周三天", "不要给我写饮食计划，帮我制定下周的训练计划", "三天，家里有哑铃",
                      "吃了晚饭再去健身房", "晚上吃了饭才有时间", "刚吃了饭，一小时后可以",
+                     "今天吃了什么", "午餐吃了多少合适", "晚饭是练完再吃", "一周三天，早餐是固定时间", "晚餐是七点", "午餐是12点", "早餐是在公司吃",
                      "刚吃了饭，两个半小时后可以", "吃了晚饭，可以做五个动作", "吃了饭，有两只哑铃"] {
             precondition(!NativeCoachPlanRequest.reportsMeal(note, answeringPlan: !NativeCoachPlanRequest.matches(note)), "Expected a plan message for \(note)")
         }
@@ -204,6 +207,39 @@ struct NativeProductHelpSmoke {
         }
         for note in ["周五练腿", "明天练什么", "今天的计划", "昨晚没睡好", "今天练后很累", "每周三天"] {
             precondition(!NativeCoachDrinkRequest.addsDetail(note), "Expected a new topic for \(note)")
+        }
+        // 例句与网页的 tests/weight-dialogue.test.mjs 相同，另加 App 里常见的说法。
+        typealias Weight = NativeCoachWeight
+        let asked = Weight.Pending(assumeKg: true)
+        for (note, pending, kg, offset) in [
+            ("80.5", asked, 80.5, nil), ("８０．５ｋｇ", asked, 80.5, nil), ("180磅", asked, 81.65, nil), ("150斤", asked, 75, nil), ("80.5kg。", asked, 80.5, nil),
+            ("177 lbs", asked, 80.29, nil), ("80.5千克", asked, 80.5, nil), ("80,5 kg", asked, 80.5, nil), ("昨天 80", asked, 80, -1), ("我刚称了80kg", asked, 80, nil),
+            ("帮我把今天的体重记录为 80.5 公斤", nil, 80.5, 0), ("Please log my weight of 180 pounds", nil, 81.65, nil), ("record today's weight 170 lb", nil, 77.11, 0),
+            ("记体重80kg，比昨天轻了", nil, 80, nil), ("记录体重 80kg，跟上周一样", nil, 80, nil), ("记体重80kg，比上次轻", nil, 80, nil),
+            ("记昨天的体重80kg", nil, 80, -1), ("记大前天的体重80kg", nil, 80, -3), ("记3天前的体重80kg", nil, 80, -3), ("记十二天前的体重80kg", nil, 80, -12),
+            ("记录体重161斤", nil, 80.5, nil), ("记录体重 80kg 昨天", nil, 80, -1), ("记录昨天体重 80kg", nil, 80, -1), ("今天体重80kg，帮我记一下", nil, 80, 0),
+            ("体重80kg，记一下", nil, 80, nil), ("帮我记录一下体重 80kg", nil, 80, nil), ("记录体重 80.5", nil, 80.5, nil), ("记今天的体重：80", nil, 80, 0),
+        ] as [(String, Weight.Pending?, Double, Int?)] {
+            precondition(Weight.read(note, pending: pending) == .record(kg: kg, date: nil, dayOffset: offset), "Expected \(kg) kg for \(note), got \(Weight.read(note, pending: pending))")
+        }
+        precondition(Weight.read("80.5kg", pending: Weight.Pending(dayOffset: -1)) == .record(kg: 80.5, date: nil, dayOffset: -1), "The day said earlier is kept")
+        precondition(Weight.read("记一下 2026-11-23 体重 80.5kg") == .record(kg: 80.5, date: "2026-11-23", dayOffset: nil))
+        precondition(Weight.read("2026-11-23 80.5kg", pending: Weight.Pending(dateRequired: true)) == .record(kg: 80.5, date: "2026-11-23", dayOffset: nil))
+        guard case .ask(_, let yesterday) = Weight.read("记录昨天的体重") else { preconditionFailure("A weight without a number is asked for") }
+        precondition(yesterday == Weight.Pending(dayOffset: -1, assumeKg: true))
+        for (note, pending) in [("记体重", nil), ("我想记体重", nil), ("80", Weight.Pending()), ("80.5g", asked), ("80台斤", asked), ("80-82kg", asked), ("大约80kg", asked),
+                                ("80kg或81kg", asked), ("-80kg", asked), ("900kg", asked), ("记前几天的体重80kg", nil), ("记20号的体重80kg", nil),
+                                ("记一下上周体重80.5kg", nil), ("80.5kg", Weight.Pending(dateRequired: true)), ("记体重 2026-02-30 80.5kg", nil)] as [(String, Weight.Pending?)] {
+            guard case .ask = Weight.read(note, pending: pending) else { preconditionFailure("Expected a question back for \(note), got \(Weight.read(note, pending: pending))") }
+        }
+        for note in ["算了", "先不用了", "不记了", "不要记录体重 80kg", "帮我记女朋友的体重60kg", "record Alice's weight 170 lb", "帮小王记体重 75 kg"] {
+            guard case .cancel = Weight.read(note, pending: asked) else { preconditionFailure("Expected nothing recorded for \(note)") }
+        }
+        for note in ["帮我生成明天的训练计划", "我想减到目标体重 75kg", "卧推80kg", "今天练什么", "如何记录体重", "昨天练了什么"] {
+            precondition(Weight.read(note, pending: asked) == .pass(clearsPending: true), "Expected a new topic for \(note)")
+        }
+        for note in ["我的体重记录是80.5kg", "我体重是80.5kg", "如何记录体重", "体重怎么降不下来", "记录午餐：牛肉面"] {
+            precondition(Weight.read(note) == .pass(clearsPending: false), "Expected ordinary chat for \(note)")
         }
         print("PASS native product help: shared catalogue, routed answers, short follow-ups and write intent isolation")
     }

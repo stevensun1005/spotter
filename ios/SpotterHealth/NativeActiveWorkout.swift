@@ -496,7 +496,7 @@ struct NativeActiveWorkoutView: View {
                     .fixedSize()
                     .accessibilityIdentifier("workout-sets-progress")
                 if volume > 0 {
-                    let total = volume.formatted(.number.precision(.fractionLength(0...1)))
+                    let total = volume.formatted(.number.precision(.fractionLength(0...1)).rounded(rule: .toNearestOrAwayFromZero))
                     Text("\(total) kg")
                         .font(.caption2).monospacedDigit().foregroundStyle(SpotterPalette.muted)
                         .fixedSize().accessibilityLabel("训练容量 \(total) 千克")
@@ -594,7 +594,7 @@ struct NativeActiveWorkoutView: View {
                     VStack(alignment: .trailing, spacing: 3) {
                         Text("\(session.completedSets)/\(session.totalSets) 组").spotterText(14, .bold)
                             .accessibilityIdentifier("workout-sets-progress")
-                        Text("\(session.volumeKg.formatted(.number.precision(.fractionLength(0...1)))) kg 容量").spotterText(11).foregroundStyle(SpotterPalette.muted)
+                        Text("\(session.volumeKg.formatted(.number.precision(.fractionLength(0...1)).rounded(rule: .toNearestOrAwayFromZero))) kg 容量").spotterText(11).foregroundStyle(SpotterPalette.muted)
                     }
                 }
             }

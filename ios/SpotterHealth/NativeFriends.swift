@@ -1350,7 +1350,8 @@ struct SecondaryBuddyAppointments: View {
             TextField("地点或备注（选填）", text: $note)
                 .textFieldStyle(.roundedBorder)
                 .onChange(of: note) { value in
-                    if value.count > 180 { note = String(value.prefix(180)) }
+                    let next = value.limited(toUTF16: 180)
+                    if next != value { note = next }
                     requestID = UUID().uuidString.lowercased()
                 }
                 .disabled(busy)

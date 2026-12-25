@@ -429,7 +429,7 @@ struct NativeSettings: View {
                 .accessibilityLabel("昵称")
                 .onSubmit { Task { await saveNickname() } }
                 .disabled(nicknameBusy)
-            Text("搭子、好友和搜索结果默认显示昵称。昵称最多 32 个字符。")
+            Text("搭子、好友和搜索结果默认显示昵称。填写 1–32 个字符，避开邮箱地址（@）和系统占位名称。")
                 .font(.caption).foregroundStyle(SpotterPalette.muted)
             Button(nicknameBusy ? "正在保存…" : "保存昵称") { Task { await saveNickname() } }
                 .buttonStyle(SecondaryButtonStyle(primary: true)).disabled(!canSaveNickname)
@@ -444,7 +444,10 @@ struct NativeSettings: View {
     private var canSaveNickname: Bool {
         guard let proposedNickname, proposedNickname != account.profile?.name,
               account.profile?.id == owner, !handleBusy, !nicknameBusy, !account.isBusy else { return false }
-        return (1...32).contains(proposedNickname.unicodeScalars.count)
+        // 与服务器相同：带 @ 的名称和系统占位名称不能用作昵称。
+        let comparable = proposedNickname.precomposedStringWithCompatibilityMapping.lowercased()
+        return (1...32).contains(proposedNickname.unicodeScalars.count) && !comparable.contains("@") &&
+            !["spotter 用户", "spotter用户", "spotter user", "训练搭子用户"].contains(comparable)
     }
 
     private func saveNickname() async {

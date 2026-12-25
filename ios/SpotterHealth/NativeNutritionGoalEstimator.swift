@@ -96,10 +96,13 @@ struct NativeNutritionGoalBody: Decodable, Sendable {
             guard kind == "nutrition", NativeEnergyCalibration.dayNumber(day) != nil else { continue }
             let entry = row["entry"]
             let type = entry["type"].string
+            // 同一批从 Apple 健康导入的数据保存时间相同，先按测量时间比较先后。
+            let measured = row["appleHealth"]["measuredAt"].string
+            let taken = measured.isEmpty ? row["updated"].string : measured
             if type == "weight", case .number(let kg) = entry["kg"], kg.isFinite {
-                weights.append(NativeNutritionGoalReading(day: day, updated: row["updated"].string, value: kg))
+                weights.append(NativeNutritionGoalReading(day: day, updated: taken, value: kg))
             } else if type == "measurement", entry["metric"].string == "fat", case .number(let percent) = entry["value"], percent.isFinite {
-                bodyFat.append(NativeNutritionGoalReading(day: day, updated: row["updated"].string, value: percent))
+                bodyFat.append(NativeNutritionGoalReading(day: day, updated: taken, value: percent))
             }
         }
     }

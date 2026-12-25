@@ -32,6 +32,13 @@ struct NativeCatalogueSmoke {
         for name in ["绳索夹胸", "史密斯卧推", "器械划船", "哑铃推胸", "绳索卷腹", "助力引体向上", "pushup", "pull ups"] {
             precondition(index.results(query: name).count > 0, "Common names find catalogue moves: \(name)")
         }
+        // 说法和目录不同时仍能找到，数量与网页的搜索相同。
+        for (name, least) in [("坐姿肩推", 12), ("壶铃摇摆", 5), ("悬垂举腿", 5), ("器械肩推", 5), ("坐姿哑铃肩推", 5), ("单手划船", 20), ("哑铃夹胸", 20),
+                              ("step ups", 20), ("pull ups", 20), ("哑铃划船", 20), ("杠铃划船", 10), ("箭步蹲", 50)] {
+            let found = index.results(query: name).count
+            precondition(found >= least, "Expected at least \(least) moves for \(name), found \(found)")
+        }
+        precondition(!index.results(query: "哑铃夹胸").sections.flatMap(\.rows).contains { $0.name.contains("后束") || $0.name.contains("反向") }, "A chest fly is not a rear-delt fly")
         precondition(index.results(query: "没有这个动作").count == 0)
         let guide = try index.details(for: barbell.rows[0])
         precondition(guide?.steps.isEmpty == false)
