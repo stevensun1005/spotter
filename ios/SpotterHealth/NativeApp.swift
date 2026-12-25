@@ -508,10 +508,15 @@ private enum NativeTrainingWidgetBridge {
         let partner = knownOverview
             ? buddy(store, day: day, weekDays: weekDays, checkedInDates: checkedInDates)
             : previous?.buddy
+        // 当天只读到饮食、训练还没同步时，周报、全年和本周圆环沿用上一份还有效的内容。
+        let sameWeek = previous ?? (result?.weekStart == firstDay ? result : nil)
         let weekly = knownOverview
             ? trainingWeek(logs, weekStart: weekStart, calendar: calendar)
-            : previous?.weekly
-        let year = store.widgetYear(endingAt: now) ?? previous?.year
+            : sameWeek?.weekly
+        let firstYearDay = SpotterWidgetSnapshot.yearDays(endingOn: day).compactMap { $0 }.first ?? day
+        let year = store.widgetYear(endingAt: now) ?? previous?.year ?? result?.year.map { saved in
+            SpotterWidgetSnapshot.Year(dailyMinutes: saved.dailyMinutes.filter { $0.key >= firstYearDay && $0.key <= day })
+        }
         let plan = store.todayPendingPlans.first ?? store.nextPlan(after: day)
         let active = store.active.flatMap { entry -> SpotterWidgetSnapshot.Active? in
             guard entry.owner == store.owner, let session = entry.session else { return nil }
@@ -520,26 +525,41 @@ private enum NativeTrainingWidgetBridge {
         }
         let progressWeek = knownOverview || nutritionWeek.payload(containing: now) != nil
             ? weekProgress(store, nutritionWeek: nutritionWeek, weekDays: weekDays, logs: logs,
-                           today: day, hasTrainingOverview: knownOverview, previous: previous?.progressWeek)
-            : previous?.progressWeek
+                           today: day, hasTrainingOverview: knownOverview, previous: sameWeek?.progressWeek)
+            : sameWeek?.progressWeek
+        let nextWorkout = widgetWorkout(plan)
+        let laterWorkout = widgetWorkout(plan.flatMap { store.nextPlan(after: $0.day) })
+        // 新的一天还没同步成功时，保留昨天的内容和日期，只更新计划和正在进行的训练。
+        // 小组件会标明内容的日期，不会显示成没有搭子或没有记录。
+        if !knownOverview, let result, result.day < day, nutrition == nil {
+            guard plan != nil || active != nil || result.activeWorkout != nil else { return }
+            let kept = SpotterWidgetSnapshot(
+                updatedAt: now, day: result.day, todayCompleted: result.todayCompleted,
+                weekStart: result.weekStart, weekCheckins: result.weekCheckins,
+                nextWorkout: nextWorkout, activeWorkout: active, buddy: result.buddy, nutrition: result.nutrition,
+                weekly: result.weekly, year: result.year, progressWeek: result.progressWeek, laterWorkout: laterWorkout
+            )
+            if SpotterWidgetStore.shared.write(kept) { reload(previous: result, current: kept) }
+            return
+        }
         guard knownOverview || previous != nil || nutrition != nil || active != nil || plan != nil else { return }
-        // 新的一天还没同步成功时，保留昨天的小组件内容。它会标明日期，不会显示成没有搭子或没有记录。
-        if !knownOverview, previous == nil, let result, result.activeWorkout == nil, nutrition == nil, active == nil,
-           plan?.day != day, !checkedInDates.contains(day) { return }
 
         let snapshot = SpotterWidgetSnapshot(
             updatedAt: now, day: day,
             todayCompleted: min(10_000, logs.filter { $0.day == day }.count),
             weekStart: firstDay, weekCheckins: weekDays.map(checkedInDates.contains),
-            nextWorkout: plan.flatMap { item in
-                guard SpotterWidgetSnapshot.isDayKey(item.day) else { return nil }
-                let id = SpotterWidgetSnapshot.isEntryID(item.id) ? item.id : nil
-                return .init(title: item.displayTitle, day: item.day, minutes: item.durationMinutes, planID: id)
-            },
+            nextWorkout: nextWorkout,
             activeWorkout: active,
-            buddy: partner, nutrition: nutrition, weekly: weekly, year: year, progressWeek: progressWeek
+            buddy: partner, nutrition: nutrition, weekly: weekly, year: year, progressWeek: progressWeek,
+            laterWorkout: laterWorkout
         )
         if SpotterWidgetStore.shared.write(snapshot) { reload(previous: previous, current: snapshot) }
+    }
+
+    private static func widgetWorkout(_ entry: NativeWorkoutEntry?) -> SpotterWidgetSnapshot.Workout? {
+        guard let entry, SpotterWidgetSnapshot.isDayKey(entry.day) else { return nil }
+        return .init(title: entry.displayTitle, day: entry.day, minutes: entry.durationMinutes,
+                     planID: SpotterWidgetSnapshot.isEntryID(entry.id) ? entry.id : nil)
     }
 
     private static func weekProgress(_ store: NativeWorkoutStore, nutritionWeek: NativeNutritionWeek,
@@ -626,7 +646,7 @@ private enum NativeTrainingWidgetBridge {
         guard let previous else { reload(); return }
         var kinds: [String] = []
         if previous.activeWorkout != current.activeWorkout || previous.nextWorkout != current.nextWorkout ||
-            previous.todayCompleted != current.todayCompleted { kinds.append(SpotterWidgetStore.widgetKind) }
+            previous.laterWorkout != current.laterWorkout || previous.todayCompleted != current.todayCompleted { kinds.append(SpotterWidgetStore.widgetKind) }
         if previous.buddy != current.buddy { kinds.append(SpotterWidgetStore.buddyKind) }
         if previous.nutrition != current.nutrition { kinds.append(SpotterWidgetStore.nutritionKind) }
         if previous.progressWeek != current.progressWeek { kinds.append(SpotterWidgetStore.progressWeekKind) }

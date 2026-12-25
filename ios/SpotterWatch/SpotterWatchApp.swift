@@ -131,14 +131,17 @@ private final class SpotterWatchWorkout: NSObject, ObservableObject {
 
     var upcomingOption: NativeWatchLaunchOption? {
         let today = NativeWorkoutSession.day()
-        return availableOptions.first { !$0.isResume && $0.day > today }
+        return availableOptions.first {
+            !$0.isResume && ($0.day > today || ($0.day == today && $0.phoneOnly == true))
+        }
     }
 
     var launchOptions: [NativeWatchLaunchOption] {
         let today = NativeWorkoutSession.day()
         return availableOptions.filter {
             // 没结束的训练可能是昨天开始的，不按日期过滤。
-            ($0.isResume || $0.day == today) && (companionReachable || (!$0.isResume && $0.plan != nil))
+            $0.phoneOnly != true && ($0.isResume || $0.day == today) &&
+                (companionReachable || (!$0.isResume && $0.plan != nil))
         }
     }
 
@@ -251,13 +254,15 @@ private final class SpotterWatchWorkout: NSObject, ObservableObject {
         let today = NativeWorkoutSession.day()
         let upcoming = availableOptions.first { !$0.isResume && $0.day >= today }
         let next = upcoming.map { SpotterWatchWidgetSnapshot.Next(title: $0.title, day: $0.day) }
+        let later = availableOptions.first { !$0.isResume && $0.day > (upcoming?.day ?? today) }
+            .map { SpotterWatchWidgetSnapshot.Next(title: $0.title, day: $0.day) }
         let current: SpotterWatchWidgetSnapshot.Active? = workoutState.map {
             let sets = $0.snapshot.exercises.flatMap(\.sets)
             return .init(completedSets: sets.filter(\.done).count, totalSets: sets.count,
                          isRunning: $0.snapshot.runningSinceMilliseconds != nil)
         }
-        guard watchWidgetSnapshot?.active != current || watchWidgetSnapshot?.next != next || watchWidgetSnapshot == nil || (current != nil && (watchWidgetSnapshot?.activeExpiration ?? .distantPast) <= .now) else { return }
-        let snapshot = SpotterWatchWidgetSnapshot(active: current, next: next)
+        guard watchWidgetSnapshot?.active != current || watchWidgetSnapshot?.next != next || watchWidgetSnapshot?.later != later || watchWidgetSnapshot == nil || (current != nil && (watchWidgetSnapshot?.activeExpiration ?? .distantPast) <= .now) else { return }
+        let snapshot = SpotterWatchWidgetSnapshot(active: current, next: next, later: later)
         watchWidgetSnapshot = snapshot
         SpotterWatchWidgetStore.write(snapshot)
     }
@@ -1052,8 +1057,12 @@ private struct SpotterWatchTrainingView: View {
         .foregroundStyle(WatchTrainingColors.text)
         .sheet(isPresented: $showsSettings) { settings }
         .sheet(item: $editing) { target in
-            WatchSetEntry(target: target, values: values(for: target), crownInput: crownInput) { values in
-                pendingEdit = SetEdit(token: target.token, position: target.position, original: .init(target.set), values: values)
+            WatchSetEntry(target: target, values: values(for: target), crownInput: crownInput) { edited in
+                pendingEdit = SetEdit(token: target.token, position: target.position, original: .init(target.set), values: edited)
+                // 马上写进这一组，在 iPhone 上打勾时也用改过的数值。没送到时留在表上，完成这组时再带上。
+                if edited != WatchSetValues(target.set), workout.workoutState?.snapshot.activeSetTimer == nil {
+                    submit(.editSet, target, edited: edited)
+                }
             }
         }
         .confirmationDialog(confirmation?.title ?? "", isPresented: showsConfirmation,
@@ -1104,13 +1113,21 @@ private struct SpotterWatchTrainingView: View {
         HStack(spacing: 0) {
             if let snapshot = workout.workoutState?.snapshot {
                 TimelineView(.periodic(from: .now, by: 1)) { timeline in
-                    HStack(spacing: 5) {
-                        let elapsed = watchDuration(snapshot.elapsed(at: timeline.date) / 1_000)
-                        Text(elapsed)
-                            .font(.system(.footnote, design: .rounded, weight: .bold).monospacedDigit())
-                            .lineLimit(1).minimumScaleFactor(0.65)
-                            .accessibilityLabel("训练计时 \(elapsed)")
-                        heartRate(at: timeline.date)
+                    let elapsed = watchDuration(snapshot.elapsed(at: timeline.date) / 1_000)
+                    let clock = Text(elapsed)
+                        .font(.system(.footnote, design: .rounded, weight: .bold).monospacedDigit())
+                        .lineLimit(1).minimumScaleFactor(0.65)
+                        .accessibilityLabel("训练计时 \(elapsed)")
+                    // 小表盘上练过一小时后放不下一行，改成上下两行。
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 5) {
+                            clock
+                            heartRate(at: timeline.date)
+                        }
+                        VStack(alignment: .leading, spacing: 0) {
+                            clock
+                            heartRate(at: timeline.date)
+                        }
                     }
                 }
                 Spacer(minLength: 0)
@@ -1216,7 +1233,8 @@ private struct SpotterWatchTrainingView: View {
                 .foregroundStyle(WatchTrainingColors.lime)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
-                Text("下一练 · \(scheduledDay(option.day))")
+                Text(option.phoneOnly == true && option.day == NativeWorkoutSession.day()
+                     ? "今天 · 在 iPhone 上跟练" : "下一练 · \(scheduledDay(option.day))")
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(WatchTrainingColors.secondary)
                 Text(option.title)
@@ -1512,9 +1530,13 @@ private struct SpotterWatchTrainingView: View {
     }
 
     private func complete(_ target: WatchSetTarget, usingTimer: Bool) {
+        submit(.completeSet, target, edited: values(for: target), usingTimer: usingTimer)
+    }
+
+    private func submit(_ action: NativeWatchWorkoutCommand.Action, _ target: WatchSetTarget,
+                        edited: WatchSetValues, usingTimer: Bool = false) {
         let original = WatchSetValues(target.set)
-        let edited = values(for: target)
-        workout.control(.completeSet, position: target.position,
+        workout.control(action, position: target.position,
                         weight: edited.weight == original.weight ? nil : edited.weight,
                         reps: edited.reps == original.reps ? nil : Int(edited.reps.rounded()),
                         seconds: usingTimer || edited.seconds == original.seconds ? nil : Int(edited.seconds.rounded()),

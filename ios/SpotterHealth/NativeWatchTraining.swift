@@ -83,6 +83,8 @@ struct NativeWatchLaunchOption: Codable, Equatable, Identifiable, Sendable {
     var plan: NativeJSON? = nil
     /// iPhone 上设置的默认组间休息。表上直接开始时，计划没写休息就用它。
     var restSeconds: Int? = nil
+    /// 只有跟练视频、没有动作的计划要在 iPhone 上开始。表上只显示，不给开始按钮。
+    var phoneOnly: Bool? = nil
 
     var valid: Bool {
         !id.isEmpty && id.utf16.count <= 100 && (1...100).contains(title.utf16.count) &&
@@ -151,10 +153,9 @@ struct NativeWatchOfflineCheckin: Codable, Equatable, Sendable {
 }
 
 extension NativeWorkoutSession {
-    mutating func completeWatchSet(_ command: NativeWatchWorkoutCommand, at position: SetPosition,
-                                   after previous: SetPosition?, countdown: SetCountdown?,
-                                   now: Int64 = Self.nowMilliseconds) -> SetCompletion? {
-        guard let line = line(at: position), nextSet(after: previous) == position else { return nil }
+    /// 写入手表上改过的重量、次数或时长。没改的项目不动。
+    mutating func applyWatchValues(_ command: NativeWatchWorkoutCommand, at position: SetPosition) {
+        guard let line = line(at: position) else { return }
         if let weight = command.weight { setLine(move: position.move, row: position.row, key: "weight", value: .number(weight)) }
         if let reps = command.reps { setLine(move: position.move, row: position.row, key: "reps", value: .number(Double(reps))) }
         if let seconds = command.seconds { setLine(move: position.move, row: position.row, key: "seconds", value: .number(Double(seconds))) }
@@ -165,6 +166,13 @@ extension NativeWorkoutSession {
             if let value = command.rightReps { right["reps"] = .number(Double(value)) }
             setLine(move: position.move, row: position.row, key: "right", value: right)
         }
+    }
+
+    mutating func completeWatchSet(_ command: NativeWatchWorkoutCommand, at position: SetPosition,
+                                   after previous: SetPosition?, countdown: SetCountdown?,
+                                   now: Int64 = Self.nowMilliseconds) -> SetCompletion? {
+        guard line(at: position) != nil, nextSet(after: previous) == position else { return nil }
+        applyWatchValues(command, at: position)
         let measured = countdown.flatMap { $0.position == position ? $0.recordedSeconds(at: elapsedMilliseconds(at: now)) : nil }
         return completeSet(at: position, after: previous, measuredSeconds: measured, now: now)
     }
@@ -218,6 +226,9 @@ struct NativeWatchOfflineWorkout: Codable, Equatable, Sendable {
                                                                           countdown: countdown, now: now) else { return false }
             previous = completion.position
             countdown = nil
+        case .editSet:
+            guard let position, countdown == nil else { return false }
+            workout.applyWatchValues(command, at: position)
         case .setRunning:
             if command.running == true { workout.resume(at: now) }
             else { workout.pause(at: now) }

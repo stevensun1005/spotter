@@ -96,6 +96,9 @@ struct NativeWatchHeartRateSmoke {
         precondition(Command(token: token, revision: 3, action: .adjustRest, adjustment: 300).encoded() == nil)
         precondition(Command(token: token, revision: 3, action: .setRunning).encoded() == nil)
         precondition(watchCopy.allows(Command(token: token, revision: 3, action: .adjustRest, adjustment: -15)))
+        let edit = Command.decode(Command(token: token, revision: 3, action: .editSet, position: position, weight: 22.5).encoded()!)!
+        precondition(watchCopy.allows(edit) && edit.action == .editSet)
+        precondition(!watchCopy.allows(Command(token: token, revision: 3, action: .editSet, position: .init(move: 0, row: 1), weight: 22.5)))
 
         let done = Snapshot.Exercise(index: 0, name: "锤式弯举", unit: "lb", isTimed: false,
                                      sets: [.init(index: 0, weight: 22.5, reps: 8, seconds: 0, done: true)])
@@ -148,6 +151,13 @@ struct NativeWatchHeartRateSmoke {
         let a1 = NativeWatchWorkoutSnapshot.Position(move: 0, row: 0)
         let a2 = NativeWatchWorkoutSnapshot.Position(move: 1, row: 0)
         let secondA1 = NativeWatchWorkoutSnapshot.Position(move: 0, row: 1)
+        // 改数值不算完成这一组，也不改没动过的项目。旧版本存下的安排没有 phoneOnly，照常读取。
+        var adjusted = draft
+        precondition(adjusted.apply(.init(token: draft.id, revision: 0, action: .editSet, position: a1, weight: 17.5), now: now + 1_000))
+        precondition(adjusted.state.snapshot.next == a1 && adjusted.state.snapshot.exercises[0].sets[0].weight == 17.5)
+        precondition(adjusted.state.snapshot.exercises[0].sets[0].reps == 8 && !adjusted.state.snapshot.exercises[0].sets[0].done)
+        precondition(adjusted.state.snapshot.exercises[0].sets[0].right == nil && adjusted.state.revision == 1)
+        precondition(option.phoneOnly == nil)
         let first = NativeWatchWorkoutCommand(token: draft.id, revision: 0, action: .completeSet,
                                               position: a1, weight: 15, reps: 8, rightWeight: 12, rightReps: 7)
         precondition(draft.state.snapshot.exercises[0].block == "A1" && draft.state.snapshot.runningSinceMilliseconds == now)

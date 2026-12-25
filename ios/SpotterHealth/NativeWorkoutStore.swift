@@ -1054,7 +1054,9 @@ final class NativeWorkoutStore: ObservableObject {
 
     var watchLaunchOptions: [NativeWatchLaunchOption] {
         let today = NativeWorkoutSession.day()
-        let upcoming = todayPendingPlans + (nextPlan(after: today).map { [$0] } ?? [])
+        // 多带一堂，今天的过去后表盘还能显示下一堂。
+        let next = nextPlan(after: today)
+        let upcoming = todayPendingPlans + [next, next.flatMap { nextPlan(after: $0.day) }].compactMap { $0 }
         let resume = (active ?? drafts.first { $0.day == today }).map {
             NativeWatchLaunchOption(id: $0.id, title: String($0.displayTitle.prefix(45)), day: today, isResume: true)
         }
@@ -1065,7 +1067,8 @@ final class NativeWorkoutStore: ObservableObject {
             let supportsOffline = !plan.exercises.isEmpty && plan.video.isEmpty
             return NativeWatchLaunchOption(id: entry.id, title: String(entry.displayTitle.prefix(45)), day: entry.day,
                                            isResume: false, plan: supportsOffline ? entry.data : nil,
-                                           restSeconds: supportsOffline ? NativePreferenceKey.restSeconds : nil)
+                                           restSeconds: supportsOffline ? NativePreferenceKey.restSeconds : nil,
+                                           phoneOnly: plan.exercises.isEmpty ? true : nil)
         }
         return (resume.map { [$0] } ?? []) + scheduled
     }
@@ -1148,6 +1151,9 @@ final class NativeWorkoutStore: ObservableObject {
                 completed = true
             }
             guard completed else { return nil }
+        case .editSet:
+            guard let position, session.nextSet(after: previous) == position, activeSetCountdown == nil else { return nil }
+            mutate { $0.applyWatchValues(command, at: position) }
         case .startSetTimer:
             guard let position, session.nextSet(after: previous) == position, activeSetCountdown == nil else { return nil }
             if let seconds = command.seconds {

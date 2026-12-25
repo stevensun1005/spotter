@@ -133,6 +133,8 @@ struct SpotterWidgetSnapshot: Codable, Equatable, Sendable {
     let weekStart: String
     let weekCheckins: [Bool]
     let nextWorkout: Workout?
+    /// 再下一堂。第一堂那天过去后还没打开 App 时，小组件接着显示这一堂。
+    let laterWorkout: Workout?
     let activeWorkout: Active?
     let buddy: Buddy?
     let nutrition: Nutrition?
@@ -142,19 +144,26 @@ struct SpotterWidgetSnapshot: Codable, Equatable, Sendable {
 
     init(updatedAt: Date, day: String, todayCompleted: Int, weekStart: String, weekCheckins: [Bool],
          nextWorkout: Workout?, activeWorkout: Active?, buddy: Buddy? = nil, nutrition: Nutrition? = nil,
-         weekly: Weekly? = nil, year: Year? = nil, progressWeek: [WeekDay]? = nil) {
+         weekly: Weekly? = nil, year: Year? = nil, progressWeek: [WeekDay]? = nil,
+         laterWorkout: Workout? = nil) {
         self.updatedAt = updatedAt
         self.day = day
         self.todayCompleted = todayCompleted
         self.weekStart = weekStart
         self.weekCheckins = weekCheckins
         self.nextWorkout = nextWorkout
+        self.laterWorkout = laterWorkout
         self.activeWorkout = activeWorkout
         self.buddy = buddy
         self.nutrition = nutrition
         self.weekly = weekly
         self.year = year
         self.progressWeek = progressWeek
+    }
+
+    /// 这一天起最近的一堂计划。
+    func workout(from day: String) -> Workout? {
+        [nextWorkout, laterWorkout].compactMap { $0 }.first { $0.day >= day }
     }
 
     var expiresAt: Date { updatedAt.addingTimeInterval(36 * 60 * 60) }
@@ -248,10 +257,10 @@ struct SpotterWidgetSnapshot: Codable, Equatable, Sendable {
               calendar.component(.weekday, from: firstDay) == 2,
               currentDay >= firstDay,
               currentDay.timeIntervalSince(firstDay) < 7 * 24 * 60 * 60 else { return false }
-        if let nextWorkout {
-            guard nextWorkout.day >= day, Self.midnight(nextWorkout.day, in: calendar) != nil,
-                  (0...1_440).contains(nextWorkout.minutes), (1...72).contains(nextWorkout.title.count),
-                  nextWorkout.planID.map(Self.isEntryID) != false else { return false }
+        for workout in [nextWorkout, laterWorkout].compactMap({ $0 }) {
+            guard workout.day >= day, Self.midnight(workout.day, in: calendar) != nil,
+                  (0...1_440).contains(workout.minutes), (1...72).contains(workout.title.count),
+                  workout.planID.map(Self.isEntryID) != false else { return false }
         }
         if let activeWorkout {
             guard (0...10_000).contains(activeWorkout.totalSets),
@@ -301,7 +310,7 @@ struct SpotterWidgetSnapshot: Codable, Equatable, Sendable {
 
     fileprivate func matchesVisibleContent(of other: Self) -> Bool {
         day == other.day && todayCompleted == other.todayCompleted && weekStart == other.weekStart &&
-            weekCheckins == other.weekCheckins && nextWorkout == other.nextWorkout && activeWorkout == other.activeWorkout &&
+            weekCheckins == other.weekCheckins && nextWorkout == other.nextWorkout && laterWorkout == other.laterWorkout && activeWorkout == other.activeWorkout &&
             buddy == other.buddy && nutrition == other.nutrition && weekly == other.weekly && year == other.year &&
             progressWeek == other.progressWeek
     }

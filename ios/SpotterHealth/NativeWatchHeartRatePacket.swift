@@ -125,8 +125,9 @@ struct NativeWatchWorkoutSnapshot: Codable, Equatable, Sendable {
 
     func allows(_ command: NativeWatchWorkoutCommand) -> Bool {
         switch command.action {
-        case .completeSet:
-            guard let position = command.position, next == position,
+        case .completeSet, .editSet:
+            guard command.action == .completeSet || activeSetTimer == nil,
+                  let position = command.position, next == position,
                   exercises.indices.contains(position.move), exercises[position.move].sets.indices.contains(position.row) else { return false }
             let move = exercises[position.move]
             let set = move.sets[position.row]
@@ -193,7 +194,7 @@ struct NativeWatchWorkoutStatePacket: Codable, Sendable {
 
 struct NativeWatchWorkoutCommand: Codable, Sendable {
     enum Action: String, Codable, Sendable {
-        case completeSet, setRunning, skipRest, adjustRest, refresh, startSetTimer, cancelSetTimer, finishWorkout
+        case completeSet, editSet, setRunning, skipRest, adjustRest, refresh, startSetTimer, cancelSetTimer, finishWorkout
     }
 
     private var version = 1
@@ -243,7 +244,7 @@ struct NativeWatchWorkoutCommand: Codable, Sendable {
         guard version == 1, kind == "workoutAction", revision >= 0 else { return false }
         let hasValues = weight != nil || reps != nil || seconds != nil || rightWeight != nil || rightReps != nil
         switch action {
-        case .completeSet:
+        case .completeSet, .editSet:
             return position?.isValid == true && running == nil && adjustment == nil &&
                 (weight.map { (0...2_000).contains($0) } ?? true) && (reps.map { (0...999).contains($0) } ?? true) &&
                 (seconds.map { (0...18_000).contains($0) } ?? true) &&

@@ -257,10 +257,7 @@ private struct SpotterHomeCard: View {
         return weekly
     }
 
-    private var nextWorkout: SpotterWidgetSnapshot.Workout? {
-        guard let workout = entry.snapshot?.nextWorkout, workout.day >= entry.day else { return nil }
-        return workout
-    }
+    private var nextWorkout: SpotterWidgetSnapshot.Workout? { entry.snapshot?.workout(from: entry.day) }
 
     private var openURL: URL {
         if supportsActions, card == .todayWorkout {

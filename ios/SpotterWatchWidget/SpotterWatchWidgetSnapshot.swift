@@ -23,6 +23,8 @@ struct SpotterWatchWidgetSnapshot: Codable, Equatable {
     var generatedAt: Date = .now
     var active: Active? = nil
     var next: Next? = nil
+    /// 再下一堂。第一堂那天过去后还没连上 iPhone 时，表盘接着显示这一堂。
+    var later: Next? = nil
 
     var activeExpiration: Date { generatedAt.addingTimeInterval(8 * 60 * 60) }
 
@@ -31,15 +33,16 @@ struct SpotterWatchWidgetSnapshot: Codable, Equatable {
     }
 
     func next(at date: Date, calendar: Calendar = .current) -> Next? {
-        guard let next, calendar.startOfDay(for: next.scheduledDate) >= calendar.startOfDay(for: date) else { return nil }
-        return next
+        [next, later].compactMap { $0 }.first {
+            calendar.startOfDay(for: $0.scheduledDate) >= calendar.startOfDay(for: date)
+        }
     }
 
     func refreshDates(after date: Date, calendar: Calendar = .current) -> [Date] {
         var dates = Set<Date>()
         if active != nil, activeExpiration > date { dates.insert(activeExpiration) }
-        if let next = next(at: date, calendar: calendar) {
-            let day = calendar.startOfDay(for: next.scheduledDate)
+        for plan in [next, later].compactMap({ $0 }) {
+            let day = calendar.startOfDay(for: plan.scheduledDate)
             for offset in -1...1 {
                 if let boundary = calendar.date(byAdding: .day, value: offset, to: day), boundary > date {
                     dates.insert(boundary)
@@ -71,7 +74,7 @@ enum SpotterWatchWidgetStore {
         guard let file else { return }
         let previous = read()
         if let snapshot {
-            if let previous, previous.active == snapshot.active, previous.next == snapshot.next,
+            if let previous, previous.active == snapshot.active, previous.next == snapshot.next, previous.later == snapshot.later,
                (previous.active == nil || previous.activeExpiration > snapshot.generatedAt) { return }
             guard let data = try? JSONEncoder().encode(snapshot),
                   (try? data.write(to: file, options: .atomic)) != nil else { return }
