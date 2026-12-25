@@ -61,12 +61,15 @@ function readSets(line: string) {
 // 每个动作3组12次 and 热身2组15次 describe the training without naming a movement.
 const notAMove = /^(?:(?:每个|每项|所有|全部|其他|其它|其余|以上|各个?)的?(?:动作|练习)?|动作|热身|正式组|训练)$/u;
 
+const warmUp = /^(?:热身|拉伸|有氧|跑步|慢跑|快走|爬坡|单车|椭圆机|划船机|warm|cool|stretch|cardio|treadmill|run)\D{0,12}\d/i;
+
 /** `partly` says that the line holds more than the movement that was read. */
 function readMove(line: string): { move: Move; partly: boolean } | undefined {
   const found = readSets(line);
   if (!found) return;
   const { sets, low, high, unit } = found;
-  let name = found.name.replace(/[|：:，,\s]+$/, "");
+  // A1. and B2) order the movements of a superset.
+  let name = found.name.replace(/[|：:，,\s–—-]+$/, "").replace(/^[A-Ha-h]\d[.)、：:]\s*/, "");
   if (notAMove.test(name.trim())) return;
   // A second movement on the line keeps its own weight and rest.
   const second = readSets(found.rest.replace(/^[\s，,、;；+＋]+/, ""));
@@ -109,23 +112,56 @@ function sideCue(line: string, name: string) {
 // Digits typed with a Chinese keyboard in full-width mode: ３×１０, １２．５kg.
 const plainDigits = (text: string) => text.replace(/[０-９．]/g, (digit) => String.fromCharCode(digit.charCodeAt(0) - 0xFEE0));
 
+type Table = { name: number; sets: number; reps: number; rest: number; effort: number; weight: number; unit: string };
+
+/** The header of a Markdown table says what each column holds, as in 动作 | 组数 | 次数 | 休息. */
+function readHeader(line: string): Table | undefined {
+  const cells = line.split("|");
+  const column = (pattern: RegExp) => cells.findIndex((cell) => pattern.test(cell));
+  const weight = column(/重量|负重|weight|load/i);
+  const table = { name: column(/动作|名称|项目|练习|exercise|movement|lift/i), sets: column(/组数|^\s*组|sets?\b/i), reps: column(/次数|^\s*次|reps?\b/i),
+    rest: column(/休息|间歇|\brest/i), effort: column(/\bRPE\b/i), weight, unit: /kg|公斤|千克|lbs?\b|磅/i.exec(cells[weight] ?? "")?.[0] ?? "" };
+  return table.name >= 0 && table.sets >= 0 && table.reps >= 0 ? table : undefined;
+}
+
+/** Puts one row in the order that a written line has: movement, sets, repetitions, the rest. */
+function readRow(line: string, table: Table) {
+  const cells = line.split("|").map((cell) => cell.trim());
+  const first = [table.name, table.sets, table.reps].filter((column, index, all) => all.indexOf(column) === index);
+  const plain = /^\d+(?:\.\d+)?$/;
+  return [...first.map((column) => cells[column] ?? ""), ...cells.flatMap((cell, column) => {
+    if (!cell || first.includes(column) || column < table.name) return [];
+    if (column === table.rest) return /^\d/.test(cell) ? ["休息" + (plain.test(cell) ? cell + "秒" : cell)] : [cell];
+    if (column === table.effort) return /^\d/.test(cell) ? ["RPE " + cell] : [cell];
+    return [column === table.weight && plain.test(cell) ? cell + table.unit : cell];
+  })].join(" | ");
+}
+
 /** Reads a plan written as plain lines. `unread` holds the lines that did not, or only partly, become a movement, the title or the length. */
 export function readPlanText(raw: string) {
   const exercises: Move[] = [];
   const others: string[] = [];
   const partlyRead: string[] = [];
+  let table: Table | undefined;
+  let before: number | undefined;
   for (const row of plainDigits(raw).split("\n")) {
     const line = row.trim().replace(/^[\s#*>•-]+|^\d+[.)、]\s*/g, "").replace(/\*\*/g, "").replace(/^\||\|$/g, "").trim();
     // A Markdown table also has a ruler and a header row.
-    if (!/[\p{L}\d]/u.test(line) || line.includes("https://") || line.includes("|") && !/\d/.test(line)) continue;
-    const read = readMove(line);
+    if (line.includes("|") && !/\d/.test(line)) { if (/\p{L}/u.test(line)) table = readHeader(line); continue; }
+    if (!/[\p{L}\d]/u.test(line) || line.includes("https://")) continue;
+    if (!line.includes("|")) table = undefined;
+    const read = readMove(table ? readRow(line, table) : line);
     if (!read) { others.push(line); continue; }
+    before ??= others.length;
     exercises.push(read.move);
-    if (read.partly) partlyRead.push(line);
+    // A weight column without kg or lb cannot be filled in.
+    if (read.partly || table && !read.move.weight && !table.unit && /[1-9]/.test(line.split("|")[table.weight] ?? "")) partlyRead.push(line);
   }
-  const heading = others.find((line) => !line.includes("|") && !looksLikeSets.test(line) && !restTime.test(line));
+  // The name of the training stands above its movements. 热身 10分钟 is not a name.
+  const heading = others.slice(0, before).find((line) => !line.includes("|") && !warmUp.test(line) && !looksLikeSets.test(line) && !restTime.test(line));
   let minutes = 0;
-  const timed = others.find((line) => {
+  // 跑步机 20分钟 is a part of the training that could not be read, not its length.
+  const timed = others.filter((line) => line === heading || /时长|用时|时间|预计|约|全程|总|共|训练|duration|total|time|about|approx/i.test(line) || !/\p{L}/u.test(line.replace(/分钟|min(?:ute)?s?/gi, ""))).find((line) => {
     minutes = Number(/(\d{1,3})\s*(?:分钟|min(?:ute)?s?\b)/i.exec(line.replace(new RegExp(restTime, "gi"), ""))?.[1] ?? 0);
     return minutes > 0;
   });
