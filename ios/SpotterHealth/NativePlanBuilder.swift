@@ -221,7 +221,7 @@ struct NativePlanEditorPanel: View {
                     }
                 }
                 Spacer(minLength: 0)
-                if draft.plan["shared"].bool {
+                if !draft.isTemplate, draft.plan["shared"].bool {
                     Label("搭子可见", systemImage: "person.2").font(.caption).foregroundStyle(SpotterPalette.muted)
                 }
             }
@@ -526,7 +526,10 @@ struct NativePlanEditorPanel: View {
                                 .keyboardType(.numberPad).multilineTextAlignment(.trailing).frame(width: 70)
                         }
                     }
-                    Toggle("与搭子共享\(kindName)", isOn: Binding(get: { draft.plan["shared"].bool }, set: { draft.plan["shared"] = .bool($0) }))
+                    // 模板只有本人能看，排成计划后再选要不要共享。
+                    if !draft.isTemplate {
+                        Toggle("与搭子共享计划", isOn: Binding(get: { draft.plan["shared"].bool }, set: { draft.plan["shared"] = .bool($0) }))
+                    }
                 }
                 if !linked {
                     Section("跟练视频") {

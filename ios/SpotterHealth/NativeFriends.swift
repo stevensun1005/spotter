@@ -1402,7 +1402,16 @@ struct SecondaryBuddyAppointments: View {
                 requestID = UUID().uuidString.lowercased()
             }
             report(proposed ? "训练邀约已发出。" : "训练邀约已更新。")
-        } catch { report(error.localizedDescription, failure: true) }
+        } catch {
+            // 对方刚取消或已在别处处理：换成最新的列表，否则卡片一直停在「待确认」。
+            if !proposed, (error as? NativeAPIError)?.statusCode == 409,
+               let latest = try? await api.request(secondaryFriendEngagementPath, method: "GET", json: nil, for: owner),
+               (try? apply(latest)) != nil {
+                report("这条邀约刚在别处更新过，下面已换成最新状态。", failure: true)
+            } else {
+                report(error.localizedDescription, failure: true)
+            }
+        }
     }
 
     private func apply(_ data: Data) throws {

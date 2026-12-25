@@ -1387,6 +1387,8 @@ private struct NativeSpotterTabs: View {
     private var today: some View {
         var view = NativeWorkoutView(store: workouts, openWorkout: openActiveWorkout)
         view.openSettings = { showSettings = true }
+        view.canRestoreDraft = isAvailableForWidget && !showActiveWorkout && finishedWorkout == nil
+            && widgetDestination == nil && widgetPlanRequest == nil && inboundInvite == nil
         view.homeDate = Binding(get: { homeDate }, set: selectHomeDate)
         view.homeWorkoutFocus = $widgetHomeWorkoutFocus
         view.openAllPlans = { selected = .training }
@@ -1774,6 +1776,11 @@ private struct NativeSpotterTabs: View {
         guard account.profile?.id == owner, isAvailableForWidget, selected == .today,
               spotterDay(homeDate) == request.day, request.day == spotterDay(),
               let plan = workouts.todayPendingPlans.first(where: { $0.id == request.id }) else { return }
+        if pageCoverIsUp {
+            // 交回给链接流程，等编辑页关闭后再开始。
+            widgetDestination = .scheduledWorkout(id: request.id, day: request.day)
+            return
+        }
         workouts.startScheduled(plan)
         openActiveWorkout()
     }

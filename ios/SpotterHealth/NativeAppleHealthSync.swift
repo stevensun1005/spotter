@@ -90,6 +90,7 @@ final class NativeHealthWriteBack {
     private static let recordKey = "SpotterRecord"
     private static let dayKey = "SpotterDay"
     private static let accountKey = "SpotterAccount"
+    private static let mealKey = "SpotterMeal"
 
     private let store = HKHealthStore()
     private var activeScopes: Set<String> = []
@@ -194,7 +195,9 @@ final class NativeHealthWriteBack {
                     guard let metadata = sample.metadata, metadata[Self.accountKey] as? String == tag,
                           let key = metadata[Self.recordKey] as? String, let day = metadata[Self.dayKey] as? String else { continue }
                     stored.append(NativeHealthExportStored(uuid: sample.uuid, key: key, day: day,
-                                                           value: sample.quantity.doubleValue(for: unit)))
+                                                           value: sample.quantity.doubleValue(for: unit),
+                                                           name: metadata[HKMetadataKeyFoodType] as? String,
+                                                           meal: metadata[Self.mealKey] as? String))
                     objects[sample.uuid] = sample
                 }
             }
@@ -223,6 +226,7 @@ final class NativeHealthWriteBack {
                     HKMetadataKeySyncVersion: version,
                 ]
                 if let name = sample.name { metadata[HKMetadataKeyFoodType] = name }
+                if let meal = sample.meal { metadata[Self.mealKey] = meal }
                 return HKQuantitySample(type: type, quantity: HKQuantity(unit: Self.unit(sample.kind), doubleValue: sample.value),
                                         start: sample.start, end: sample.start, metadata: metadata)
             }

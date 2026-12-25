@@ -31,6 +31,8 @@ struct NativeWorkoutView: View {
     @Environment(\.spotterAccent) private var accent
     @EnvironmentObject private var remarks: NativeSocialRemarks
     var showsAllPlans = false
+    /// 首页现在能不能接着打开上次没保存的编辑。正要打开链接、训练或欢迎页时为 false。
+    var canRestoreDraft = true
     var openSettings: (() -> Void)? = nil
     var openNutrition: ((Date) -> Void)? = nil
     var openAllPlans: (() -> Void)? = nil
@@ -192,9 +194,15 @@ struct NativeWorkoutView: View {
                 }, start: { queuedPlanStart = $0 })
             }
         }
-        .task {
+        .task(id: canRestoreDraft) {
             // 编辑到一半时 App 被系统结束，下次打开首页就接着编辑。
-            guard !showsAllPlans, planEditor == nil, let draft = NativePlanDraftRecovery.take(store) else { return }
+            guard canRestoreDraft, !showsAllPlans, planEditor == nil else { return }
+            // 等弹层完全收起再取。取出时会删掉文件，这之前文件一直留在本机。
+            repeat {
+                do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
+            } while UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
+                .contains { $0.rootViewController?.presentedViewController != nil }
+            guard planEditor == nil, let draft = NativePlanDraftRecovery.take(store) else { return }
             planEditor = draft
         }
         .sheet(item: $planScheduleAction) { action in

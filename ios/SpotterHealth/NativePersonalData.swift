@@ -581,11 +581,9 @@ struct NativeBodyData: View {
         do {
             try await api.spotterSend("/api/library", body: ["action": "remove", "kind": "nutrition", "id": record.id, "expectedOwner": owner])
             if editing == record.id { clearReading() }
-            // 从 Apple 健康导入的读数记作已处理，自动同步不会再加回来。
-            if !record.measuredAt.isEmpty {
-                let preferences = NativeHealthPreferences(origin: api.origin, owner: owner)
-                preferences.sentBodySamples = NativeHealthSentSamples.merged(preferences.sentBodySamples, adding: [record.id])
-            }
+            // 记作已处理。导入后又编辑过的读数没有 measuredAt，也不能被自动同步再加回来。
+            let preferences = NativeHealthPreferences(origin: api.origin, owner: owner)
+            preferences.sentBodySamples = NativeHealthSentSamples.merged(preferences.sentBodySamples, adding: [record.id])
             message = "已删除 \(record.day) 的\(metric.name)记录。"
             await load(updateProfile: false)
             NotificationCenter.default.post(name: .spotterNativeNutritionUpdated, object: nil)

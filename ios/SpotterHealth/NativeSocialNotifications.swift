@@ -368,6 +368,8 @@ final class SpotterNotificationDelegate: NSObject, UIApplicationDelegate, UNUser
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+        // 训练提醒是本地通知，没有 notificationId。App 开着时也要显示，否则当天这条就没了。
+        if notification.request.identifier.hasPrefix("spotter.training.reminder.") { return [.banner, .sound, .list] }
         guard let id = notification.request.content.userInfo["notificationId"] as? String,
               await NativeSocialNotifications.shared.shouldPresentPush(id: id) else { return [] }
         return [.banner, .sound, .list]

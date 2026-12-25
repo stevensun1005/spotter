@@ -31,6 +31,8 @@ struct NativeHealthExportSample: Equatable, Sendable {
     let start: Date
     /// Food name of a meal.
     let name: String?
+    /// 餐次。只有饮食有，改了餐次就换成新的时间。
+    var meal: String? = nil
 
     /// Identifies the sample across runs. One record can produce several quantities.
     var key: String { record + "#" + kind.rawValue }
@@ -42,6 +44,9 @@ struct NativeHealthExportStored: Equatable, Sendable {
     let key: String
     let day: String
     let value: Double
+    var name: String? = nil
+    /// 旧版本写入的样本没有餐次，只按日期和数值比对。
+    var meal: String? = nil
 
     var kind: NativeHealthExportSample.Kind? {
         key.split(separator: "#").last.flatMap { NativeHealthExportSample.Kind(rawValue: String($0)) }
@@ -149,19 +154,19 @@ enum NativeHealthExportPlan {
         var result: [NativeHealthExportSample] = []
         for row in rows where row.kind == "nutrition" && !row.id.isEmpty && row.day >= from && row.day <= to {
             guard seen.insert(row.id).inserted else { continue }
-            func add(_ kind: Kind, _ value: Double, at time: (hour: Int, minute: Int), name: String? = nil) {
+            func add(_ kind: Kind, _ value: Double, at time: (hour: Int, minute: Int), name: String? = nil, meal: String? = nil) {
                 guard kinds.contains(kind), value.isFinite, value > 0,
                       let time = startTime(day: row.day, hour: time.hour, minute: time.minute, now: now, calendar: calendar) else { return }
-                result.append(NativeHealthExportSample(record: row.id, kind: kind, value: value, day: row.day, start: time, name: name))
+                result.append(NativeHealthExportSample(record: row.id, kind: kind, value: value, day: row.day, start: time, name: name, meal: meal))
             }
             switch row.type {
             case "meal":
                 let time = mealTime(row.meal)
                 let name = row.name.isEmpty ? nil : row.name
-                add(.energy, row.calories, at: time, name: name)
-                add(.protein, row.protein, at: time, name: name)
-                add(.carbs, row.carbs, at: time, name: name)
-                add(.fat, row.fat, at: time, name: name)
+                add(.energy, row.calories, at: time, name: name, meal: row.meal)
+                add(.protein, row.protein, at: time, name: name, meal: row.meal)
+                add(.carbs, row.carbs, at: time, name: name, meal: row.meal)
+                add(.fat, row.fat, at: time, name: name, meal: row.meal)
             case "water":
                 add(.water, row.ml, at: (12, 0))
             case "weight":
@@ -184,7 +189,10 @@ enum NativeHealthExportPlan {
         var remove: [UUID] = []
         for sample in wanted {
             var copies = remaining.removeValue(forKey: sample.key) ?? []
-            if let match = copies.firstIndex(where: { $0.day == sample.day && abs($0.value - sample.value) < tolerance }) {
+            if let match = copies.firstIndex(where: {
+                $0.day == sample.day && abs($0.value - sample.value) < tolerance &&
+                    ($0.meal == nil || ($0.meal == sample.meal && $0.name == sample.name))
+            }) {
                 copies.remove(at: match)
             } else {
                 save.append(sample)

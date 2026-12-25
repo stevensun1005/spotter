@@ -918,7 +918,7 @@ private struct NativeProgramCopyWeek: View {
                         if $0 { targets.insert(number) } else { targets.remove(number) }
                     }))
                 }
-            } header: { Text("目标周次") } footer: { Text("复制会替换所选周的草稿内容，目标日期按周次计算。") }
+            } header: { Text("目标周次") } footer: { Text("复制会替换所选周的草稿内容，目标日期按周次计算。目标周已排入日历、但这次没有对应训练日的旧训练会留在日历里，需要到「训练 → 我的计划」删除。") }
             if let issue { Text(issue).font(.footnote).foregroundStyle(SpotterPalette.danger) }
             Button("确认复制") {
                 do {
@@ -1085,7 +1085,7 @@ private struct NativeProgramPreviewScreen: View {
                 Button(preview.writable == 0 ? "无需写入" : "确认写入 \(preview.writable) 节") {
                     Task { await act { try await commit(preview); dismiss() } }
                 }.buttonStyle(SpotterNativeButtonStyle(primary: true)).disabled(busy || preview.writable == 0)
-            } footer: { Text("已进行、已完成及单独改过的训练会保留。日历有新修改时，需重新核对后再确认。") }
+            } footer: { Text("已进行、已完成及单独改过的训练会保留。已从草稿移除或被复制替换的训练不会自动从日历删除，请到「训练 → 我的计划」处理。日历有新修改时，需重新核对后再确认。") }
         }
         .navigationTitle("核对周期排期").navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() }.disabled(busy) } }

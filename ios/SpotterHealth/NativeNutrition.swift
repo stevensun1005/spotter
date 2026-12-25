@@ -2934,8 +2934,23 @@ private struct NativeNutritionVoice: View {
         }
         do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
         let foods = personal
-        let work = Task.detached(priority: .userInitiated) {
-            NativeFoodSearchIndex.matching(foods, text: text, includeCatalog: true)
+        let work = Task.detached(priority: .userInitiated) { () -> [NativeNutritionFood] in
+            let found = NativeFoodSearchIndex.matching(foods, text: text, includeCatalog: true)
+            guard !Task.isCancelled else { return [] }
+            // 「一个梨」这类一个字的食物名：先去掉已经找到的名称，剩下的话里还有才补在后面。
+            var rest = NativeNutritionFood.searchKey(text)
+            let names = found.flatMap { [$0.name] + $0.aliases }.map { NativeNutritionFood.searchKey($0) }
+            for name in names.filter({ $0.count > 1 }).sorted(by: { $0.count > $1.count }) {
+                rest = rest.replacingOccurrences(of: name, with: " ")
+            }
+            let listed = Set(found.map(\.id))
+            let short = (foods + NativeNutritionFood.builtIn).filter { food in
+                !listed.contains(food.id) && ([food.name] + food.aliases).contains { label in
+                    let key = NativeNutritionFood.searchKey(label)
+                    return key.count == 1 && rest.contains(key)
+                }
+            }
+            return Array(found.prefix(short.isEmpty ? 15 : 10)) + short
         }
         let found = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
         guard !Task.isCancelled else { return }

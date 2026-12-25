@@ -110,8 +110,10 @@ struct NativePlan: Equatable, Sendable {
         return title.replacingOccurrences(of: #"^W\d{2} D\d\s*·\s*"#, with: "", options: .regularExpression)
     }
     var weekDay: String {
-        [raw["week"] == .null ? "" : "第 \(Int(raw["week"].number)) 周",
-         raw["day"] == .null ? "" : "第 \(Int(raw["day"].number)) 练"].filter { !$0.isEmpty }.joined(separator: " · ")
+        // 周期里的 day 是这一周的第几天，单独填写的才是第几练。
+        let unit = raw["programId"].string.isEmpty ? "练" : "天"
+        return [raw["week"] == .null ? "" : "第 \(Int(raw["week"].number)) 周",
+                raw["day"] == .null ? "" : "第 \(Int(raw["day"].number)) \(unit)"].filter { !$0.isEmpty }.joined(separator: " · ")
     }
     var date: String { raw["date"].string }
     var category: String { raw["category"].string }
