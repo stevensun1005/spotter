@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { cleanPlan, planSchema, type Move, type Plan } from "@/features/plans/model";
+import { cleanPlan, planMoveSchema, planSchema, type Move, type Plan } from "@/features/plans/model";
 import { phaseOf } from "@/features/plans/move-phase";
 import { dateSchema, offsetDate, weekdayIndex } from "@/shared/dates";
 import { guidedDateRanges, guidedMessage, guidedMoveNameKey, guidedSchema, guidedWeeks, maxGuidedSessions,
@@ -108,8 +108,29 @@ function normalizeGuidedPlan(item: z.infer<typeof draftedPlan>, guided: GuidedDr
   return cleanPlan({ ...item, exercises: [...warmup, ...work], shared: false });
 }
 
+const moveFields = planMoveSchema.innerType().innerType().shape;
+const moveLabels = ["block", "station", "cue", "tempo", "sourceSlot", "sourceName", "restSeconds", "repsMax", "targetRpe"] as const;
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** A label outside its limits is left out, so it does not cost the whole plan. Sets, reps, loads and dates stay strict. */
+function withoutBrokenLabels(move: unknown) {
+  if (!isRecord(move)) return move;
+  const cue = typeof move.cue === "string" ? move.cue.trim().slice(0, 220) : move.cue;
+  const cleaned: Record<string, unknown> = { ...move, cue };
+  for (const label of moveLabels) if (!moveFields[label].safeParse(cleaned[label]).success) delete cleaned[label];
+  const { reps, repsMax } = cleaned;
+  if (typeof repsMax === "number" && !(typeof reps === "number" && reps > 0 && repsMax >= reps)) delete cleaned.repsMax;
+  return cleaned;
+}
+
+function tidyDraft(value: unknown) {
+  if (!isRecord(value) || !Array.isArray(value.plans)) return value;
+  return { ...value, plans: value.plans.map((plan) => isRecord(plan) && Array.isArray(plan.exercises)
+    ? { ...plan, exercises: plan.exercises.map(withoutBrokenLabels) } : plan) };
+}
+
 export function normalizeCoachDraft(value: unknown, request: CoachRequest): CoachResponse | null {
-  const draft = draftResultSchema.safeParse(value);
+  const draft = draftResultSchema.safeParse(tidyDraft(value));
   if (!draft.success) return null;
   const to = coachDraftEnd(request);
   const guided = request.guided;

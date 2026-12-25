@@ -176,6 +176,9 @@ test("text meal logging estimates the confirmed meal in the same conversation", 
   assert.match(calls[0].system, /不要声称已写入饮食/u);
   assert.ok(calls[0].messages[0].content.endsWith(JSON.stringify(messages)));
 
+  respond(photoTool("prepare_meal_log", { meal: "午餐", ...draft, estimate: "估".repeat(300) }));
+  assert.equal((await checked(post(owner, { ...chat, messages, mealLogging: { date: localDate } }))).mealAction.estimate, "估".repeat(240));
+
   respond(photoTool("ask_meal_log_details", { question: ask }));
   assert.deepEqual((await checked(post(owner, { ...chat, messages, mealLogging: { date: localDate } }))).mealAction,
     { kind: "needs", question: ask });
@@ -643,6 +646,19 @@ test("only opted-in, in-range and non-coaching plans from the signed-in account 
   await checked(post(second, { ...chat, includePlans: true }));
   assert.match(calls[3].messages[0].content[0].text, /PRIVATE_OTHER_ACCOUNT/);
   assert.doesNotMatch(calls[3].messages[0].content[0].text, /OWN_CALENDAR_PLAN|OWN_THIS_WEEK|PRIVATE_COACHING_ASSIGNMENT/);
+});
+
+test("a label outside its limits is left out instead of failing the whole draft", async (t) => {
+  const { respond } = setup(t);
+  const move = { ...exercise, block: "A".repeat(40), restSeconds: 900, repsMax: 1, targetRpe: 12, cue: "慢".repeat(300) };
+  respond(() => providerDraft({ ...plan, exercises: [move, { ...exercise, targetRpe: 8 }] }));
+  const { draft } = await checked(post(owner, { ...draftRequest, draftDays: 1 }));
+  const [first, second] = draft.plans[0].exercises;
+  for (const label of ["block", "restSeconds", "repsMax", "targetRpe"]) assert.equal(first[label], undefined, label);
+  assert.equal(first.cue, "慢".repeat(220));
+  assert.equal(second.targetRpe, 8);
+  respond(() => providerDraft({ ...plan, exercises: [{ ...exercise, sets: 99 }] }));
+  await checked(post(owner, { ...draftRequest, draftDays: 1 }), 502);
 });
 
 test("drafts are date-bounded, private, and repeatable without writing plans", async (t) => {

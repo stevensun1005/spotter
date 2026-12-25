@@ -70,12 +70,15 @@ test("the existing Sites MCP keeps old tools and runs the new draft/program work
   const noId = { jsonrpc: "2.0", method: "tools/call", params: { name: "stage_spotter_plans", arguments: { profileRef, requestId: crypto.randomUUID(), plans: [plan] } } };
   assert.equal((await official.POST(request("/mcp", noId))).status, 400);
   assert.equal(db.sqlite.prepare("SELECT COUNT(*) AS n FROM agent_plan_drafts").get().n, 1);
-  const program = { id: crypto.randomUUID(), title: "Synthetic cycle", startDate: "2026-11-27", weeks: 1, phases: [], sessions: [{ id: crypto.randomUUID(), week: 1, day: 1, plan: { ...plan, date: "2026-11-27" } }] };
+  // The published schema gives minutes, shared and video a default here too.
+  const short = { title: "Synthetic short plan", date: "2026-11-28", category: plan.category, exercises: plan.exercises };
+  const program = { id: crypto.randomUUID(), title: "Synthetic cycle", startDate: "2026-11-27", weeks: 1, phases: [], sessions: [
+    { id: crypto.randomUUID(), week: 1, day: 1, plan: { ...plan, date: "2026-11-27" } }, { id: crypto.randomUUID(), week: 1, day: 2, plan: short }] };
   const stagedProgram = JSON.parse((await invoke("stage_spotter_program", { profileRef, program, revision: null })).content[0].text);
   const preview = JSON.parse((await invoke("preview_spotter_program", { profileRef, programId: program.id, revision: stagedProgram.revision })).content[0].text);
-  assert.equal(preview.counts.new, 1);
+  assert.equal(preview.counts.new, 2);
   const committed = await invoke("commit_spotter_program", { profileRef, programId: program.id, revision: stagedProgram.revision, previewToken: preview.token, confirmed: true });
-  assert.equal(JSON.parse(committed.content[0].text).added, 1);
+  assert.equal(JSON.parse(committed.content[0].text).added, 2);
 });
 
 test("legacy Sites plan appends resolve exact actions and keep existing plan retries idempotent", async (t) => {

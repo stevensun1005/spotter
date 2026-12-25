@@ -17,6 +17,7 @@ import {
   AgentPack, BodyView, BuddyFinder, CoachingView, CoachMealPhoto, DataView, FriendsView, ImportView, NutritionView, PlanAssistant,
   ProgramView, ProteinWarehouse, SettingsContent, Stats,
 } from "./late-views";
+import { sameJson } from "@/shared/same-json";
 import { asDate, momentText } from "@/shared/dates";
 import { loadLateModules } from "@/shared/late-view";
 import { Toast, useLostFocus } from "@/shared/ui";
@@ -796,6 +797,22 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
     setToast(demo ? "已添加到演示计划" : "计划已保存到云端");
   }
 
+  async function saveCoachDraft(items: KeyedPlan[], replaced: readonly KeyedPlan[]) {
+    await savePlans(items, true, false);
+    const stale = replaced.flatMap(({ id, data }) => {
+      const plan = plans.find((item) => item.id === id && item.owner === me.id);
+      return plan ? [{ plan, untouched: sameJson(plan.data, data) && !completionFor(plan) && !drafts.some(([, draft]) => draft.planId === id) }] : [];
+    });
+    let kept = 0;
+    for (const { plan, untouched } of stale) {
+      if (!untouched) { kept++; continue; }
+      try { await post({ action: "delete", id: plan.id, kind: "plan", revision: plan.updated }); }
+      catch { kept++; }
+    }
+    if (kept < stale.length) await refresh();
+    return kept;
+  }
+
   function upsertLocalDraft(id: string, data: Session) {
     liveClocks.remember(id, data);
     const saved = checkpointClock(data);
@@ -1255,7 +1272,7 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
                 return summary;
               },
               saveWeight: viewer ? ({ id, date, kg }) => library.save({ kind: "nutrition", id, date, entry: { type: "weight", kg } }, undefined, viewer.id) : undefined,
-              saveDraft: viewer ? (items) => savePlans(items, true, false) : undefined,
+              saveDraft: viewer ? saveCoachDraft : undefined,
               startWorkout: () => { setCoachSheet(undefined); open({ kind: "launch" }); },
             }}
             saved={() => { void refresh(); void library.load(); go("plans"); }} />

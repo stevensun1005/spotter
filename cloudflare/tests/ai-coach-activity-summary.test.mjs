@@ -29,6 +29,28 @@ test("plan dialogue follows the requested dates and carries the draft window thr
   assert.equal(asksToReviseDraft("为什么把俯卧撑换成哑铃卧推"), false);
 });
 
+test("how often, which session and how long someone paused do not set the length of a plan", () => {
+  const xmas = "2026-12-25";
+  const window = (text, previous, plans) => {
+    const { date, draftDays } = draftWindowFor(text, xmas, previous, plans);
+    return date + " +" + draftDays;
+  };
+  for (const [text, expected] of Object.entries({
+    "帮我制定一个每周4天的训练计划": "2026-12-25 +7", "一周练四天，帮我排": "2026-12-25 +7", "Make me a 4 days a week training plan": "2026-12-25 +7",
+    "从下周开始每周4天": "2026-12-28 +7", "从明天开始，每周练3次": "2026-12-26 +7", "今天有点累，帮我排下周的计划": "2026-12-28 +7",
+    "练三天休一天的计划": "2026-12-25 +7", "隔两天练一次的计划": "2026-12-25 +7",
+    "已经休息了10天，帮我排计划": "2026-12-25 +7", "两周没练了，帮我排个恢复计划": "2026-12-25 +7",
+    "12周的增肌计划": "2026-12-25 +28", "四周增肌计划，每周四练": "2026-12-25 +28", "排 3 天居家训练": "2026-12-25 +3",
+    "1月5日的训练": "2027-01-05 +1", "1月5日到11日的计划": "2027-01-05 +7", "28号和30号各练一次": "2026-12-28 +3",
+    "2027-01-04 到 2027-01-10 的训练": "2027-01-04 +7", "明天的训练": "2026-12-26 +1",
+  })) assert.equal(window(text), expected, text);
+  const drafted = { date: xmas, draftDays: 7 };
+  for (const text of ["健身房，4天", "把第3天的卧推换成俯卧撑", "改成每周3天", "把第二周的深蹲换成腿举", "把其中一次换成跑步", "减少一次"]) assert.equal(window(text, drafted), "2026-12-25 +7", text);
+  assert.equal(window("缩短到3天", drafted), "2026-12-25 +3");
+  assert.equal(window("延长到两周", drafted), "2026-12-25 +14");
+  assert.equal(window("把30号的训练改短一点", drafted, [{ date: xmas }, { date: "2026-12-31" }]), "2026-12-25 +7");
+});
+
 function lift(date, owner = own, kind = "log", done = true) {
   const plan = { title: "合成力量训练", date, category: "力量训练", minutes: 55, shared: false, video: "",
     exercises: [{ name: "单手哑铃卧推", weight: 10, unit: "lb", reps: 8, seconds: 0, sets: 2 }] };

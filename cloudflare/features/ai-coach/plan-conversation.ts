@@ -9,26 +9,59 @@ export function asksToReviseDraft(message: string) {
   return /^(?:请|能不能|可以|麻烦|帮我|给我|我想|我希望|想|把|将|这(?:次|个|份|套)(?:训练|计划|动作)?[，, ]?)*\s*(?:把.+?(?:换(?:成|为)|改(?:成|为|到)|替换|去掉|删掉|移到)|(?:换成|改成|改一下|改到|调整|替换|取消|去掉|删掉|去除|加上|新增|增加|减掉|减少|缩短|延长|移到|挪到|简单一点|轻松一点|短一点|再(?:少|多|轻|短|长)一点)|change\b|swap\b|replace\b|remove\b|add\b|adjust\b|make it\b|move\b)/u.test(text);
 }
 
+const numeral = "[\\d一二两三四五六七八九十]{1,3}";
+const range = numeral + "(?:\\s*(?:-|~|到|至|或)\\s*" + numeral + ")?";
+const week = "(?:周|星期|礼拜)";
+// 每周4天, 一周练3-4天 and 4 days a week say how often, not how long. 一周 itself still is a length.
+const frequency = new RegExp(`每(?:个|一)?${week}[^,，。;；\\n]{0,8}?${range}\\s*(?:天|次|练|节|堂|回)?|` +
+  `(?<=[一两1-4]\\s*个?${week}[^,，。;；\\n]{0,6}?)${range}\\s*(?:天|次|节|堂)|${range}\\s*天\\s*(?:每|一)${week}|` +
+  `练\\s*${numeral}\\s*天?\\s*[,，]?\\s*(?:休|歇)(?:息)?\\s*${numeral}\\s*天?|(?:每隔?|隔)\\s*${numeral}\\s*天|每?隔(?:一)?天|` +
+  "\\bevery\\s+\\d{1,2}\\s*days?\\b|\\b\\d{1,2}(?:\\s*(?:-|to|or)\\s*\\d{1,2})?[\\s-]*(?:days?|times|x|sessions?|workouts?)\\s*(?:a|per|each|every|\\/)\\s*week\\b", "gu");
+// 第3天 names a session, and 休息了10天 or 两周没练 is time that has gone by.
+const notLength = new RegExp(`第\\s*${numeral}\\s*(?:天|${week}|个${week}|次|节|堂|组)|\\b(?:day|week)\\s*\\d{1,2}\\b|` +
+  `(?:了|过去|最近|近|没练|没动|没去|没训练)\\s*(?:快|大概|大约|将近|差不多|整整)?\\s*${numeral}\\s*(?:天|个?${week})(?:了|多)?|` +
+  `${numeral}\\s*(?:天|个?${week})(?:以?前|没|不练|未)`, "gu");
+const starting = /(?:今天|明天|后天|\d\s*[日号]?|\d{4}-\d{2}-\d{2})\s*(?:开始|起(?!床))|(?:starting|from|beginning)\s+(?:on\s+)?(?:today|tomorrow|20\d{2})/u;
+
+/** 1月5日, 1月5日到11日 and 28号, when the day is in the coming weeks. */
+function spokenPlanDates(text: string, today: string) {
+  const soon = (month: number, day: number) => [0, 1].map((later) => [Number(today.slice(0, 4)) + later, month, day]
+    .map((part) => String(part).padStart(2, "0")).join("-"))
+    .find((date) => dateSchema.safeParse(date).success && date >= today && date <= offsetDate(today, 90));
+  const thisMonth = Number(today.slice(5, 7));
+  return [...text.matchAll(/(?:(?<!\d)(\d{1,2})\s*月\s*)?(?<![\d第])(\d{1,2})\s*[日号](?:\s*(?:到|至|-|~)\s*(?:(\d{1,2})\s*月\s*)?(\d{1,2})\s*[日号])?/gu)]
+    .flatMap(([, month, day, toMonth, toDay]) => {
+      const from = month ? soon(Number(month), Number(day)) : soon(thisMonth, Number(day)) ?? soon(thisMonth % 12 + 1, Number(day));
+      const to = from && toDay ? soon(Number(toMonth ?? from.slice(5, 7)), Number(toDay)) : undefined;
+      return [from, to].filter((date) => date !== undefined);
+    });
+}
+
 export function draftWindowFor(message: string, today: string, previous?: DraftWindow, priorPlans?: readonly Plan[]): DraftWindow {
-  const text = message.normalize("NFKC").toLowerCase();
-  const isoDates = (text.match(/(?<!\d)20\d{2}-\d{2}-\d{2}(?!\d)/g) ?? [])
-    .filter((date) => dateSchema.safeParse(date).success).sort();
+  const said = message.normalize("NFKC").toLowerCase();
+  const weekly = said.match(frequency) !== null;
+  const text = said.replace(frequency, " ").replace(notLength, " ");
+  const dates = [...(text.match(/(?<!\d)20\d{2}-\d{2}-\d{2}(?!\d)/g) ?? []).filter((date) => dateSchema.safeParse(date).success),
+    ...spokenPlanDates(text, today)].sort();
+  const nextWeek = /(?:下周|下星期|下礼拜|next week)/u.test(text);
   const relativeDay = /(?:后天|day after tomorrow)/u.test(text) ? 2
     : /(?:明天|tomorrow)/u.test(text) ? 1
-    : /(?:今天|今日|今晚|today|tonight)/u.test(text) ? 0 : undefined;
-  const nextWeek = /(?:下周|下星期|next week)/u.test(text);
-  const mentionedDate = isoDates[0] ?? (relativeDay === undefined
+    : !nextWeek && /(?:今天|今日|今晚|today|tonight)/u.test(text) ? 0 : undefined;
+  const mentionedDate = dates[0] ?? (relativeDay === undefined
     ? nextWeek ? offsetDate(today, 7 - weekdayIndex(today)) : undefined
     : offsetDate(today, relativeDay));
-  const weeks = text.match(/([1-4])\s*(?:周|个星期|weeks?)|([一二两三四])\s*(?:周|个星期)/u);
-  const weekCount = weeks?.[1] ? Number(weeks[1]) : ({ 一: 1, 二: 2, 两: 2, 三: 3, 四: 4 } as Record<string, number>)[weeks?.[2] ?? ""] ?? 0;
-  const days = text.match(/(?<![\d-])(\d{1,2})\s*(?:天|days?\b)/u)?.[1];
+  const weeks = text.match(/(?<![\d-])(\d{1,2})\s*(?:周|个星期|个礼拜|weeks?\b)|(?<![一二两三四五六七八九十周期拜])([一二两三四])\s*(?:周|个星期|个礼拜)(?![一二三四五六日天])/u);
+  const weekCount = weeks?.[1] ? Math.min(4, Number(weeks[1])) : ({ 一: 1, 二: 2, 两: 2, 三: 3, 四: 4 } as Record<string, number>)[weeks?.[2] ?? ""] ?? 0;
+  // While a draft is discussed, 4天 usually means days of training. Only a stated length changes the window then.
+  const days = text.match(previous ? /(?:接下来|未来|往后|连续|缩短(?:到|成|为)|缩(?:到|成)|延长(?:到|成|为)|\bnext)\s*(\d{1,2})\s*(?:天|days?\b)/u
+    : /(?<![\d-])(\d{1,2})\s*(?:天|days?\b)/u)?.[1];
   const span = weekCount ? weekCount * 7 : days ? Math.max(1, Math.min(28, Number(days))) : undefined;
   const date = mentionedDate ?? previous?.date ?? today;
-  const singleSession = relativeDay !== undefined || isoDates.length === 1 || /(?:一堂|一次|一节|one session|one workout)/u.test(text);
+  const singleSession = !weekly && !starting.test(text) && (previous && !mentionedDate ? false
+    : relativeDay !== undefined || dates.length === 1 || /(?:一堂|一次|一节|one session|one workout)/u.test(text));
   const draftDays = span ?? (singleSession ? 1 : nextWeek ? 7 : previous?.draftDays ?? 7);
   const canCarryOldDates = mentionedDate && priorPlans?.length && !/(?:全部|所有|整份|整套|entire|all sessions)/u.test(text);
-  const candidates = [date, offsetDate(date, draftDays - 1), ...isoDates, ...(canCarryOldDates ? priorPlans.map((plan) => plan.date) : [])].sort();
+  const candidates = [date, offsetDate(date, draftDays - 1), ...dates, ...(canCarryOldDates ? priorPlans.map((plan) => plan.date) : [])].sort();
   const start = candidates[0];
   const end = candidates[candidates.length - 1];
   if (end > offsetDate(start, 27)) return { date, draftDays };
