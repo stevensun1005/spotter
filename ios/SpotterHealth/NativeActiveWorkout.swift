@@ -246,7 +246,6 @@ struct NativeActiveWorkoutView: View {
             }
             .presentationDetents(item.detents)
             .presentationDragIndicator(.visible)
-            .interactiveDismissDisabled(item == .finish && store.isBusy)
         }
     }
 
@@ -273,7 +272,6 @@ struct NativeActiveWorkoutView: View {
                 panel = .exerciseSettings
             }
         }
-        .disabled(store.isBusy)
     }
 
     @ViewBuilder private func exerciseSettingsPanel(_ request: ExerciseSettingsRequest) -> some View {
@@ -467,13 +465,12 @@ struct NativeActiveWorkoutView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 focusedHeaderIcon(session.isRunning ? "暂停计时" : "继续计时", symbol: session.isRunning ? "pause.fill" : "play.fill") { store.toggleClock() }
-                    .disabled(store.isBusy)
                     .accessibilityIdentifier("workout-clock-toggle")
                 focusedHeaderIcon("撤销上一组", symbol: "arrow.uturn.backward", action: undoLatestSet)
-                    .disabled(store.undoableSet == nil || store.isBusy || edit != nil)
+                    .disabled(store.undoableSet == nil || edit != nil)
                     .accessibilityIdentifier("workout-undo-set")
                 Button { finish(entry) } label: {
-                    Text(store.isBusy ? "正在保存" : "结束训练")
+                    Text("结束训练")
                         .font(.caption.weight(.bold)).lineLimit(1)
                         .padding(.horizontal, 9).frame(minHeight: 44)
                         .foregroundStyle(accent.tint)
@@ -481,7 +478,7 @@ struct NativeActiveWorkoutView: View {
                         .contentShape(Capsule())
                 }
                 .buttonStyle(.spotterPress)
-                .disabled(store.isBusy || edit != nil)
+                .disabled(edit != nil)
                 .accessibilityIdentifier("workout-finish")
             }
             HStack(spacing: 10) {
@@ -502,6 +499,7 @@ struct NativeActiveWorkoutView: View {
             }
         }
         .padding(.horizontal, 14).padding(.top, 6).padding(.bottom, 4)
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
 
     private func focusedHeaderIcon(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
@@ -542,7 +540,6 @@ struct NativeActiveWorkoutView: View {
                             .contentShape(Rectangle())
                     }
                         .buttonStyle(.spotterPress)
-                        .disabled(store.isBusy)
                         .accessibilityLabel(session.isRunning ? "暂停计时" : "继续计时")
                         .accessibilityIdentifier("workout-clock-toggle")
                 }
@@ -556,13 +553,13 @@ struct NativeActiveWorkoutView: View {
                 }
                 .buttonStyle(.spotterPress)
                 .opacity(store.undoableSet == nil ? 0.4 : 1)
-                .disabled(store.undoableSet == nil || store.isBusy || edit != nil)
+                .disabled(store.undoableSet == nil || edit != nil)
                 .accessibilityLabel("撤销上一组")
                 .accessibilityIdentifier("workout-undo-set")
-                Button(store.isBusy ? "正在保存" : "结束训练") { finish(entry) }
+                Button("结束训练") { finish(entry) }
                     .spotterText(14, .bold, limit: 1.15).buttonStyle(SpotterNativeButtonStyle(primary: true))
                     .fixedSize(horizontal: true, vertical: false)
-                    .disabled(store.isBusy || edit != nil)
+                    .disabled(edit != nil)
                     .accessibilityIdentifier("workout-finish")
             }
             HStack(alignment: .center, spacing: 10) {
@@ -638,7 +635,7 @@ struct NativeActiveWorkoutView: View {
     @ViewBuilder private func focusedWorkout(_ session: NativeWorkoutSession, position: NativeWorkoutSession.SetPosition?,
                                              next: NativeWorkoutSession.SetPosition?, resting: Bool) -> some View {
         if resting {
-            NativeFocusedWorkoutRestView(session: session, next: showNext ? next : nil, isBusy: store.isBusy,
+            NativeFocusedWorkoutRestView(session: session, next: showNext ? next : nil,
                                          onAdjust: { change in store.mutate { $0.adjustRest(by: change) } },
                                          onTick: observeRestTime)
                 .onDisappear { lastRestRemaining = nil }
@@ -652,7 +649,7 @@ struct NativeActiveWorkoutView: View {
             NativeFocusedWorkoutSetView(session: session, position: position,
                                         next: showNext ? followingSet(in: session, after: position) : nil,
                                         previous: previousLine, previousUnit: previous?.unit, showTempo: showTempo,
-                                        showEffort: showEffort, isBusy: store.isBusy,
+                                        showEffort: showEffort,
                                         onSelect: { selected in edit = nil; focusedSet = selected },
                                         onEdit: { key, right, value in
                                             activate(.init(move: position.move, row: position.row, key: key, right: right), value: value)
@@ -703,7 +700,6 @@ struct NativeActiveWorkoutView: View {
                 .contentShape(shape)
         }
         .buttonStyle(.spotterPress)
-        .disabled(store.isBusy)
         .padding(.horizontal, 14)
         .padding(.top, 5)
     }
@@ -783,7 +779,6 @@ struct NativeActiveWorkoutView: View {
                 .accessibilityLabel(rest.remainingSeconds > 0 ? "跳过休息" : "关闭休息计时")
                 .accessibilityIdentifier("workout-rest-skip")
         }
-        .disabled(store.isBusy)
     }
 
     private func restButton(_ title: String, action: @escaping () -> Void) -> some View {
@@ -902,7 +897,6 @@ struct NativeActiveWorkoutView: View {
             Label("沿用上次", systemImage: "arrow.uturn.backward")
                 .font(.caption.weight(.semibold))
         }
-        .disabled(store.isBusy)
         .accessibilityIdentifier("workout-reuse-exercise")
         .accessibilityHint("填入对应的未完成组，可以继续编辑")
     }
@@ -926,7 +920,6 @@ struct NativeActiveWorkoutView: View {
                 }
                 .buttonStyle(.spotterControl)
                 .font(.caption.weight(.semibold))
-                .disabled(store.isBusy)
                 .accessibilityIdentifier("workout-adopt-exercise-load")
             }
             .padding(9).background(SpotterPalette.wash, in: RoundedRectangle(cornerRadius: 10))
@@ -1021,7 +1014,6 @@ struct NativeActiveWorkoutView: View {
                     Button { store.cancelSetCountdown(at: position) } label: { Image(systemName: "xmark") }
                         .buttonStyle(.spotterControl)
                         .accessibilityLabel("取消计时")
-                        .disabled(store.isBusy)
                 }
                 .padding(.leading, 10)
                 .background(accent.selection, in: RoundedRectangle(cornerRadius: 12))
@@ -1033,7 +1025,7 @@ struct NativeActiveWorkoutView: View {
                     Label("开始计时", systemImage: "play.fill").frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.spotterControl)
-                .disabled(store.isBusy || running != nil)
+                .disabled(running != nil)
                 .accessibilityHint(running == nil ? "按本组秒数倒计时" : "已有一组正在计时")
                 .accessibilityIdentifier("workout-set-timer-start-\(id)")
             }
@@ -1102,7 +1094,6 @@ struct NativeActiveWorkoutView: View {
                     .accessibilityIdentifier("workout-watch")
             }
             footerAction("退出", symbol: "rectangle.portrait.and.arrow.right", action: exitWorkout)
-                .disabled(store.isBusy)
                 .accessibilityHint("暂停计时并返回")
                 .accessibilityIdentifier("workout-exit")
         }
@@ -1540,31 +1531,48 @@ private struct NativeWorkoutFinishPanel: View {
     var saved: (NativeWorkoutEntry) -> Void
     @Environment(\.dismiss) private var dismiss
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            Toggle("已喝蛋白粉", isOn: Binding(get: { store.active?.data["proteinShake"].bool ?? false }, set: { store.setProteinConsumed($0) })).spotterText(16, .semibold)
-            if let product = store.active?.data["proteinProduct"], product != .null {
-                VStack(alignment: .leading, spacing: 7) {
-                    Text(product["name"].string).spotterText(16, .bold)
-                    Text("1 勺 · \(product["scoopGrams"].number.formatted()) g · \(product["mixer"]["name"].string.isEmpty ? "水" : product["mixer"]["name"].string) \(product["cupMl"].number.formatted()) mL").spotterText(13).foregroundStyle(SpotterPalette.muted)
-                }.padding(14).frame(maxWidth: .infinity, alignment: .leading).spotterCard()
-            }
-            if store.proteinProducts.count > 1 {
-                Text("喝的是哪款？").spotterText(14, .semibold)
-                ForEach(Array(store.proteinProducts.enumerated()), id: \.offset) { _, product in
-                    Button { store.setProteinConsumed(true, productID: product["id"].string) } label: {
-                        HStack { Image(systemName: store.active?.data["proteinProduct"]["id"].string == product["id"].string ? "largecircle.fill.circle" : "circle"); Text(product["name"].string) }
-                    }.buttonStyle(.spotterPress)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                Toggle("已喝蛋白粉", isOn: Binding(get: { store.active?.data["proteinShake"].bool ?? false }, set: { store.setProteinConsumed($0) })).spotterText(16, .semibold)
+                if let product = store.active?.data["proteinProduct"], product != .null {
+                    VStack(alignment: .leading, spacing: 7) {
+                        Text(product["name"].string).spotterText(16, .bold)
+                        Text("1 勺 · \(product["scoopGrams"].number.formatted()) g · \(product["mixer"]["name"].string.isEmpty ? "水" : product["mixer"]["name"].string) \(product["cupMl"].number.formatted()) mL").spotterText(13).foregroundStyle(SpotterPalette.muted)
+                    }.padding(14).frame(maxWidth: .infinity, alignment: .leading).spotterCard()
+                }
+                if store.proteinProducts.count > 1 {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text("喝的是哪款？").spotterText(14, .semibold)
+                        ForEach(Array(store.proteinProducts.enumerated()), id: \.offset) { _, product in productRow(product) }
+                    }
+                }
+            }.padding(18).frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(alignment: .leading, spacing: 8) {
+                if let error = store.errorMessage { Text(error).spotterText(13).foregroundStyle(.red) }
+                HStack {
+                    Button("返回训练") { dismiss() }.buttonStyle(SpotterNativeButtonStyle(primary: false))
+                    Spacer()
+                    Button { Task { if let record = await store.finish(at: finishAt) { saved(record) } } } label: { Label("保存打卡", systemImage: "checkmark") }
+                        .buttonStyle(SpotterNativeButtonStyle(primary: true))
                 }
             }
-            if let error = store.errorMessage { Text(error).spotterText(13).foregroundStyle(.red) }
-            Spacer(minLength: 0)
+            .padding(.horizontal, 18).padding(.vertical, 10)
+            .frame(maxWidth: .infinity, alignment: .leading).background(SpotterPalette.background)
+        }
+        .background(SpotterPalette.background).navigationTitle("完成训练").navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func productRow(_ product: NativeJSON) -> some View {
+        let selected = store.active?.data["proteinProduct"]["id"].string == product["id"].string
+        return Button { store.setProteinConsumed(true, productID: product["id"].string) } label: {
             HStack {
-                Button("返回训练") { dismiss() }.buttonStyle(SpotterNativeButtonStyle(primary: false)).disabled(store.isBusy)
-                Spacer()
-                Button { Task { if let record = await store.finish(at: finishAt) { saved(record) } } } label: { Label(store.isBusy ? "正在保存" : "保存打卡", systemImage: "checkmark") }
-                    .buttonStyle(SpotterNativeButtonStyle(primary: true)).disabled(store.isBusy)
+                Image(systemName: selected ? "largecircle.fill.circle" : "circle").accessibilityHidden(true)
+                Text(product["name"].string).multilineTextAlignment(.leading)
             }
-        }.padding(18).background(SpotterPalette.background).navigationTitle("完成训练").navigationBarTitleDisplayMode(.inline)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
+        }.buttonStyle(.spotterPress).accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 

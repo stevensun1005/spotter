@@ -292,6 +292,7 @@ struct NativeSpotterApp: View {
                 if account.profile == nil {
                     clearTrainingLiveActivity()
                     if #available(iOS 17.0, *) {
+                        NativeWatchHeartRate.shared.updateWorkout(context: nil, snapshot: nil)
                         NativeWatchHeartRate.shared.updateTrainingCatalog(.init(binding: nil, options: []))
                     }
                 }
@@ -1154,7 +1155,7 @@ private struct NativeSpotterTabs: View {
             Task { await syncWorkoutHealthSummaries() }
         }
         .task(id: reminderSchedule) {
-            guard scenePhase == .active else { return }
+            // 锁屏时在手表上练完也要更新，否则练完了还会提醒。
             await NativeTrainingNotifications.shared.schedule(reminderSchedule)
         }
         .task(id: restAlert) {
@@ -1395,8 +1396,12 @@ private struct NativeSpotterTabs: View {
     }
 
     private var reminderSchedule: NativeTrainingNotifications.Schedule {
+        // 正在练的计划不再提醒。暂停后离开的仍然提醒。
+        let training: String? = workouts.active?.session?.isRunning == true ? workouts.active?.data["planId"].string : nil
         let days = reminderEnabled
-            ? Set(workouts.plans.lazy.filter { $0.owner == owner && !workouts.hasCompletedPlan(id: $0.id) }.map(\.day))
+            ? Set(workouts.plans.lazy.filter {
+                $0.owner == owner && $0.id != training && !workouts.hasCompletedPlan(id: $0.id)
+            }.map(\.day))
             : []
         return .init(enabled: reminderEnabled, time: reminderMinute, days: days, active: scenePhase == .active)
     }
@@ -2453,12 +2458,20 @@ final class NativeTrainingNotifications {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = .current
         let now = Date()
+        let needsCalendar = Calendar.current.identifier != .gregorian
         let dates: [(String, DateComponents)] = schedule.days.sorted().compactMap { day in
             let fields = day.split(separator: "-").compactMap { Int($0) }
             guard fields.count == 3, let date = calendar.date(from: .init(
                 year: fields[0], month: fields[1], day: fields[2], hour: schedule.time / 60, minute: schedule.time % 60
             )), date > now else { return nil }
-            return (prefix + day + "." + String(schedule.time), calendar.dateComponents([.year, .month, .day, .hour, .minute], from: date))
+            var id = prefix + day + "." + String(schedule.time)
+            var parts = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: date)
+            if needsCalendar {
+                // 不写明公历时，系统按手机的日历解读年份，用佛历或日本历的手机永远收不到提醒。
+                parts.calendar = calendar
+                id += ".gregorian." + calendar.timeZone.identifier
+            }
+            return (id, parts)
         }
         let upcoming = dates.prefix(28)
         let identifiers = Set(upcoming.map { $0.0 })

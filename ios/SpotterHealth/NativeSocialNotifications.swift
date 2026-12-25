@@ -80,7 +80,7 @@ final class NativeSocialNotifications: ObservableObject {
     private var refreshSequence = 0
     private var acceptedSequence = 0
     private var refreshing = 0
-    private var fetched = false
+    private(set) var fetched = false
     private var token: String?
     private var registeredToken: String?
     private var registeringToken: String?
@@ -400,8 +400,10 @@ struct NativeNotificationInbox: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     if items.isEmpty {
-                        if notifications.loading { ProgressView("正在读取通知…") }
-                        else {
+                        if notifications.loading || (!notifications.fetched && notifications.error == nil) { ProgressView("正在读取通知…") }
+                        else if !notifications.fetched {
+                            Button("重试") { Task { await notifications.refresh() } }.buttonStyle(.spotterControl)
+                        } else {
                             Label("还没有训练通知", systemImage: "bell.slash")
                                 .font(.subheadline).foregroundStyle(SpotterPalette.muted)
                                 .frame(maxWidth: .infinity, minHeight: 84)

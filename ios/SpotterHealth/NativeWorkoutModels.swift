@@ -322,7 +322,13 @@ enum NativePlanImport {
     }
 
     private static func textLines(_ raw: String) -> [String] {
-        raw.components(separatedBy: .newlines).map {
+        // 中文键盘可能输入全角数字。
+        let plain = String(raw.map { character -> Character in
+            guard character.unicodeScalars.count == 1, let code = character.unicodeScalars.first?.value else { return character }
+            if code == 0xFF0E { return "." }
+            return (0xFF10...0xFF19).contains(code) ? Character(UnicodeScalar(UInt8(code - 0xFEE0))) : character
+        })
+        return plain.components(separatedBy: .newlines).map {
             $0.replacingOccurrences(of: #"^[\s#*>•-]+|^\d+[.)、]\s*"#, with: "", options: .regularExpression)
                 .replacingOccurrences(of: "**", with: "")
                 .trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "|")))
@@ -341,9 +347,10 @@ enum NativePlanImport {
             let unitText = fields[5].lowercased()
             let minutesPerSet = unitText == "分钟" || unitText.hasPrefix("min")
             let timed = minutesPerSet || unitText.hasPrefix("秒") || unitText.hasPrefix("s")
-            var weight = captures(#"(\d+(?:\.\d+)?)\s*(kg|lbs?|公斤|磅)"#, in: fields[6]).first
+            // 小数点写成逗号的「12,5kg」也认，两位以上当成分开的数字。
+            var weight = captures(#"(\d+(?:\.\d+|,\d)?)\s*(kg|lbs?|公斤|磅)"#, in: fields[6]).first
             // 「深蹲 100kg 5×5」：重量写在组次前面。
-            if weight == nil, let leading = captures(#"^(.*?\S)[\s,，@：:]*?(\d+(?:\.\d+)?)\s*(kg|lbs?|公斤|磅)$"#, in: name).first {
+            if weight == nil, let leading = captures(#"^(.*?\S)[\s,，@：:]*?(\d+(?:\.\d+|,\d)?)\s*(kg|lbs?|公斤|磅)$"#, in: name).first {
                 name = leading[1].trimmingCharacters(in: separators)
                 weight = [leading[0], leading[2], leading[3]]
             }
@@ -351,7 +358,7 @@ enum NativePlanImport {
             var move = NativePreferenceKey.newMove(name: name, sets: Int(fields[2]) ?? 0,
                                                     reps: timed ? 0 : Int(fields[3]) ?? 0,
                                                     unit: unit.hasPrefix("lb") || unit == "磅" ? "lb" : "kg")
-            move["weight"] = .number(weight.flatMap { Double($0[1]) } ?? 0)
+            move["weight"] = .number(weight.flatMap { Double($0[1].replacingOccurrences(of: ",", with: ".")) } ?? 0)
             if timed { move["seconds"] = .number((Double(fields[3]) ?? 0) * (minutesPerSet ? 60 : 1)) }
             if !timed, let maximum = Double(fields[4]) { move["repsMax"] = .number(maximum) }
             if let rest = captures(#"(?:休息|rest)\s*[:：]?\s*(\d{1,3})\s*(?:秒|s\b)"#, in: fields[6]).first {

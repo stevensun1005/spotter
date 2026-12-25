@@ -408,7 +408,7 @@ struct NativeWorkoutView: View {
 
     private var compactUnscheduledDay: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Label("这天还没有安排", systemImage: "calendar")
+            Label(store.hasReadOverview ? "这天还没有安排" : store.isLoading ? "正在读取训练计划" : "训练计划还没读到", systemImage: "calendar")
                 .font(.subheadline).foregroundStyle(SpotterPalette.muted)
             if let next = store.nextPlan(after: selectedDay), let date = nativePlanDate(next.day) {
                 Button {
@@ -1083,7 +1083,7 @@ struct NativeWorkoutView: View {
             }.padding(12).spotterCard()
             if completedPlans {
                 let records = store.scheduleIndex.completedRecords
-                if records.isEmpty { emptyCard("还没有已完成的训练", symbol: "list.clipboard") }
+                if records.isEmpty { emptyList("还没有已完成的训练", unread: "训练记录") }
                 else { completedRows(records) }
                 if let before = earlierHistoryAnchor ?? store.recentHistoryStart {
                     Button {
@@ -1098,7 +1098,7 @@ struct NativeWorkoutView: View {
                 let plans = store.scheduleIndex.pendingPlans
                 let sessions = plans.filter { !isFollowAlong($0.data) }
                 let videos = plans.filter { isFollowAlong($0.data) }
-                if plans.isEmpty { emptyCard("还没有训练计划", symbol: "list.clipboard") }
+                if plans.isEmpty { emptyList("还没有训练计划", unread: "训练计划") }
                 if !sessions.isEmpty { planRows(sessions) }
                 if !videos.isEmpty {
                     followAlongHeading
@@ -1243,6 +1243,15 @@ struct NativeWorkoutView: View {
                 NativeRejectedCheckins(store: store, entries: rejected)
             }
         }.frame(maxWidth: .infinity, alignment: .leading).padding(14).spotterCard()
+    }
+
+    /// 还没读到云端内容时写明，免得像是计划和记录都没了。
+    @ViewBuilder private func emptyList(_ title: String, unread name: String) -> some View {
+        if store.hasReadOverview { emptyCard(title, symbol: "list.clipboard") }
+        else {
+            emptyCard(store.isLoading ? "正在读取" + name : name + "还没读到", symbol: "list.clipboard",
+                      detail: "联网后会自动读取，也可以下拉刷新。")
+        }
     }
 
     private func emptyCard(_ title: String, symbol: String, detail: String? = nil) -> some View {

@@ -167,7 +167,9 @@ struct NativeWorkoutDetailView: View {
             if case .object = current.data["cardio"] {
                 cardioSummary(current.data["cardio"])
             } else {
-                HStack(alignment: .top, spacing: 7) {
+                let layout = textSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 7)) : AnyLayout(HStackLayout(alignment: .top, spacing: 7))
+                layout {
                     summary("分钟", value: current.durationMinutes.formatted())
                     summary("完成组数", value: session.completedSets.formatted())
                     summary("容量 kg", value: session.volumeKg.formatted(.number.precision(.fractionLength(0...1))))

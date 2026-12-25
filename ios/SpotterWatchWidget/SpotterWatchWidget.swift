@@ -8,11 +8,16 @@ private struct WatchWidgetEntry: TimelineEntry {
     var active: SpotterWatchWidgetSnapshot.Active? { snapshot?.active(at: date) }
     var next: SpotterWatchWidgetSnapshot.Next? { snapshot?.next(at: date) }
 
+    private static func day(_ date: Date) -> String {
+        let parts = Calendar(identifier: .gregorian).dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
+    }
+
     static func example(at date: Date, active: Bool) -> Self {
         let snapshot = SpotterWatchWidgetSnapshot(
             generatedAt: date,
             active: active ? .init(completedSets: 8, totalSets: 16, isRunning: true) : nil,
-            next: .init(title: "下肢力量", scheduledDate: date)
+            next: .init(title: "下肢力量", day: Self.day(date))
         )
         return .init(date: date, snapshot: snapshot)
     }

@@ -421,18 +421,23 @@ private let nativeMacroColors = (carbs: SpotterPalette.color(0x7764c3), protein:
 private struct NativeMacroLine: View {
     let facts: NativeNutritionFood.Facts
     var font: Font = .caption
+    /// 文字放大后可以换行，数字不会被截断。底栏只有一行的位置，不换行。
+    var wraps = false
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    private var line: Text {
+        let dot = Text(" · ").foregroundColor(SpotterPalette.muted)
+        let carbs = Text("碳\u{00A0}" + nutritionNumber(facts.carbs)).foregroundColor(nativeMacroColors.carbs)
+        let protein = Text("蛋\u{00A0}" + nutritionNumber(facts.protein)).foregroundColor(nativeMacroColors.protein)
+        let fat = Text("脂\u{00A0}" + nutritionNumber(facts.fat)).foregroundColor(nativeMacroColors.fat)
+        return carbs + dot + protein + dot + fat
+    }
 
     var body: some View {
-        HStack(spacing: 5) {
-            Text("碳 " + nutritionNumber(facts.carbs)).foregroundStyle(nativeMacroColors.carbs)
-            Text("·").foregroundStyle(SpotterPalette.muted)
-            Text("蛋 " + nutritionNumber(facts.protein)).foregroundStyle(nativeMacroColors.protein)
-            Text("·").foregroundStyle(SpotterPalette.muted)
-            Text("脂 " + nutritionNumber(facts.fat)).foregroundStyle(nativeMacroColors.fat)
-        }
+        line
         .font(font.weight(.medium))
         .monospacedDigit()
-        .lineLimit(1)
+        .lineLimit(wraps && textSize >= .xxLarge ? nil : 1)
         .minimumScaleFactor(0.8)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("碳水 \(nutritionNumber(facts.carbs)) 克，蛋白质 \(nutritionNumber(facts.protein)) 克，脂肪 \(nutritionNumber(facts.fat)) 克")
@@ -1049,7 +1054,7 @@ struct NativeMealLogger: View {
                 Text(preset.foods.map(\.name).joined(separator: "、")).font(.caption).foregroundStyle(SpotterPalette.muted).lineLimit(1)
                 HStack(spacing: 6) {
                     Text(nutritionNumber(facts.calories) + " 千卡").font(.caption.weight(.semibold)).monospacedDigit()
-                    NativeMacroLine(facts: facts)
+                    NativeMacroLine(facts: facts, wraps: true)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1072,10 +1077,10 @@ struct NativeMealLogger: View {
         return HStack(spacing: 12) {
             Button { sheet = .portion(food, grams) } label: {
                 HStack(spacing: 12) {
-                    NativeFoodEmoji(emoji: food.emoji)
+                    if !textSize.isAccessibilitySize { NativeFoodEmoji(emoji: food.emoji) }
                     VStack(alignment: .leading, spacing: 3) {
                         HStack(spacing: 4) {
-                            Text(food.name).font(.subheadline.weight(.bold)).lineLimit(2)
+                            Text(food.name).font(.subheadline.weight(.bold)).lineLimit(textSize.isAccessibilitySize ? nil : 2)
                                 .fixedSize(horizontal: false, vertical: true)
                             if food.isPersonal {
                                 Text("我的").font(.caption2.weight(.semibold)).foregroundStyle(accent.tint)
@@ -1087,7 +1092,7 @@ struct NativeMealLogger: View {
                             Text(nutritionNumber(food.facts.calories)).font(.subheadline.weight(.bold)).monospacedDigit()
                             Text("千卡/100g").font(.caption).foregroundStyle(SpotterPalette.muted)
                         }
-                        NativeMacroLine(facts: food.facts)
+                        NativeMacroLine(facts: food.facts, wraps: true)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -1866,6 +1871,7 @@ private struct NativeMealBasketSheet: View {
     let saveTemplate: (() -> Void)?
 
     @State private var confirmingClear = false
+    @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.dismiss) private var dismiss
     @Environment(\.spotterAccent) private var accent
     @Environment(\.spotterInteractionMotion) private var motion
@@ -1884,7 +1890,7 @@ private struct NativeMealBasketSheet: View {
                             let quantity = items.reduce(0) { $0 + $1.selectedQuantity }
                             Text("千卡 · \(nutritionInput(quantity)) 份").font(.subheadline).foregroundStyle(SpotterPalette.muted)
                         }
-                        NativeMacroLine(facts: totals, font: .subheadline)
+                        NativeMacroLine(facts: totals, font: .subheadline, wraps: true)
                     }
                     .padding(14).frame(maxWidth: .infinity, alignment: .leading).spotterCard(radius: 16)
                     if items.isEmpty {
@@ -1895,7 +1901,7 @@ private struct NativeMealBasketSheet: View {
                         HStack(spacing: 10) {
                             NativeFoodEmoji(emoji: item.emoji, size: 42)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(item.name).font(.subheadline.weight(.bold)).lineLimit(2)
+                                Text(item.name).font(.subheadline.weight(.bold)).lineLimit(textSize.isAccessibilitySize ? nil : 2)
                                 Text(item.amountText).font(.caption).foregroundStyle(SpotterPalette.muted).monospacedDigit()
                                 Text(nutritionNumber(item.facts.calories) + " 千卡").font(.caption.weight(.semibold)).monospacedDigit()
                             }

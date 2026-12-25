@@ -10,7 +10,14 @@ struct SpotterWatchWidgetSnapshot: Codable, Equatable {
 
     struct Next: Codable, Equatable {
         let title: String
-        let scheduledDate: Date
+        /// yyyy-MM-dd。存日期而不是时刻，换了时区仍是同一天。
+        let day: String
+
+        var scheduledDate: Date {
+            let parts = day.split(separator: "-").compactMap { Int($0) }
+            guard parts.count == 3 else { return .distantPast }
+            return Calendar(identifier: .gregorian).date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2])) ?? .distantPast
+        }
     }
 
     var generatedAt: Date = .now

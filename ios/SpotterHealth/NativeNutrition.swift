@@ -1359,8 +1359,18 @@ struct NativeNutritionDetail: View {
             }
             if quickMeal?.rows.contains(where: { $0.id == id }) == true { quickMeal = nil }
             NotificationCenter.default.post(name: .spotterNativeNutritionUpdated, object: nil)
-        } catch { mutationError = error.localizedDescription }
+        } catch {
+            mutationError = error.localizedDescription
+            reloadDiaryIfChanged(error)
+        }
     }
+}
+
+/// 记录在别处改过时重新读取日记，关闭后看到的就是最新内容，再删或再改也能成功。
+@MainActor
+private func reloadDiaryIfChanged(_ error: Error) {
+    guard (error as? NativeAPIError)?.statusCode == 409 else { return }
+    NotificationCenter.default.post(name: .spotterNativeNutritionUpdated, object: nil)
 }
 
 private struct NativeMealCopyItem: Identifiable {
@@ -2390,7 +2400,10 @@ private struct NativeNutritionEditor: View {
             }
             NotificationCenter.default.post(name: .spotterNativeNutritionUpdated, object: nil)
             dismiss()
-        } catch { self.error = error.localizedDescription }
+        } catch {
+            self.error = error.localizedDescription
+            reloadDiaryIfChanged(error)
+        }
     }
 
     private var entryPayload: [String: Any]? {

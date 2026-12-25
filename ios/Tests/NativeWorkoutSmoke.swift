@@ -457,6 +457,10 @@ struct NativeWorkoutSmoke {
         expect(NativePlanImport.unreadLines("12 月 25 日 推日\n卧推 4 组，每组 8 次 60kg\n深蹲 100kg 五组 5 次\n总时长 60 分钟") == ["深蹲 100kg 五组 5 次"],
                "Lines that look like exercises but were not read are listed")
         expect(NativePlanImport.unreadLines("[{\"title\":\"5x5 组\"}]").isEmpty, "A JSON plan has no unread lines")
+        let decimals = NativePlan(raw: try NativePlanImport.parse("推日\n哑铃卧推 3×10，12,5 kg\n侧平举 7,5kg 3×12\n深蹲 ３×１０，１００kg\n硬拉 5x5 @8,60kg", today: "2026-11-24")[0])
+        expect(decimals.exercises.map { $0["name"].string } == ["哑铃卧推", "侧平举", "深蹲", "硬拉"] &&
+               decimals.exercises.map { $0["weight"].number } == [12.5, 7.5, 100, 60] && decimals.exercises[2]["sets"].number == 3,
+               "A decimal comma and full-width digits are read as numbers")
         let videos = try NativePlanImport.parse("https://b23.tv/test\nhttps://b23.tv/test", today: "2026-11-24")
         expect(videos.count == 1 && videos[0]["exercises"].array.isEmpty, "A unique video creates an exercise-free plan")
         let json = String(decoding: try JSONEncoder().encode(training.raw), as: UTF8.self)

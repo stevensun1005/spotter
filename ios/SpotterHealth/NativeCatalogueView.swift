@@ -89,6 +89,7 @@ struct NativeCatalogueBrowser: View {
     @State private var pendingMove: NativeCatalogEntry?
     @FocusState private var searchFocused: Bool
     @AccessibilityFocusState private var focusedSection: String?
+    @ScaledMetric(relativeTo: .body) private var railScale: CGFloat = 1
     @ScaledMetric(relativeTo: .caption2) private var jumpRailWidth: CGFloat = 29
     @ScaledMetric(relativeTo: .caption2) private var jumpRailRowHeight: CGFloat = 19
 
@@ -127,7 +128,7 @@ struct NativeCatalogueBrowser: View {
                 GeometryReader { geometry in
                     HStack(alignment: .top, spacing: 7) {
                         areaRail(index)
-                            .frame(width: min(91, max(62, geometry.size.width * 0.19)))
+                            .frame(width: min(91, max(62, geometry.size.width * 0.19)) * min(max(railScale, 1), 1.35))
                         VStack(alignment: .leading, spacing: 7) {
                             if let snapshot = browsing.snapshot {
                                 resultPane(snapshot.results, index: index)
@@ -243,8 +244,8 @@ struct NativeCatalogueBrowser: View {
         } label: {
             HStack(spacing: 2) {
                 Text(area.title)
-                    .font(.system(size: isChild ? 11 : 13, weight: selected || expanded ? .semibold : .regular))
-                    .lineLimit(isChild ? 2 : 1)
+                    .spotterText(isChild ? 11 : 13, selected || expanded ? .semibold : .regular)
+                    .lineLimit(2)
                     .minimumScaleFactor(0.8)
                 Spacer(minLength: 0)
                 if hasChildren {
@@ -437,7 +438,7 @@ struct NativeCatalogueBrowser: View {
         .foregroundStyle(SpotterPalette.accent)
         .background(SpotterPalette.adaptive(0xf7faf5, 0x242e27), in: RoundedRectangle(cornerRadius: 10))
         .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(SpotterPalette.line).allowsHitTesting(false) }
-        .frame(width: jumpRailWidth)
+        .frame(width: min(jumpRailWidth, 44))
         .padding(.top, 10)
         .padding(.bottom, floatingCoachClearance)
     }

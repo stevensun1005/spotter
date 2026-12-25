@@ -25,10 +25,14 @@ final class NativeWatchHeartRate: NSObject, ObservableObject {
     @Published private(set) var connection: Connection = .idle
     @Published private(set) var reading: NativeWatchHeartRateReading?
 
-    private struct Request {
+    private struct Request: Codable {
         let id: UUID
         let startedAt: Date
+        let owner: String
+        let workoutID: String
     }
+
+    private static let requestKey = "spotter.native.watch.request"
 
     private let healthStore = HKHealthStore()
     private var context: NativeWatchWorkoutContext?
@@ -56,6 +60,13 @@ final class NativeWatchHeartRate: NSObject, ObservableObject {
         if WCSession.isSupported() {
             WCSession.default.delegate = self
             WCSession.default.activate()
+        }
+        // 训练中 App 被系统结束后重新启动：认出手表上仍在进行的训练，否则会让手表停下并丢掉心率和热量。
+        if request == nil, let data = UserDefaults.standard.data(forKey: Self.requestKey),
+           let saved = try? JSONDecoder().decode(Request.self, from: data),
+           Date.now.timeIntervalSince(saved.startedAt) < 86_400 {
+            request = saved
+            mirroredAtLeastOnce = true
         }
         healthStore.workoutSessionMirroringStartHandler = { [weak self] incoming in
             Task { @MainActor in self?.receiveSession(incoming) }
@@ -113,11 +124,17 @@ final class NativeWatchHeartRate: NSObject, ObservableObject {
                 if session.state == .paused { session.resume() }
             }
         } else {
-            if context != nil || finishing == nil { end() }
+            let resumes = self.context == nil && context != nil && finishing == nil
+                && request?.owner == context?.owner && request?.workoutID == context?.workoutID
+            if !resumes, context != nil || finishing == nil { end() }
             self.context = context
             workoutSnapshot = nil
             workoutCommand = nil
-            workoutRevision = 0
+            // 手表忽略同一次训练里更小的版本号，重新启动后从更大的数接着数。
+            workoutRevision = resumes ? Int(Date.now.timeIntervalSince1970) : 0
+            if resumes {
+                if let session { receiveSession(session) } else { connection = .disconnected }
+            }
         }
     }
 
@@ -150,7 +167,7 @@ final class NativeWatchHeartRate: NSObject, ObservableObject {
         guard listening else { connection = .unavailable; return }
 
         let reconnecting = request != nil
-        let currentRequest = request ?? Request(id: UUID(), startedAt: .now)
+        let currentRequest = request ?? Request(id: UUID(), startedAt: .now, owner: context.owner, workoutID: context.workoutID)
         let requestID = currentRequest.id
         request = currentRequest
         if !reconnecting {
@@ -163,7 +180,9 @@ final class NativeWatchHeartRate: NSObject, ObservableObject {
         timeout = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(55)) } catch { return }
             guard let self, self.request?.id == requestID, self.session == nil else { return }
-            self.end(showing: .unavailable)
+            // 重连没成功时手表仍在记录，保留这次请求，等它自己连回来。
+            if reconnecting { self.connection = .disconnected }
+            else { self.end(showing: .unavailable) }
         }
 
         let configuration = HKWorkoutConfiguration()
@@ -191,12 +210,14 @@ final class NativeWatchHeartRate: NSObject, ObservableObject {
         sendFinish()
         timeout?.cancel()
         timeout = Task { [weak self] in
-            for _ in 0..<3 {
+            var sent = 0
+            // 手表断线后每 30 秒重连一次。结束请求在手表上两分钟内有效，这里等同样久。
+            for _ in 0..<40 {
                 do { try await Task.sleep(for: .seconds(3)) } catch { return }
                 guard let self, finishing == request.id else { return }
-                sendFinish()
+                if finishMessage == nil || sent >= 4 { break }
+                if session != nil { sendFinish(); sent += 1 }
             }
-            do { try await Task.sleep(for: .seconds(3)) } catch { return }
             guard let self, finishing == request.id else { return }
             end()
         }
@@ -214,6 +235,7 @@ final class NativeWatchHeartRate: NSObject, ObservableObject {
         finishing = nil
         finishMessage = nil
         mirroredAtLeastOnce = false
+        UserDefaults.standard.removeObject(forKey: Self.requestKey)
         acknowledgements = []
         lastSampleDate = nil
         reading = nil
@@ -234,11 +256,12 @@ final class NativeWatchHeartRate: NSObject, ObservableObject {
 
     private func receiveSession(_ incoming: HKWorkoutSession) {
         guard incoming.type == .mirrored else { return }
-        guard let request, context != nil || finishing == request.id else { stop(incoming); return }
+        guard let request else { stop(incoming); return }
         // HealthKit can replace the mirrored object when the same devices reconnect.
         if let session, session !== incoming { session.delegate = nil }
         session = incoming
         mirroredAtLeastOnce = true
+        UserDefaults.standard.set(try? JSONEncoder().encode(request), forKey: Self.requestKey)
         reading = nil
         incoming.delegate = self
         if finishing == request.id { sendFinish(); return }

@@ -60,8 +60,11 @@ AI 教练是右下方的 48 点圆角方形按钮，外圈是四种强调色组�
 - 搭子发来的训练邀约还没回复时，iPhone 首页的「今日搭子打卡」显示「搭子约你训练 · 待回复」和时间，点开就能接受或婉拒。数据来自 `room.invitation`，旧服务端不返回时不显示。好友申请已在别处处理或撤回时，提示原因并换成最新的列表。
 - iPhone「设置 → 账号」在「退出当前账号」上方有「退出其他设备」，确认后调用 `POST /api/auth/sign-out-others`。服务端还没有这个接口时提示以后再试。
 - iPhone「数据导入与导出」写明备份不含哪些内容，删除账号的确认框也提醒先导出。恢复时可选最大 50 MB 的文件，超过约 2 MB 就分份依次上传（`NativeBackupFile`），一次打卡和它的心率在同一份里。中断后再选一次同一个文件会接着处理。
+- 保存计划、置顶动作等操作正在上传时，只锁计划和草稿的操作（`NativeWorkoutStore.isBusy`）。进行中的训练照常记录、撤销和结束。
+- 第一次登录还没读到云端内容时，计划、打卡和当天安排写「正在读取」或「还没读到」，不写「还没有」。
+- 训练提醒不提醒正在练的计划，在手表上练完、手机锁屏时也会撤掉当天的提醒。
 - 训练心率读取打卡的起止时间。中途停了 2 小时以上时，只读结束前与计时等长的一段，另留 30 分钟。
-- iPhone 的训练、计划编辑和动作库页面文字跟随系统字号和「加大文字」，紧凑排版最多放大到 1.35 倍。
+- iPhone 的训练、计划编辑和动作库页面文字跟随系统字号和「加大文字」，紧凑排版最多放大到 1.35 倍。锁屏训练卡片受系统 160 点高度限制，最多放大到 xLarge。好友申请、食物卡片和统计卡片在大字号下改为分行或单列，名字和数字不截断。「训练活跃日历」在旁白里是一个可调整的项目，上下轻扫在有训练的日子之间切换。
 - 修改打卡时云端版本已经更新：上次其实存上而没收到回复的，直接按成功处理。真的在别处改过的，提示关闭后重新打开，这时读到的是最新内容。
 - 训练页只保留训练操作。点「退出」后，首页或「我的计划」的训练卡片「…」菜单提供「重新开始」和「删除本次训练」，未打开的训练草稿提供「删除训练草稿」。底栏上方的状态条只用于返回训练。可在列表向左滑暂停中或未打开的训练草稿，再点系统「删除」并确认。重开沿用训练项目并换新草稿 ID，删除只同步该次草稿的移除。当天排定的计划和之前的打卡会保留。[原生训练](../ios/SpotterHealth/NativeWorkouts.swift) · [全局状态条](../ios/SpotterHealth/NativeApp.swift)
 - 「训练周期」支持多个周、阶段、模板快照、复制周、进阶/减量和可选的 %1RM、目标 RPE。保存周期草稿与预览排期是同一流程的不同动作。有训练日没填内容时，预览和保存会写明是哪一天。批量改过重量的动作固定为新重量，开练时不再按历史记录加回去。没保存就离开编辑页时先确认。确认时服务端核对当前 revision 和预览令牌，保护已完成、进行中及手动改动的训练。
@@ -163,7 +166,7 @@ AI 教练是右下方的 48 点圆角方形按钮，外圈是四种强调色组�
 | 自动同步 Apple 健康体重和体脂 | 「统计 → 体重体脂」的导入卡片或「设置 → 手表与健康 → 同步到我的账号」打开「自动同步新的体重和体脂率」。默认关闭，按账号和服务地址保存在本机。回到前台时把近 35 天的新样本保存到当前账号，训练搭子自己写入的样本除外。 | [NativeAppleHealthSync](../ios/SpotterHealth/NativeAppleHealthSync.swift) · [导入 API](../cloudflare/app/api/health/body-history/route.ts) |
 | 把饮食、饮水和体重写入 Apple 健康 | 「设置 → 手表与健康 → 写入 Apple 健康」。默认关闭，打开时才请求写入授权。写入近 7 天和今天的膳食能量、蛋白质、碳水化合物、总脂肪、水和手动记的体重，随账号记录的修改和删除更新。体脂率和从 Apple 健康同步来的体重不写回。 | [NativeAppleHealthSync](../ios/SpotterHealth/NativeAppleHealthSync.swift) · [写入规则](../ios/SpotterHealth/NativeAppleHealthSyncModel.swift) |
 | Apple Watch 专注训练 | Watch App 默认显示当前动作、A1/A2 分组、组次、重量次数或时长，以及当次可用心率。点数值可用表冠输入，支持左右两侧。单击完成组，完整列表位于第二页。计时和休息显示倒数，休息可加减 15 秒或跳过。手机发起的训练沿用手机草稿和 A1/A2 顺序。 | [Watch App](../ios/SpotterWatch/SpotterWatchApp.swift) · [组次排序](../ios/SpotterHealth/NativeWorkoutModels.swift) · [配对通信](../ios/SpotterHealth/NativeWatchHeartRate.swift) |
-| 从 Apple Watch 开练和结束 | iPhone 可连接时，表上选今日计划或继续训练，并可结束同一份草稿。此前同步的当天力量或计时计划可从表上离线开练，草稿在手表存续，结束后等待回传。iPhone 在附近但没有载入账号时（例如锁屏放在口袋里），也直接在表上开始。计划没写组间休息时，用 iPhone 上设置的默认值。重连后按同一堂训练同步打卡和可用健康摘要。手机发起的训练在断线期间保留最近进度，等待重新连接。断线约 10 分钟内每半分钟自动重连一次。iPhone 上没结束的训练即使是昨天开始的也列在表上，这时开始别的计划会提示先继续或结束它。 | [Watch App](../ios/SpotterWatch/SpotterWatchApp.swift) · [训练数据协议](../ios/SpotterHealth/NativeWatchHeartRatePacket.swift) |
+| 从 Apple Watch 开练和结束 | iPhone 可连接时，表上选今日计划或继续训练，并可结束同一份草稿。此前同步的当天力量或计时计划可从表上离线开练，草稿在手表存续，结束后等待回传。iPhone 在附近但没有载入账号时（例如锁屏放在口袋里），也直接在表上开始。计划没写组间休息时，用 iPhone 上设置的默认值。重连后按同一堂训练同步打卡和可用健康摘要。手机发起的训练在断线期间保留最近进度，等待重新连接。断线约 10 分钟内每半分钟自动重连一次。训练中 iPhone App 被系统结束后重新启动，会用本机保存的连接请求认回手表上的训练，心率和热量不丢。手表断线时在 iPhone 上结束训练，会等手表最多两分钟，取回这次的热量和心率。iPhone 上没结束的训练即使是昨天开始的也列在表上，这时开始别的计划会提示先继续或结束它。 | [Watch App](../ios/SpotterWatch/SpotterWatchApp.swift) · [训练数据协议](../ios/SpotterHealth/NativeWatchHeartRatePacket.swift) |
 | Apple Watch 表盘与智能叠放 | 表盘圆形「开练」显示入口或组数。矩形「下一练」可用于表盘和智能叠放，显示下一堂计划或当前组数，点按进入 Watch App。界面使用限时摘要，计划标题支持系统隐私隐藏。配对 iPhone 训练的腕上实时活动显示计时、组次和休息，取决于系统和用户设置。 | [Watch 小组件](../ios/SpotterWatchWidget/) · [训练实时活动](../ios/SpotterWidget/SpotterWorkoutLiveActivity.swift) |
 | 手表完成摘要与历史心率 | 打卡后按真实训练时间和连接令牌归属摘要，显示活跃热量、总热量和平均心率。总热量使用同段活跃与静息热量；缺项显示「—」。训练详情「训练心率」右上角的圆形同步按钮可补读曲线和相符的 Apple Watch 运动；正式记入的摘要和原始心率独立存储。训练热量只作训练展示。 | [Watch 数据协议](../ios/SpotterHealth/NativeWatchHeartRatePacket.swift) · [摘要补传](../ios/SpotterHealth/NativeWorkoutHealthSync.swift) · [摘要 API](../cloudflare/app/api/health/workout-summary/route.ts) |
 | Garmin、WHOOP、Google 和 RENPHO | 这些来源已写入 Apple 健康的受支持字段随 HealthKit 读取；源设备未写入的字段需要厂商能力。网页训练详情有 FIT/TCX、Apple 健康导出、WHOOP CSV/ZIP 和通用 CSV 入口。WHOOP 在线同步是网页功能，需要已配置的厂商 OAuth。RENPHO 分段肌肉和脂肪依赖支持分段的秤与可用导出，目前没有从 Apple 健康取得这类分段指标的入口。 | [设备说明](../ios/README.md) · [网页心率导入](../cloudflare/features/heart/) |

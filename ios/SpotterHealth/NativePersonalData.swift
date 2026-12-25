@@ -525,6 +525,19 @@ struct NativeBodyData: View {
             onProfileSaved(savedFigure)
             profileMessage = "身体档案已保存到云端。"
             if await load(updateProfile: true) { returnToEstimateIfReady() }
+        } catch let error as NativeAPIError where error.statusCode == 409 {
+            // 上次可能已经保存，只是没收到回复。读一次最新版本再判断，否则每次重试都会失败。
+            guard await load(updateProfile: false) else { profileMessage = error.localizedDescription; return }
+            let stored = profile?["values"] ?? .null
+            if stored["heightCm"].number == (values["heightCm"] as? Double ?? 0),
+               stored["age"].number == Double(values["age"] as? Int ?? 0),
+               stored["sex"].string == (values["sex"] as? String ?? "") {
+                onProfileSaved(savedFigure)
+                profileMessage = "身体档案已保存到云端。"
+                returnToEstimateIfReady()
+            } else {
+                profileMessage = "档案刚在别处改过，已读到最新版本。核对后再保存一次。"
+            }
         } catch { profileMessage = error.localizedDescription }
     }
 

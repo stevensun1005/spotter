@@ -249,14 +249,8 @@ private final class SpotterWatchWorkout: NSObject, ObservableObject {
             return
         }
         let today = NativeWorkoutSession.day()
-        let formatter = DateFormatter()
-        formatter.calendar = Calendar(identifier: .gregorian)
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd"
         let upcoming = availableOptions.first { !$0.isResume && $0.day >= today }
-        let next: SpotterWatchWidgetSnapshot.Next? = upcoming.flatMap { plan in
-            formatter.date(from: plan.day).map { .init(title: plan.title, scheduledDate: $0) }
-        }
+        let next = upcoming.map { SpotterWatchWidgetSnapshot.Next(title: $0.title, day: $0.day) }
         let current: SpotterWatchWidgetSnapshot.Active? = workoutState.map {
             let sets = $0.snapshot.exercises.flatMap(\.sets)
             return .init(completedSets: sets.filter(\.done).count, totalSets: sets.count,
@@ -1752,6 +1746,10 @@ private struct WatchSetEntry: View {
         let bounds = 0...maximum
         if crownInput {
             valueLabel(title, text: text, selected: focused == field)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(title)
+                .accessibilityValue(text)
+                .accessibilityAddTraits(focused == field ? .isSelected : [])
                 .contentShape(Rectangle())
                 .onTapGesture { focused = field }
                 .focusable()
@@ -1780,6 +1778,7 @@ private struct WatchSetEntry: View {
         .frame(minHeight: 42)
         .padding(.horizontal, 7)
         .background(selected ? WatchTrainingColors.raised : WatchTrainingColors.surface, in: RoundedRectangle(cornerRadius: 10))
+        .overlay { if selected { RoundedRectangle(cornerRadius: 10).strokeBorder(WatchTrainingColors.lime, lineWidth: 1.5) } }
         .accessibilityElement(children: .combine)
     }
 }

@@ -224,6 +224,7 @@ struct NativeFriends: View {
     @Environment(\.spotterAccent) private var accent
     @Environment(\.spotterInteractionMotion) private var motion
     @Environment(\.spotterGuide) private var guide
+    @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.scenePhase) private var scenePhase
     @EnvironmentObject private var notifications: NativeSocialNotifications
     @EnvironmentObject private var remarks: NativeSocialRemarks
@@ -896,18 +897,22 @@ struct NativeFriends: View {
                 ForEach(results) { result in
                     let waiting = social?.outgoing.contains { $0.personId == result.id && $0.connectionKind == inviteKind } == true
                     let received = social?.incoming.contains { $0.personId == result.id && $0.connectionKind == inviteKind } == true
-                    HStack {
-                        avatar(result.name, id: data?.friends.contains(where: { $0.id == result.id }) == true ? result.id : nil)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(result.name).font(.subheadline.weight(.semibold))
-                            if let handle = result.handle { Text(handle).font(.caption.monospaced()).foregroundStyle(SpotterPalette.muted) }
+                    personRow {
+                        HStack {
+                            avatar(result.name, id: data?.friends.contains(where: { $0.id == result.id }) == true ? result.id : nil)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(result.name).font(.subheadline.weight(.semibold))
+                                if let handle = result.handle { Text(handle).font(.caption.monospaced()).foregroundStyle(SpotterPalette.muted) }
+                            }
+                            Spacer(minLength: 3)
                         }
-                        Spacer()
-                        Button(received ? "处理申请" : waiting ? "已申请" : "发送申请") {
-                            if received { open(.requests) }
-                            else { sendConnectionRequest(to: result) }
-                        }.buttonStyle(SecondaryButtonStyle()).disabled(busy || waiting || guide?.step == .buddySearch)
-                        if guide?.step != .buddySearch { safetyMenu(NativeSocialSafetyTarget(id: result.id, name: result.name)) }
+                        HStack(spacing: 5) {
+                            Button(received ? "处理申请" : waiting ? "已申请" : "发送申请") {
+                                if received { open(.requests) }
+                                else { sendConnectionRequest(to: result) }
+                            }.buttonStyle(SecondaryButtonStyle()).disabled(busy || waiting || guide?.step == .buddySearch)
+                            if guide?.step != .buddySearch { safetyMenu(NativeSocialSafetyTarget(id: result.id, name: result.name)) }
+                        }.fixedSize(horizontal: !stacksPeople, vertical: false)
                     }.padding(.vertical, 5)
                 }
             }
@@ -963,25 +968,33 @@ struct NativeFriends: View {
         }
     }
 
+    /// 文字放大后，名字和按钮分成两行，免得名字被挤成一字一行。
+    private var stacksPeople: Bool { textSize >= .xxxLarge }
+    private var personRow: AnyLayout {
+        stacksPeople ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 7))
+    }
+
     private func requestGroup(_ title: String, values: [SecondarySocial.Request], incoming: Bool) -> some View {
         SecondaryGroup(title: title) {
             ForEach(values) { request in
                 let confirmsBuddy = incoming && pendingBuddyAcceptance == request.id
                 VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 7) {
-                        avatar(request.name, id: data?.friends.contains(where: { $0.id == request.personId }) == true ? request.personId : nil)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(request.name).font(.subheadline.weight(.semibold))
-                            Text(request.connectionKind.requestTitle).font(.caption).foregroundStyle(SpotterPalette.muted)
+                    personRow {
+                        HStack(spacing: 7) {
+                            avatar(request.name, id: data?.friends.contains(where: { $0.id == request.personId }) == true ? request.personId : nil)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(request.name).font(.subheadline.weight(.semibold))
+                                Text(request.connectionKind.requestTitle).font(.caption).foregroundStyle(SpotterPalette.muted)
+                            }
+                            Spacer(minLength: 3)
                         }
-                        Spacer(minLength: 3)
                         if !confirmsBuddy {
                             HStack(spacing: 5) {
                                 if incoming { acceptRequestButton(request) }
                                 requestButton(incoming ? "拒绝" : "撤回", request: request, decision: incoming ? "decline" : "cancel",
                                               confirmation: incoming ? "已拒绝申请。" : "申请已撤回。")
                                 if incoming { safetyMenu(NativeSocialSafetyTarget(id: request.personId, name: request.name)) }
-                            }
+                            }.fixedSize(horizontal: !stacksPeople, vertical: false)
                         }
                     }
                     if confirmsBuddy {
@@ -1442,6 +1455,8 @@ private struct SecondaryFriendDetail: View {
     @State private var reminderSent = false
 
     private static let firstDay = SecondaryDate.parse("1900-01-01") ?? .distantPast
+    private let ahead: Date
+    private var lastDay: Date { max(SecondaryDate.today, ahead) }
     private var remark: String? { remarks.remark(for: friend.id) }
     private var displayName: String { remark ?? friend.name }
     private var safetyTarget: NativeSocialSafetyTarget { NativeSocialSafetyTarget(id: friend.id, name: displayName) }
@@ -1464,7 +1479,10 @@ private struct SecondaryFriendDetail: View {
         self.changed = changed
         let today = SecondaryDate.today
         let day = initialDay.flatMap(SecondaryDate.parse) ?? today
-        _date = State(initialValue: min(today, max(Self.firstDay, day)))
+        // 好友在更早的时区时，通知里的训练日期可能比这里早一天到。
+        let latest = max(today, min(SecondaryDate.shift(today, 1), day))
+        ahead = latest
+        _date = State(initialValue: min(latest, max(Self.firstDay, day)))
         _sharing = State(initialValue: friend.sharing)
         _saved = State(initialValue: friend.sharing)
     }
@@ -1511,7 +1529,7 @@ private struct SecondaryFriendDetail: View {
             }
             .task(id: "\(spotterDay(date)):\(loadRevision)") { await load() }
             .sheet(isPresented: $showDatePicker) {
-                SecondaryFriendDateSheet(day: date, firstDay: Self.firstDay, apply: selectDay)
+                SecondaryFriendDateSheet(day: date, firstDay: Self.firstDay, lastDay: lastDay, apply: selectDay)
             }
             .sheet(isPresented: $showRemarkEditor) {
                 SecondaryFriendRemarkEditor(remarks: remarks, friendID: friend.id, nickname: friend.name)
@@ -1624,7 +1642,7 @@ private struct SecondaryFriendDetail: View {
             .buttonStyle(.spotterPress)
             .accessibilityLabel("好友记录日期")
             .accessibilityValue(dayLabel)
-            dayStep(1, name: "后一天", symbol: "chevron.right", disabled: date >= SecondaryDate.today)
+            dayStep(1, name: "后一天", symbol: "chevron.right", disabled: date >= lastDay)
         }
         .padding(2)
         .background(accent.selection.opacity(0.6), in: RoundedRectangle(cornerRadius: 13))
@@ -1977,12 +1995,13 @@ private struct SecondaryFriendDateSheet: View {
     @Environment(\.spotterAccent) private var accent
     @State var day: Date
     let firstDay: Date
+    let lastDay: Date
     let apply: (Date) -> Void
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                DatePicker("好友记录日期", selection: $day, in: firstDay...SecondaryDate.today, displayedComponents: .date)
+                DatePicker("好友记录日期", selection: $day, in: firstDay...lastDay, displayedComponents: .date)
                     .datePickerStyle(.graphical).labelsHidden()
                     .environment(\.calendar, SecondaryDate.calendar)
                     .environment(\.locale, Locale(identifier: "zh_CN"))

@@ -19,6 +19,7 @@ struct SpotterWorkoutLiveActivity: Widget {
                 DynamicIslandExpandedRegion(.leading) {
                     Label("训练搭子", systemImage: "dumbbell.fill")
                         .font(.caption.weight(.semibold)).foregroundStyle(lime).lineLimit(1)
+                        .dynamicTypeSize(...DynamicTypeSize.xLarge)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
                     elapsed(context.state).foregroundStyle(lime)
@@ -42,7 +43,7 @@ struct SpotterWorkoutLiveActivity: Widget {
                                 sets(context.state)
                             }
                         }
-                    }.padding(.top, 3)
+                    }.padding(.top, 3).dynamicTypeSize(...DynamicTypeSize.xLarge)
                 }
             } compactLeading: {
                 elapsed(context.state, compact: true)
@@ -54,6 +55,7 @@ struct SpotterWorkoutLiveActivity: Widget {
                         .font(.caption2.weight(.semibold)).monospacedDigit().foregroundStyle(lime)
                         .lineLimit(1).minimumScaleFactor(0.7)
                         .fixedSize(horizontal: true, vertical: false)
+                        .dynamicTypeSize(...DynamicTypeSize.xLarge)
                         .accessibilityLabel("已完成 \(context.state.completedSets) 组，共 \(context.state.totalSets) 组")
                 } else {
                     Image(systemName: context.state.isRunning ? "dumbbell.fill" : "pause.fill")
@@ -139,6 +141,8 @@ struct SpotterWorkoutLiveActivity: Widget {
             }
         }
         .padding(.horizontal, 16).padding(.vertical, 14)
+        // 系统把锁屏卡片限制在 160 点高，再放大会切掉上下两行。
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)
         .accessibilityElement(children: .combine)
     }
 
@@ -178,6 +182,7 @@ struct SpotterWorkoutLiveActivity: Widget {
         }
         .font(compact ? .caption2.weight(.semibold) : .subheadline.weight(.bold))
         .monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)
     }
 
     @ViewBuilder private func rest(_ state: SpotterTrainingActivityAttributes.ContentState) -> some View {

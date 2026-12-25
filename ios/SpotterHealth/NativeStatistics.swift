@@ -506,7 +506,7 @@ struct NativeSpotterStats: View {
                 .font(.caption).foregroundStyle(SpotterPalette.muted)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
-        LazyVGrid(columns: [GridItem(.flexible(), spacing: 7), GridItem(.flexible(), spacing: 7)], spacing: 7) {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 7), count: textSize.isAccessibilitySize ? 1 : 2), spacing: 7) {
             ForEach(SecondaryMetric.allCases, id: \.self) { tile($0, current: current, former: former) }
         }
         comparisonCard(statistics)
@@ -693,18 +693,20 @@ struct NativeSpotterStats: View {
         let difference = former.map { value - $0.totals.value(for: key) } ?? 0
         return VStack(alignment: .leading, spacing: 5) {
             HStack {
-                Text(key == .sessions ? "训练次数 / 天数" : key.rawValue).font(.caption.weight(.semibold)).lineLimit(1)
+                Text(key == .sessions ? "训练次数 / 天数" : key.rawValue).font(.caption.weight(.semibold))
+                    .lineLimit(textSize.isAccessibilitySize ? nil : 1).minimumScaleFactor(0.75)
                 Spacer(minLength: 2)
                 SecondaryTile(icon: key.icon, color: lead ? accent.fill : SpotterPalette.wash, size: 25, onBrightFill: lead)
             }
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Text(statNumber(value)).font(.title2.weight(.heavy)).monospacedDigit().minimumScaleFactor(0.65).lineLimit(1)
                     .foregroundStyle(lead ? Color.white : SpotterPalette.ink)
-                Text(key.unit + (key == .sessions ? " · \(current.daily.count) 天" : "")).font(.caption.weight(.medium)).lineLimit(1)
+                Text(key.unit + (key == .sessions ? " · \(current.daily.count) 天" : "")).font(.caption.weight(.medium))
+                    .lineLimit(textSize.isAccessibilitySize ? nil : 1).minimumScaleFactor(0.75)
             }
             if let former {
                 Text(former.entries.isEmpty ? "对比期暂无记录" : "较对比期 \(difference > 0 ? "+" : "")\(statNumber(difference)) \(key.unit)")
-                    .font(.caption2).lineLimit(1)
+                    .font(.caption2).lineLimit(textSize.isAccessibilitySize ? nil : 1).minimumScaleFactor(0.75)
             }
         }
         .foregroundStyle(lead ? Color.white.opacity(0.82) : SpotterPalette.muted)
@@ -960,9 +962,13 @@ private struct SecondaryActivityCalendar: View {
         let daily = Dictionary(grouping: entries.filter { $0.day >= from && $0.day <= to }, by: \.day)
         let start = SecondaryDate.shift(first, 1 - SecondaryDate.calendar.component(.weekday, from: first))
         let weeks = (SecondaryDate.days(start, through: end) + 6) / 7
+        let recorded = daily.keys.sorted()
+        let spoken: String
+        if let day = selected, day >= from, day <= to { spoken = day + "，" + description(daily[day, default: []]) }
+        else { spoken = "过去一年 \(recorded.count) 天有训练" }
         return VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 6) {
-                Text("训练活跃日历").font(.headline)
+                Text("训练活跃日历").font(.headline).accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 4)
                 Text("过去一年 \(daily.values.reduce(0) { $0 + $1.count }) 次打卡").font(.caption).foregroundStyle(SpotterPalette.muted)
             }
@@ -1007,7 +1013,22 @@ private struct SecondaryActivityCalendar: View {
                 if let selected, selected >= from, selected <= to {
                     Text("\(selected) · \(description(daily[selected, default: []]))").font(.caption).foregroundStyle(SpotterPalette.muted)
                 }
-            }.padding(9).secondaryCard(radius: 10)
+            }
+            // 旁白不用逐个经过一年里的每一天，上下轻扫在有训练的日子之间切换。
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("训练活跃日历")
+            .accessibilityValue(spoken)
+            .accessibilityAdjustableAction { direction in
+                guard !recorded.isEmpty else { return }
+                let last = recorded.count - 1
+                let current = selected.flatMap { recorded.firstIndex(of: $0) }
+                switch direction {
+                case .increment: selected = recorded[min(last, (current ?? last - 1) + 1)]
+                case .decrement: selected = recorded[max(0, (current ?? last + 1) - 1)]
+                @unknown default: break
+                }
+            }
+            .padding(9).secondaryCard(radius: 10)
         }.padding(12).secondaryCard()
     }
 
