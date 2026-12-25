@@ -11,7 +11,7 @@ import type { AgentScope as Scope } from "./model";
 
 type Connection = { id: string; name: string; scopes: Scope[]; createdAt: string; expiresAt: string; lastUsedAt: string | null; revokedAt: string | null };
 type Draft = { id: string; title: string; plans: Plan[]; createdAt: string; expiresAt: string; status: "draft" | "committed"; revision: string; result: { added: number; skipped: number } | null };
-type Preview = Draft & { preview: { id: string; title: string; date: string; status: "new" | "existing" | "blocked"; conflict?: string }[]; willAdd: number; blocked: number };
+type Preview = Draft & { preview: { id: string; title: string; date: string; status: "new" | "existing" | "blocked"; reason?: string }[]; willAdd: number; blocked: number; expired: boolean };
 const scopes: readonly [Scope, string][] = [
   ["read:context", "读取动作、模板和编排偏好"], ["plans:draft", "提交计划草稿"], ["plans:write", "按授权排入训练日历"],
   ["training:read", "读取训练计划和完成记录"], ["nutrition:read", "读取餐食和饮水记录"],
@@ -51,6 +51,7 @@ export function AgentAccessPanel({ enabled, profileRef, saved, active: pageActiv
   const [secret, setSecret] = useState("");
   const promptButton = useRef<HTMLButtonElement>(null);
   const [revoke, setRevoke] = useState<string>();
+  const [dismiss, setDismiss] = useState<string>();
   const [preview, setPreview] = useState<Preview>();
   const [plans, setPlans] = useState<Plan[]>([]);
   const [active, setActive] = useState(0);
@@ -75,7 +76,7 @@ export function AgentAccessPanel({ enabled, profileRef, saved, active: pageActiv
   useEffect(() => {
     setConnections([]); setDrafts([]); setSecret(""); setPreview(undefined); setPlans([]);
     setCreate(false); setSettingsOpen(false); setManualGuide(""); setMessage(""); setError("");
-    setChanged(false); setDiscard(false); setBusy(false); setActive(0); setRevoke(undefined); setDialogError("");
+    setChanged(false); setDiscard(false); setBusy(false); setActive(0); setRevoke(undefined); setDismiss(undefined); setDialogError("");
   }, [enabled, profileRef]);
   useEffect(() => {
     if (!enabled || !pageActive) return;
@@ -110,6 +111,15 @@ export function AgentAccessPanel({ enabled, profileRef, saved, active: pageActiv
     setBusy(true); setError("");
     try { await request("/api/agent/connections", { action: "revoke", id }); if (!isCurrent()) return; setRevoke(undefined); setMessage("连接已撤销，旧令牌不能再读取或写入。"); await load(); }
     catch (reason) { if (isCurrent()) setError(reason instanceof Error ? reason.message : "未能断开连接。"); }
+    finally { if (isCurrent()) setBusy(false); }
+  }
+  async function dismissDraft(id: string) {
+    setBusy(true); setError(""); setMessage("");
+    try {
+      await request("/api/agent/drafts", { action: "dismiss", profileRef, draftId: id });
+      if (!isCurrent()) return;
+      setDismiss(undefined); setMessage("草稿已删除，日历没有变化。"); await load();
+    } catch (reason) { if (isCurrent()) setError(reason instanceof Error ? reason.message : "草稿没有删除，请重试。"); }
     finally { if (isCurrent()) setBusy(false); }
   }
   async function inspect(draft: Draft) {
@@ -151,6 +161,7 @@ export function AgentAccessPanel({ enabled, profileRef, saved, active: pageActiv
     catch { setManualGuide(text); setMessage("可以从下方选中并复制接入说明。"); }
   }
 
+  const expired = Boolean(preview?.expired);
   return <div className="feature-stack agent-access">
     <details className="card padded agent-settings" open={settingsOpen} onToggle={(event) => setSettingsOpen(event.currentTarget.open)}>
       <summary><KeyRound size={19} /><span>Agent 连接设置<small>通过 MCP 或个人令牌提交草稿和记录</small></span></summary>
@@ -191,7 +202,13 @@ export function AgentAccessPanel({ enabled, profileRef, saved, active: pageActiv
     <section className="card padded feature-stack">
       <div className="section-head"><h2><FilePenLine size={20} />Agent 送来的计划草稿</h2><div className="exercise-toolbar"><span className="count-label">{drafts.filter((draft) => draft.status === "draft").length} 份待确认</span>{enabled && <button type="button" className="button subtle small" onClick={() => void load()} disabled={loading || busy}><RefreshCw size={16} />刷新草稿</button>}</div></div>
       <p className="muted">已连接的 Agent 提交后会显示在这里，编辑、校验并确认后进入日历。聊天 AI 返回的 JSON 可在「设置 → 计划与日程 → 粘贴已有内容」预览。</p>
-      {!enabled ? <p className="muted">登录后可以接收并确认 Agent 草稿。</p> : loading && !drafts.length ? <p className="muted" role="status">正在读取草稿…</p> : !drafts.length ? <p className="empty-copy">暂无 Agent 草稿。可以先使用上方提示词起草，也可展开连接设置。</p> : <ul className="agent-connection-list">{drafts.map((draft) => <li key={draft.id}><div className="agent-connection-heading"><strong>{draft.title}</strong><span className="state-tag">{draft.status === "committed" ? "已排入日历" : "待确认"}</span></div><p className="muted">{draft.plans.length} 堂训练 · {dateTime(draft.createdAt)}</p><button className="button outline small" type="button" disabled={busy} onClick={() => void inspect(draft)}>{draft.status === "committed" ? "查看结果" : "查看与编辑"}</button></li>)}</ul>}
+      {!enabled ? <p className="muted">登录后可以接收并确认 Agent 草稿。</p> : loading && !drafts.length ? <p className="muted" role="status">正在读取草稿…</p> : !drafts.length ? <p className="empty-copy">暂无 Agent 草稿。可以先使用上方提示词起草，也可展开连接设置。</p> : <ul className="agent-connection-list">{drafts.map((draft) => <li key={draft.id}><div className="agent-connection-heading"><strong>{draft.title}</strong><span className="state-tag">{draft.status === "committed" ? "已排入日历" : "待确认"}</span></div><p className="muted">{draft.plans.length} 堂训练 · {dateTime(draft.createdAt)}</p>{dismiss === draft.id ? <><p>删除后不能恢复，日历不受影响。</p><div className="exercise-toolbar">
+        <button type="button" className="button outline small" autoFocus disabled={busy} onClick={() => void dismissDraft(draft.id)}>确认删除草稿</button>
+        <button type="button" className="button subtle small" disabled={busy} onClick={() => setDismiss(undefined)}>取消</button>
+      </div></> : <div className="exercise-toolbar">
+        <button className="button outline small" type="button" disabled={busy} onClick={() => void inspect(draft)}>{draft.status === "committed" ? "查看结果" : "查看与编辑"}</button>
+        {draft.status === "draft" && <button className="button subtle small" type="button" disabled={busy} aria-label={"删除草稿 " + draft.title} onClick={() => setDismiss(draft.id)}>删除草稿</button>}
+      </div>}</li>)}</ul>}
     </section>
     {create && <Dialog title="新建 Agent 连接" onClose={() => { if (!busy) setCreate(false); }}><form onSubmit={(event) => { event.preventDefault(); void createConnection(); }}>
       <fieldset disabled={busy} className="dialog-body form-fields agent-fieldset"><label>连接名称<input required maxLength={60} value={name} onChange={(event) => setName(event.target.value)} placeholder="例如：我的训练助手" /></label><label>有效期<select value={days} onChange={(event) => setDays(Number(event.target.value))}><option value={7}>7 天</option><option value={30}>30 天</option><option value={90}>90 天</option></select></label><strong>允许这个连接做什么</strong>{scopes.map(([scope, label]) => <label className="toggle-label" key={scope}><input type="checkbox" checked={selectedScopes.includes(scope)} onChange={(event) => setSelectedScopes((current) => event.target.checked ? [...current, scope] : current.filter((value) => value !== scope))} />{label}</label>)}<p className="muted">默认已全选授权，可取消这次连接不需要的权限。每批追加记录前，由你核对账号和记录内容。</p>{dialogError && <p className="inline-error" role="alert">{dialogError}</p>}</fieldset><div className="dialog-footer"><button className="button outline" type="button" disabled={busy} onClick={() => setSelectedScopes(allSelected ? [] : [...allScopes])}>{allSelected ? "取消全选" : "全选授权"}</button><button className="button primary" disabled={busy || !selectedScopes.length}>{busy ? "正在创建…" : "创建连接"}</button></div>
@@ -201,10 +218,17 @@ export function AgentAccessPanel({ enabled, profileRef, saved, active: pageActiv
       <DraftDayPreview plans={plans} select={preview.status === "committed" ? undefined : setActive} />
       <div className="import-tabs" role="group" aria-label="草稿中的训练">{plans.map((plan, index) => <button key={index} type="button" aria-pressed={active === index} onClick={() => setActive(index)}>{index + 1} · {plan.title}</button>)}</div>
       <p className="muted">Agent 草稿默认私人。排入日历后，可在原计划入口按现有规则选择分享。</p>
-      {plans[active] && <fieldset className="agent-fieldset" disabled={busy || preview.status === "committed"}><PlanFields allowSharing={false} key={active} value={plans[active]} change={(plan) => { setPlans((current) => current.map((item, index) => index === active ? plan : item)); setChanged(true); setDiscard(false); }} /></fieldset>}
-      <div className="agent-preview"><h3>日历预览</h3>{changed ? <p className="muted">内容已修改，先校验草稿再确认排入日历。</p> : <><p>新增 {preview.willAdd} 堂 · 需处理 {preview.blocked} 堂</p><ul>{preview.preview.map((item) => <li key={item.id}><strong>{item.date} · {item.title}</strong><span>{item.status === "new" ? "将新增" : item.status === "existing" ? "已存在，跳过" : item.conflict || "需要调整日期或内容"}</span></li>)}</ul></>}</div>
+      {plans[active] && <fieldset className="agent-fieldset" disabled={busy || preview.status === "committed"}><PlanFields allowSharing={false} key={plans.length + ":" + active} value={plans[active]} change={(plan) => { setPlans((current) => current.map((item, index) => index === active ? plan : item)); setChanged(true); setDiscard(false); }} />
+        {preview.status === "draft" && plans.length > 1 && <button type="button" className="button subtle small" onClick={() => {
+          setPlans((current) => current.filter((_, index) => index !== active)); setActive(0); setChanged(true); setDiscard(false);
+        }}>从草稿移除这堂</button>}
+      </fieldset>}
+      {preview.status === "committed" ? <div className="agent-preview"><h3>已排入日历</h3>
+        <p>{preview.result ? "新增 " + preview.result.added + " 堂 · 跳过已有 " + preview.result.skipped + " 堂。" : ""}之后的改动以日历里的训练为准。</p>
+      </div> : <div className="agent-preview"><h3>日历预览</h3>{changed ? <p className="muted">内容已修改，先校验草稿再确认排入日历。</p> : <><p>新增 {preview.willAdd} 堂 · 需处理 {preview.blocked} 堂</p><ul>{preview.preview.map((item) => <li key={item.id}><strong>{item.date} · {item.title}</strong><span>{item.status === "new" ? "将新增" : item.status === "existing" ? "已存在，跳过" : item.reason ?? "需要调整日期或内容"}</span></li>)}</ul></>}</div>}
+      {expired && <p className="inline-error" role="status">这份草稿已过期，不能再排入日历。请让 Agent 重新提交。</p>}
       {dialogError && <p className="inline-error" role="alert">{dialogError}</p>}
       {discard && <div className="agent-preview" role="alert"><p>当前修改尚未保存。关闭会放弃本次修改，已保存草稿仍会保留。</p><div className="exercise-toolbar"><button type="button" className="button outline small" onClick={() => { setPreview(undefined); setDiscard(false); setChanged(false); }}>放弃修改并关闭</button><button type="button" className="button subtle small" onClick={() => setDiscard(false)}>继续编辑</button></div></div>}
-    </div>{preview.status !== "committed" && <div className="dialog-footer"><button className="button outline" type="button" disabled={busy || !changed} onClick={() => void revise()}>校验并保存草稿</button><button className="button primary" type="button" disabled={busy || changed || preview.blocked > 0 || !preview.willAdd} onClick={() => void commit()}>{busy ? "正在保存…" : "确认排入日历"}</button></div>}</Dialog>}
+    </div>{preview.status !== "committed" && <div className="dialog-footer"><button className="button outline" type="button" disabled={busy || expired || !changed} onClick={() => void revise()}>校验并保存草稿</button><button className="button primary" type="button" disabled={busy || expired || changed || preview.blocked > 0 || !preview.willAdd} onClick={() => void commit()}>{busy ? "正在保存…" : "确认排入日历"}</button></div>}</Dialog>}
   </div>;
 }

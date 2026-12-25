@@ -21,7 +21,7 @@ export const programSchema = z.object({
   phases: z.array(programPhaseSchema).max(52),
   sessions: z.array(programSessionSchema).min(1).max(364),
 }).strict().superRefine((program, context) => {
-  const issue = (message: string) => context.addIssue({ code: "custom", message });
+  const issue = (message: string, path: (string | number)[] = []) => context.addIssue({ code: "custom", message, path });
   if (new Set(program.phases.map(({ id }) => id)).size !== program.phases.length ||
       new Set(program.sessions.map(({ id }) => id)).size !== program.sessions.length ||
       new Set(program.sessions.map(({ week, day }) => week + ":" + day)).size !== program.sessions.length) issue("周期中的阶段、训练编号或周内位置不能重复。");
@@ -33,15 +33,16 @@ export const programSchema = z.object({
       occupied.add(week);
     }
   }
-  for (const session of program.sessions) {
+  for (const [index, session] of program.sessions.entries()) {
+    const at = ["sessions", index];
     if (session.week > program.weeks || session.plan.shared || session.plan.templateId ||
-        session.plan.date !== offsetDate(program.startDate, (session.week - 1) * 7 + session.day - 1)) issue("训练日期、周次或私人快照无效。");
+        session.plan.date !== offsetDate(program.startDate, (session.week - 1) * 7 + session.day - 1)) issue("训练日期、周次或私人快照无效。", at);
     if ((session.plan.programId && session.plan.programId !== program.id) ||
         (session.plan.programSessionId && session.plan.programSessionId !== session.id) ||
-        (session.plan.phaseId && session.plan.phaseId !== session.phaseId)) issue("训练的周期关联不一致。");
+        (session.plan.phaseId && session.plan.phaseId !== session.phaseId)) issue("训练的周期关联不一致。", at);
     if (session.phaseId) {
       const phase = program.phases.find(({ id }) => id === session.phaseId);
-      if (!phase || session.week < phase.fromWeek || session.week > phase.toWeek) issue("训练不属于所选阶段。");
+      if (!phase || session.week < phase.fromWeek || session.week > phase.toWeek) issue("训练不属于所选阶段。", at);
     }
   }
   if (JSON.stringify(program).length > 1_200_000) issue("周期内容过多，请缩短周期或分开保存。");

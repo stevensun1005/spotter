@@ -525,3 +525,57 @@ test("Agent template deletion rejects stale and expired previews and preserves l
   assert.deepEqual(fetchPlan(unrelatedId), linked);
   assert.deepEqual(await (await apply(latest.previewToken)).json(), receipt);
 });
+
+test("rejected Agent input names the field and the limit without repeating what was sent", async (t) => {
+  const db = fixture(t);
+  const owner = globalThis.__spotterAgentUser.userId;
+  const { token } = await createConnection(db, owner, { name: "Synthetic", scopes: ["read:context", "plans:draft", "nutrition:write"], expiresInDays: 1 });
+  const profileRef = await agentProfileRef(owner);
+  globalThis.__spotterAgentUser = null;
+  const wrong = { profileRef, requestId: crypto.randomUUID(), plans: [{ ...plan, category: "private words", exercises: [{ ...plan.exercises[0], restSeconds: 900 }] }] };
+  const rest = await drafts.POST(request("/api/agent/drafts", wrong, token));
+  assert.equal(rest.status, 400);
+  const { error } = await rest.json();
+  assert.match(error, /plans\[0\]\.category：可选值为 力量训练、/);
+  assert.match(error, /plans\[0\]\.exercises\[0\]\.restSeconds：不能大于 600/);
+  assert.doesNotMatch(error, /private words|draftId/);
+  const call = async (name, args) => (await value(await external.POST(request("/api/agent/mcp", rpc("tools/call", { name, arguments: args }), token)))).content[0].text;
+  assert.equal(await call("stage_spotter_plans", wrong), error);
+  assert.match(await call("add_spotter_meals", { profileRef, confirmed: true, meals: [{ id: crypto.randomUUID(), date: plan.date, meal: "夜宵", name: "x", calories: 1, protein: 1, carbs: 1 }] }),
+    /meals\[0\]\.meal：可选值为 .*；meals\[0\]\.fat：缺少这一项/);
+  const program = { id: crypto.randomUUID(), title: "Cycle", startDate: plan.date, weeks: 1, phases: [],
+    sessions: [{ id: crypto.randomUUID(), week: 1, day: 1, plan }, { id: crypto.randomUUID(), week: 1, day: 3, plan }] };
+  assert.equal(await call("stage_spotter_program", { profileRef, program, revision: null }), "请修改后重试：program.sessions[1]：训练日期、周次或私人快照无效。");
+  assert.match(await call("read_spotter_planning_context", {}), /profileRef：请使用 get_spotter_agent_profile/);
+});
+
+test("an Agent reads linked plans as edited, reports deleted plans, and cannot store a meal the owner cannot edit", async (t) => {
+  const db = fixture(t);
+  const owner = globalThis.__spotterAgentUser.userId;
+  const { token } = await createConnection(db, owner, { name: "Synthetic", scopes: ["training:read", "nutrition:write"], expiresInDays: 1 });
+  const profileRef = await agentProfileRef(owner);
+  const templateId = crypto.randomUUID();
+  const newer = { ...plan, title: "Template", exercises: [{ ...plan.exercises[0], name: "引体向上", sets: 5 }] };
+  db.sqlite.prepare("INSERT INTO personal_library(owner,kind,id,payload,updated) VALUES (?,'template',?,?,'test')").run(owner, templateId, JSON.stringify({ kind: "template", id: templateId, plan: newer }));
+  const insert = db.sqlite.prepare("INSERT INTO entries(owner,id,kind,payload,updated) VALUES (?,?,'plan',?,'test')");
+  insert.run(owner, "11111111-1111-4111-8111-111111111111", JSON.stringify({ ...plan, title: "Linked", templateId }));
+  insert.run(owner, "22222222-2222-4222-8222-222222222222", JSON.stringify({ ...plan, title: "Own moves", templateId, ownExercises: true }));
+  insert.run(owner, "33333333-3333-4333-8333-333333333333", JSON.stringify({ ...plan, title: "Template gone", templateId: crypto.randomUUID() }));
+  const query = new URLSearchParams({ profileRef, scope: "training", from: plan.date, to: plan.date });
+  const read = await (await records.GET(request("/api/agent/records?" + query, null, token))).json();
+  assert.deepEqual(read.records.map(({ data }) => [data.title, data.exercises[0].name]), [["Linked", "引体向上"], ["Own moves", "哑铃卧推"], ["Template gone", "哑铃卧推"]]);
+
+  const meal = { kind: "nutrition", id: crypto.randomUUID(), date: plan.date, sourceWorkoutId: crypto.randomUUID(),
+    entry: { type: "meal", meal: "加餐", name: "Shake", calories: 120, protein: 24, carbs: 3, fat: 1 } };
+  const append = await records.POST(request("/api/agent/records", { profileRef, scope: "nutrition", confirmed: true,
+    backup: { format: "spotter-backup", version: 1, training: [], library: [meal], heart: [] } }, token));
+  assert.equal((await append.json()).added, 1);
+  assert.equal("sourceWorkoutId" in JSON.parse(db.sqlite.prepare("SELECT payload FROM personal_library WHERE id = ?").get(meal.id).payload), false);
+
+  const direct = async () => JSON.parse((await value(await official.POST(request("/mcp", rpc("tools/call", { name: "add_spotter_plans", arguments: { profileRef, confirmed: true, plans: [plan] } }))))).content[0].text);
+  assert.equal((await direct()).added, 1);
+  assert.equal((await direct()).notAdded, undefined, "a plan still on the calendar is only a retry");
+  db.sqlite.prepare("UPDATE entries SET kind = 'deleted-plan', payload = '{}' WHERE json_extract(payload, '$.title') = ?").run(plan.title);
+  const repeated = await direct();
+  assert.deepEqual([repeated.added, repeated.skipped, repeated.notAdded], [0, 1, 1]);
+});

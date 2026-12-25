@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { HttpError, json, readJsonBody } from "@/server/http";
 import { agentApi, agentDatabase, requestPrincipal } from "@/features/agent-access/http";
+import { agentInputProblem } from "@/features/agent-access/validation";
 import { agentIdentity, callPlanningTool, isPlanningTool, toolsFor } from "@/features/agent-access/tools";
 import { callRecordTool, isRecordTool, recordToolsFor } from "@/features/agent-access/records";
 import { readAgentRecords, recordReadInput, recordReaderTools, recordReadToolName } from "@/features/agent-access/record-read";
@@ -63,7 +64,7 @@ export const POST = agentApi(async (request) => {
       if (!isPlanningTool(name)) return json({ ...envelope, error: { code: -32602, message: "Unknown tool" } });
       return json({ ...envelope, result: toolResult(await callPlanningTool(agentDatabase(), principal, name, rpc.params?.arguments)) });
     } catch (error) {
-      const message = error instanceof HttpError ? error.message : error instanceof z.ZodError ? "请检查账号标识、记录结构、版本和确认字段。" : "操作未完成，请稍后重试。";
+      const message = error instanceof HttpError ? error.message : error instanceof z.ZodError ? agentInputProblem(error) : "操作未完成，请稍后重试。";
       return json({ ...envelope, result: toolResult(message, true) });
     }
   }

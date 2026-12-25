@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { backupSchema, libraryScope, scopeNames, scopeSchema, type Backup } from "@/features/data/model";
+import { backupSchema, libraryScope, scopeBackup, scopeNames, scopeSchema, type Backup } from "@/features/data/model";
 import { importBackup } from "@/features/data/server";
 import { profileRefSchema } from "@/features/agent/profile";
 import { agentFoodWrite, agentWriteTools } from "@/features/agent/write-model";
@@ -67,7 +67,7 @@ export async function importAgentRecords(principal: AgentPrincipal, input: z.inf
   }
   const count = backup.training.length + backup.library.length;
   if (count < 1 || count > maxRecords) throw new HttpError(400, "每次可追加 1–20 条记录。");
-  return { scope: scopeNames[scope], ...await importAgentBackup(principal, backup) };
+  return { scope: scopeNames[scope], ...await importAgentBackup(principal, scopeBackup(backup, scope)) };
 }
 
 export async function importAgentBackup(principal: AgentPrincipal, backup: Backup) {

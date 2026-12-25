@@ -56,7 +56,8 @@ export async function authenticateAgent(db: D1Database, request: Request, at = D
 type DraftRow = { id: string; title: string; payload: string; created_at: string; expires_at: string; status: "draft" | "committed"; result: string | null; content_hash: string };
 const draft = (row: DraftRow): AgentDraft => ({ id: row.id, title: row.title, plans: JSON.parse(row.payload), createdAt: row.created_at, expiresAt: row.expires_at, status: row.status, result: row.result ? JSON.parse(row.result) : null, revision: row.content_hash });
 export async function listDrafts(db: D1Database, owner: string) {
-  const { results } = await db.prepare("SELECT * FROM agent_plan_drafts WHERE owner = ? ORDER BY created_at DESC LIMIT 100").bind(owner).all<DraftRow>();
+  const { results } = await db.prepare("SELECT * FROM agent_plan_drafts WHERE owner = ? AND (status = 'committed' OR expires_at > ?) ORDER BY created_at DESC LIMIT 100")
+    .bind(owner, new Date().toISOString()).all<DraftRow>();
   return results.map(draft);
 }
 export async function readDraft(db: D1Database, owner: string, id: string) {
@@ -107,19 +108,48 @@ export async function reviseDraft(db: D1Database, owner: string, input: { draftI
   return previewDraft(db, owner, input.draftId);
 }
 
+const conflictText = {
+  "rest-day": "这天是休息日，请改日期",
+  "protected-record": "日历里的这堂训练后来改过，不会被覆盖。想另排一堂，请改动日期或内容",
+} as const;
+type DraftConflict = keyof typeof conflictText;
+
 export async function previewDraft(db: D1Database, owner: string, id: string) {
   const saved = await readDraft(db, owner, id);
   const scheduleRow = await db.prepare("SELECT payload FROM personal_library WHERE owner = ? AND kind = 'schedule' AND id = 'schedule'").bind(owner).first<{ payload: string }>();
   const schedule = scheduleRow ? scheduleSchema.parse(JSON.parse(scheduleRow.payload).values) : openSchedule;
-  const ids = await Promise.all(saved.plans.map((plan) => agentRecordId("plan", plan)));
-  const items = await Promise.all(saved.plans.map(async (plan, index) => {
-    const existing = await db.prepare("SELECT kind, payload FROM entries WHERE owner = ? AND id = ?").bind(owner, ids[index]).first<{ kind: string; payload: string }>();
-    const duplicate = await db.prepare("SELECT 1 AS found FROM entries WHERE owner = ? AND kind = 'plan' AND payload = ? LIMIT 1").bind(owner, JSON.stringify(plan)).first<{ found: number }>();
-    const conflict = blocked(schedule, plan.date) ? "rest-day" : existing && (existing.kind !== "plan" || existing.payload !== JSON.stringify(plan)) ? "protected-record" : null;
-    return { id: ids[index], title: plan.title, date: plan.date, status: conflict ? "blocked" : existing || duplicate ? "existing" : "new", conflict };
-  }));
-  return { ...saved, preview: items, blocked: items.filter((item) => item.status === "blocked").length, willAdd: items.filter((item) => item.status === "new").length };
+  const candidates = await Promise.all(saved.plans.map(async (plan) => ({
+    plan, payload: JSON.stringify(plan), id: await agentRecordId("plan", plan),
+    // The first ID comes from the content alone. A plan that was deleted keeps that ID, so adding it again needs another.
+    nextId: await agentRecordId("plan", { draft: id, plan }),
+  })));
+  const { results: stored } = await db.prepare(
+    "SELECT id, kind, payload FROM entries WHERE owner = ? AND id IN (SELECT value FROM json_each(?)) UNION ALL " +
+    "SELECT id, kind, payload FROM entries WHERE owner = ? AND kind = 'plan' AND payload IN (SELECT value FROM json_each(?))"
+  ).bind(owner, JSON.stringify(candidates.flatMap((item) => [item.id, item.nextId])), owner, JSON.stringify(candidates.map(({ payload }) => payload)))
+    .all<{ id: string; kind: string; payload: string }>();
+  const entries = new Map(stored.map((row) => [row.id, row]));
+  const planned = new Set(stored.flatMap((row) => row.kind === "plan" ? [row.payload] : []));
+  const items = candidates.map(({ plan, payload, id: firstId, nextId }) => {
+    const planId = entries.get(firstId)?.kind === "deleted-plan" ? nextId : firstId;
+    const existing = entries.get(planId);
+    const conflict: DraftConflict | null = blocked(schedule, plan.date) ? "rest-day" :
+      existing && (existing.kind !== "plan" || existing.payload !== payload) ? "protected-record" : null;
+    return { id: planId, title: plan.title, date: plan.date,
+      status: conflict ? "blocked" : existing || planned.has(payload) ? "existing" : "new", conflict,
+      ...(conflict && { reason: conflictText[conflict] }) };
+  });
+  return { ...saved, expired: saved.status === "draft" && saved.expiresAt <= new Date().toISOString(), preview: items, blocked: items.filter((item) => item.status === "blocked").length, willAdd: items.filter((item) => item.status === "new").length };
 }
+
+/** Removes a draft its owner does not want. Drafts already on the calendar keep their result for retries. */
+export async function dismissDraft(db: D1Database, owner: string, id: string) {
+  const removed = await db.prepare("DELETE FROM agent_plan_drafts WHERE owner = ? AND id = ? AND status = 'draft'").bind(owner, id).run();
+  if (!removed.meta.changes && (await draftStatus(db, owner, id)) === "committed") throw new HttpError(409, "这份草稿已排入日历，请在日历里调整训练。");
+  return { dismissed: true };
+}
+const draftStatus = async (db: D1Database, owner: string, id: string) =>
+  (await db.prepare("SELECT status FROM agent_plan_drafts WHERE owner = ? AND id = ?").bind(owner, id).first<{ status: string }>())?.status;
 
 export async function commitDraft(db: D1Database, owner: string, id: string, revision: string, principal?: AgentPrincipal): Promise<CommitResult> {
   const saved = await readDraft(db, owner, id);
@@ -140,12 +170,14 @@ export async function commitDraft(db: D1Database, owner: string, id: string, rev
   // cannot overwrite a changed plan or convert a completed/in-progress record.
   const eligible = "EXISTS (SELECT 1 FROM agent_plan_drafts d WHERE d.owner = ? AND d.id = ? AND d.status = 'draft' AND d.expires_at > ? AND d.content_hash = ?) AND NOT EXISTS (SELECT 1 FROM json_each(?) i JOIN entries e ON e.owner = ? AND e.id = json_extract(i.value, '$.id') WHERE e.kind != 'plan' OR e.payload != json_extract(i.value, '$.payload')) AND COALESCE((SELECT payload FROM personal_library WHERE owner = ? AND kind = 'schedule' AND id = 'schedule'), '') = ?";
   const guard = () => [owner, id, now, revision, incoming, owner, owner, scheduleSnapshot?.payload ?? ""];
-  const operations: D1PreparedStatement[] = [];
-  for (const [index, plan] of plans.entries()) {
-    const payload = JSON.stringify(plan);
-    operations.push(db.prepare("INSERT INTO agent_draft_items (owner, draft_id, plan_id, was_added) SELECT ?, ?, ?, CASE WHEN EXISTS (SELECT 1 FROM entries WHERE owner = ? AND (id = ? OR (kind = 'plan' AND payload = ?))) THEN 0 ELSE 1 END WHERE " + eligible + " ON CONFLICT(owner, draft_id, plan_id) DO NOTHING").bind(owner, id, ids[index], owner, ids[index], payload, ...guard()));
-    operations.push(db.prepare("INSERT INTO entries (owner, id, kind, payload, updated) SELECT ?, ?, 'plan', ?, ? WHERE " + eligible + " AND EXISTS (SELECT 1 FROM agent_draft_items WHERE owner = ? AND draft_id = ? AND plan_id = ? AND was_added = 1) ON CONFLICT(owner, id) DO NOTHING").bind(owner, ids[index], payload, now, ...guard(), owner, id, ids[index]));
-  }
+  const operations: D1PreparedStatement[] = [
+    db.prepare("INSERT INTO agent_draft_items (owner, draft_id, plan_id, was_added) SELECT ?, ?, json_extract(p.value, '$.id'), " +
+      "CASE WHEN EXISTS (SELECT 1 FROM entries WHERE owner = ? AND (id = json_extract(p.value, '$.id') OR (kind = 'plan' AND payload = json_extract(p.value, '$.payload')))) THEN 0 ELSE 1 END " +
+      "FROM json_each(?) p WHERE " + eligible + " ON CONFLICT(owner, draft_id, plan_id) DO NOTHING").bind(owner, id, owner, incoming, ...guard()),
+    db.prepare("INSERT INTO entries (owner, id, kind, payload, updated) SELECT ?, json_extract(p.value, '$.id'), 'plan', json_extract(p.value, '$.payload'), ? " +
+      "FROM json_each(?) p WHERE " + eligible + " AND EXISTS (SELECT 1 FROM agent_draft_items WHERE owner = ? AND draft_id = ? AND plan_id = json_extract(p.value, '$.id') AND was_added = 1) " +
+      "ON CONFLICT(owner, id) DO NOTHING").bind(owner, now, incoming, ...guard(), owner, id),
+  ];
   const dates = plans.map((plan) => plan.date).sort();
   operations.push(db.prepare("UPDATE agent_plan_drafts SET status = 'committed', result = json_object('added', COALESCE((SELECT SUM(was_added) FROM agent_draft_items WHERE owner = ? AND draft_id = ?), 0), 'skipped', ? - COALESCE((SELECT SUM(was_added) FROM agent_draft_items WHERE owner = ? AND draft_id = ?), 0), 'from', ?, 'to', ?, 'planIds', json(?)) WHERE owner = ? AND id = ? AND " + eligible).bind(owner, id, plans.length, owner, id, dates[0], dates[dates.length - 1], JSON.stringify(ids), owner, id, ...guard()));
   await db.batch(operations);
