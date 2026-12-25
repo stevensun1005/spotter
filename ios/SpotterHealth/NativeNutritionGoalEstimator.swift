@@ -661,9 +661,9 @@ struct NativeNutritionGoalEstimator: View {
                 }
             }
             layout {
-                macro("碳水", grams: estimate.carbs, color: 0x7764c3)
-                macro("蛋白质", grams: estimate.protein, color: 0xbd632f)
-                macro("脂肪", grams: estimate.fat, color: 0xbd5061)
+                macro("碳水", grams: estimate.carbs, color: SpotterPalette.carbs)
+                macro("蛋白质", grams: estimate.protein, color: SpotterPalette.protein)
+                macro("脂肪", grams: estimate.fat, color: SpotterPalette.fat)
             }
             SpotterDisclosure("查看估算依据") {
                 Text(explanation(estimate, snapshot: snapshot, trainingDays: trainingDays))
@@ -709,13 +709,13 @@ struct NativeNutritionGoalEstimator: View {
             .accessibilityHidden(true)
     }
 
-    private func macro(_ label: String, grams: Double, color: UInt32) -> some View {
+    private func macro(_ label: String, grams: Double, color: Color) -> some View {
         let amount = "\(nutritionNumber(grams)) g"
         return VStack(alignment: .leading, spacing: 4) {
             Label {
                 Text(label)
             } icon: {
-                Circle().fill(SpotterPalette.color(color)).frame(width: 6, height: 6)
+                Circle().fill(color).frame(width: 6, height: 6)
                     .accessibilityHidden(true)
             }
             .font(.caption.weight(.medium)).foregroundStyle(SpotterPalette.muted)

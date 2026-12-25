@@ -112,6 +112,10 @@ enum SpotterPalette {
     /// 出错和删除的文字。系统红在浅色底上的小字对比度只有 3.2，看不清。
     static let danger = adaptive(0xb3261e, 0xff9b93)
     static let caution = adaptive(0x8a4b00, 0xffb866)
+    /// 三大营养素。深色底上换浅色，数字才看得清。
+    static let carbs = adaptive(0x6a57b8, 0xb3a5f0)
+    static let protein = adaptive(0xa9521f, 0xf0a47a)
+    static let fat = adaptive(0xb04457, 0xf29aa8)
     static let line = adaptive(0xe0e7dd, 0x39463d)
     static let wash = adaptive(0xeaf3df, 0x26332a)
     static let lilac = adaptive(0xeeeafb, 0x373049)

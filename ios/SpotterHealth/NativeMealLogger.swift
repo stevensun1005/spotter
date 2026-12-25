@@ -415,9 +415,6 @@ extension NativeFavoriteMeal.Food {
     }
 }
 
-private let nativeMacroColors = (carbs: SpotterPalette.color(0x7764c3), protein: SpotterPalette.color(0xbd632f),
-                                 fat: SpotterPalette.color(0xbd5061))
-
 private struct NativeMacroLine: View {
     let facts: NativeNutritionFood.Facts
     var font: Font = .caption
@@ -427,9 +424,9 @@ private struct NativeMacroLine: View {
 
     private var line: Text {
         let dot = Text(" · ").foregroundColor(SpotterPalette.muted)
-        let carbs = Text("碳\u{00A0}" + nutritionNumber(facts.carbs)).foregroundColor(nativeMacroColors.carbs)
-        let protein = Text("蛋\u{00A0}" + nutritionNumber(facts.protein)).foregroundColor(nativeMacroColors.protein)
-        let fat = Text("脂\u{00A0}" + nutritionNumber(facts.fat)).foregroundColor(nativeMacroColors.fat)
+        let carbs = Text("碳\u{00A0}" + nutritionNumber(facts.carbs)).foregroundColor(SpotterPalette.carbs)
+        let protein = Text("蛋\u{00A0}" + nutritionNumber(facts.protein)).foregroundColor(SpotterPalette.protein)
+        let fat = Text("脂\u{00A0}" + nutritionNumber(facts.fat)).foregroundColor(SpotterPalette.fat)
         return carbs + dot + protein + dot + fat
     }
 
@@ -1814,9 +1811,9 @@ private struct NativeFoodPortionSheet: View {
             Text(title).font(.subheadline.weight(.semibold))
             HStack(spacing: 6) {
                 metric("热量", nutritionNumber(values.calories), "千卡", SpotterPalette.ink)
-                metric("碳水", nutritionNumber(values.carbs), "g", nativeMacroColors.carbs)
-                metric("蛋白质", nutritionNumber(values.protein), "g", nativeMacroColors.protein)
-                metric("脂肪", nutritionNumber(values.fat), "g", nativeMacroColors.fat)
+                metric("碳水", nutritionNumber(values.carbs), "g", SpotterPalette.carbs)
+                metric("蛋白质", nutritionNumber(values.protein), "g", SpotterPalette.protein)
+                metric("脂肪", nutritionNumber(values.fat), "g", SpotterPalette.fat)
             }
         }
     }

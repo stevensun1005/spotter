@@ -589,18 +589,17 @@ private struct NativeNutritionDailySummary: View {
     }
 
     @ViewBuilder private var macros: some View {
-        macro("碳水", id: "carbs", key: \.carbs, tint: 0x7764c3)
-        macro("蛋白质", id: "protein", key: \.protein, tint: 0xbd632f)
-        macro("脂肪", id: "fat", key: \.fat, tint: 0xbd5061)
+        macro("碳水", id: "carbs", key: \.carbs, tint: SpotterPalette.carbs)
+        macro("蛋白质", id: "protein", key: \.protein, tint: SpotterPalette.protein)
+        macro("脂肪", id: "fat", key: \.fat, tint: SpotterPalette.fat)
     }
 
-    private func macro(_ title: String, id: String, key: KeyPath<Values, Double>, tint: UInt32) -> some View {
+    private func macro(_ title: String, id: String, key: KeyPath<Values, Double>, tint color: Color) -> some View {
         let intake = totals?[keyPath: key]
         let goal = targets?[keyPath: key] ?? 0
         let amount = intake.map(nutritionNumber) ?? "—"
         let value = goal > 0 ? "\(amount) / \(nutritionNumber(goal)) g" : "\(amount) g"
         let fill = min(ratio(intake, goal: goal), 1)
-        let color = SpotterPalette.color(tint)
         return VStack(alignment: .leading, spacing: 5) {
             Text(title).font(.caption.weight(.semibold))
             Text(value).font(.caption2.monospacedDigit()).foregroundStyle(SpotterPalette.muted)
