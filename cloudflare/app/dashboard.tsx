@@ -10,10 +10,15 @@ import {
   type Entry, type Plan, type Session, type State,
 } from "./workout";
 import {
-  cleanPlan, Dialog, draftsOrLogs, History, LogDetail, PlanFields, shortDate, Stats, VideoLink, weekdayIndex, weekdays,
+  cleanPlan, Dialog, draftsOrLogs, History, LogDetail, PlanFields, shortDate, VideoLink, weekdayIndex, weekdays,
   type Log,
 } from "./panels";
+import {
+  AgentPack, BodyView, BuddyFinder, CoachingView, CoachMealPhoto, DataView, FriendsView, ImportView, NutritionView, PlanAssistant,
+  ProgramView, ProteinWarehouse, SettingsContent, Stats,
+} from "./late-views";
 import { asDate, momentText } from "@/shared/dates";
+import { loadLateModules } from "@/shared/late-view";
 import { Toast } from "@/shared/ui";
 import { useTrainingNavigation } from "@/features/training/navigation";
 import { TrainingNotice } from "@/features/training/training-notice";
@@ -29,11 +34,9 @@ import type { ProteinProduct } from "@/features/training/protein";
 import { PairToday } from "@/features/pair/pair-today";
 import { DisconnectPair } from "@/features/pair/disconnect-pair";
 import { WeekCheckins } from "@/features/pair/week-checkins";
-import { PlanAssistant } from "@/features/import/plan-assistant";
 import type { PlanAssistantMode } from "@/features/ai-coach/mode-tabs";
 import { readActivitySummary } from "@/features/ai-coach/activity-summary";
 import { CoachSheet, type CoachSheetSize } from "@/features/ai-coach/coach-sheet";
-import { ImportView } from "@/features/import/import-view";
 import { accountDeletedPath, appSessionRecoveryPath, signInPath, takeReturnPath } from "@/features/auth/paths";
 import { clearDeletedAccountBrowserData, workoutActivityKey, workoutClocksKey, workoutDraftsKey } from "@/features/auth/account-browser-data";
 import type { OAuthNotice } from "@/features/auth/oauth-ui";
@@ -43,15 +46,14 @@ import { AnatomySubject } from "@/features/exercises/anatomy";
 import { OpenGymCatalogue } from "@/features/exercises/open-gym-catalogue";
 import { defaultCatalogMove } from "@/features/exercises/exercise-picker";
 import type { CatalogEntry, ExerciseChoice } from "@/features/exercises/open-gym";
-import { NutritionView, mealForNow } from "@/features/nutrition/nutrition-view";
-import { CoachMealPhoto, type CoachMealRequest } from "@/features/nutrition/meal-editor";
+import { mealForNow } from "@/features/nutrition/meal-now";
+import type { CoachMealRequest } from "@/features/nutrition/meal-editor";
 import { saveCoachMeal } from "@/features/nutrition/coach-meal-save";
 import { saveCoachProtein } from "@/features/nutrition/coach-protein-save";
 import { HomeNutrition } from "@/features/nutrition/home-nutrition";
 import { useNutritionPreferences } from "@/features/nutrition/nutrition-preferences";
 import type { NutritionShortcut } from "@/features/nutrition/nutrition-summary";
 import { EngagementDialog } from "@/features/friends/engagement-panel";
-import { BuddyFinder, FriendsView } from "@/features/friends/friends-view";
 import { useContactRemarks } from "@/features/friends/remarks-client";
 import { planCompletions } from "@/features/plans/completion";
 import { isFollowAlong } from "@/features/plans/model";
@@ -72,16 +74,9 @@ import { mergeDrafts, sameDraft } from "@/features/training/merge-draft";
 import { refreshDraftPlan } from "@/features/training/refresh-plan";
 import { parsePlanMove } from "@/features/exercises/move-name";
 import { PlanSequence } from "@/features/training/plan-sequence";
-import { BodyView } from "@/features/body/body-view";
-import { DataView } from "@/features/data/data-view";
-import { ProgramView } from "@/features/programs/program-view";
-import { CoachingView } from "@/features/coaching/coaching-view";
-import { AgentPack } from "@/features/agent/agent-pack";
 import { useDisplayPreferences } from "@/features/settings/display-preferences";
 import { useAccountWorkoutPreferences } from "@/features/settings/account-workout-client";
 import { SettingsHub, SettingsLink, SettingsRows, type SettingsPage } from "@/features/settings/settings-hub";
-import { SettingsContent } from "@/features/settings/settings-content";
-import { ProteinWarehouse } from "@/features/settings/protein-warehouse";
 import { useWorkoutReminder } from "@/features/settings/reminders";
 
 type View = "today" | "plans" | "programs" | "assistant" | "coaching" | "stats" | "friends" | "nutrition" | "body" | "data" | "settings";
@@ -221,6 +216,8 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
   const [state, setState] = useState<State>(() => viewer ? { me: viewer, entries: [], room: null } : demoState(initialDate));
   const [cloud, setCloud] = useState(viewer ? "正在连接" : "本机演示");
   const [recordsLoaded, setRecordsLoaded] = useState(!viewer);
+  // The other pages load once the home page has its records, so they do not hold it up.
+  useEffect(() => recordsLoaded ? loadLateModules() : undefined, [recordsLoaded]);
   const [overlay, setOverlay] = useState<Overlay | null>(null);
   const trainingNav = useTrainingNavigation(initialWorkoutId ?? null);
   const [draftsReady, setDraftsReady] = useState(false);

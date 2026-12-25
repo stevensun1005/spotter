@@ -13,7 +13,7 @@ import { MuscleBreakdown, type AnatomyVariant } from "./anatomy";
 import { ExerciseAnimation } from "./exercise-animation";
 import { catalogueDemo, exerciseDemo } from "./catalogue-demo";
 import { plannedCatalogueExercise } from "./catalogue-identity";
-import { spotterCatalogueVideo } from "./catalogue-video";
+import { useMotionLibrary } from "./motion-library";
 import { fromCatalogue, useCatalogue, useCatalogDetail, type CatalogEntry, type ExerciseChoice } from "./open-gym";
 import { label as translate } from "./labels";
 import { exerciseMuscles, researchedGuide } from "./guidance";
@@ -90,12 +90,12 @@ function ExerciseVariantContent({ choice, select, profiles, names, logs, owner, 
   const guide = customMove ? guides[name] : undefined;
   const referenceName = exact?.name ?? plannedName;
   const reference = customMove ? plannedGuide : undefined;
-  const approved = exact && spotterCatalogueVideo(exact.id) ? exact : undefined;
-  const demo = approved ?? (reference?.demoCatalogueId
+  const motions = useMotionLibrary();
+  const demo = exact ?? (reference?.demoCatalogueId
     ? fromCatalogue(data, { name: referenceName, catalogueId: reference.demoCatalogueId })
     : item);
-  const media = approved ? catalogueDemo(approved) : exerciseDemo(name, referenceName, demo, customMove);
-  const classification = customMove ? customCatalogueEntry(name, profile, data) : undefined;
+  const media = exact ? catalogueDemo(exact, motions) : exerciseDemo(name, referenceName, demo, customMove, motions);
+  const classification = customMove ? customCatalogueEntry(name, profile, data, motions) : undefined;
   const weights = exact && !Object.keys(personal?.muscles ?? {}).length && Object.keys(exact.muscles).length
     ? exact.muscles : exerciseMuscles(referenceName, item, personal);
   const steps = personal?.steps.length ? personal.steps : reference?.steps ?? (detail?.data?.steps.length ? detail.data.steps : guide?.steps);
@@ -136,9 +136,9 @@ function ExerciseVariantContent({ choice, select, profiles, names, logs, owner, 
     <div className="dialog-body feature-stack">
       {error && <p className="inline-error" role="alert">{error}</p>}
       {tab === "guide" && <>
-        {canSeePersonalDemo && customMove && !approved && <PersonalExerciseDemo key={name} name={name} />}
+        {canSeePersonalDemo && customMove && <PersonalExerciseDemo key={name} name={name} />}
         {media && (media.video || media.id || media.illustration || media.poseSlug) ? <ExerciseAnimation key={demo?.id ?? referenceName}
-          {...media} name={approved?.name ?? referenceName} /> :
+          {...media} name={referenceName} /> :
           item && <p className="muted catalogue-detail-label">此动作暂无已核对的动画。</p>}
         {referenceName !== base && <p className="muted catalogue-detail-label">{referenceName}</p>}
         <div className="exercise-toolbar"><span>{equipmentText}</span><div>

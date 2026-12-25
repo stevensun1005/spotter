@@ -8,7 +8,7 @@ import { exerciseAreaOptions } from "@/features/exercises/catalogue-areas";
 import { proteinPreference, proteinWarehouse } from "@/features/training/protein";
 import { measurements, recordedMetrics } from "@/features/body/measurements";
 import { bodyProfileItem } from "@/features/body/profile";
-import { maxFoodGrams } from "@/features/nutrition/foods";
+import { maxFoodGrams } from "@/features/nutrition/limits";
 import { nutritionActivity, nutritionGoal, nutritionPace, nutritionTrainingDays } from "@/features/nutrition/goal-estimate";
 import { carbDayItem, nutritionEnergyItem, nutritionPlanningItem } from "@/features/nutrition/nutrition-planning-schema";
 

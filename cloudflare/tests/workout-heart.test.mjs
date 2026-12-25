@@ -67,6 +67,7 @@ test("automatic heart attachment matches the owner's workout window and never ov
 
 test("documented custom exercises use the same cover as their demo and participate in filters", async () => {
   const { customCatalogueEntry, customCover, matchesCustomArea } = await import("../features/exercises/custom-catalogue.ts");
+  const motions = await import("../features/exercises/motion-data.ts");
   const { exerciseAreaOptions } = await import("../features/exercises/catalogue-areas.ts");
   const { guideClassifications } = await import("../features/exercises/custom-catalogue-classifications.ts");
   const { catalogueCover } = await import("../features/exercises/catalogue-demo.ts");
@@ -75,7 +76,7 @@ test("documented custom exercises use the same cover as their demo and participa
   const read = (path) => JSON.parse(readFileSync(new URL(path, root), "utf8"));
   const data = read("public/open-gym/index.json");
   const guides = read("features/exercises/training-guides.json");
-  const entries = Object.keys(guides).map((name) => customCatalogueEntry(name, undefined, data));
+  const entries = Object.keys(guides).map((name) => customCatalogueEntry(name, undefined, data, motions));
   for (const entry of entries) {
     assert.ok(Object.hasOwn(guideClassifications, entry.name), entry.name);
     assert.ok(exerciseAreaOptions.some(({ id }) => id === entry.area), entry.name);
@@ -94,12 +95,12 @@ test("documented custom exercises use the same cover as their demo and participa
   assert.deepEqual(cable.map(({ name }) => name), ["单臂绳索开胸转体"]);
 
   const name = "合成动作甲";
-  const original = customCatalogueEntry(name, blankProfile(name), data);
+  const original = customCatalogueEntry(name, blankProfile(name), data, motions);
   assert.ok(matchesCustomArea(original, "custom:unclassified"));
   assert.equal(customCover(original), undefined);
   const personal = exerciseProfile.parse({ ...blankProfile(name), versionOf: "杠铃卧推",
     classification: { area: "shoulders:rotator cuff", equipment: "dumbbell", type: "strength" } });
-  const classified = customCatalogueEntry(name, personal, data);
+  const classified = customCatalogueEntry(name, personal, data, motions);
   assert.ok(matchesCustomArea(classified, "shoulders:rotator cuff"));
   assert.equal(matchesCustomArea(classified, "custom:unclassified"), false);
   assert.equal(classified.equipment, "dumbbell");
@@ -109,11 +110,13 @@ test("documented custom exercises use the same cover as their demo and participa
 test("the custom hamstring sweep stays upright with a straight front leg on both sides", async () => {
   const { customCatalogueEntry, customCover } = await import("../features/exercises/custom-catalogue.ts");
   const { exerciseDemo } = await import("../features/exercises/catalogue-demo.ts");
+  const motions = await import("../features/exercises/motion-data.ts");
   const { researchedGuide } = await import("../features/exercises/guidance.ts");
   const name = "腘绳肌扫地式活动";
-  const entry = customCatalogueEntry(name, undefined, undefined);
+  const entry = customCatalogueEntry(name, undefined, undefined, motions);
   const motion = entry.demo.illustration;
-  assert.equal(exerciseDemo(name, name, undefined, true).illustration, motion);
+  assert.equal(exerciseDemo(name, name, undefined, true, motions).illustration, motion);
+  assert.equal(exerciseDemo(name, name, undefined, true, undefined), undefined, "no borrowed demo while the motions still load");
   assert.match(customCover(entry), /^data:image\/svg\+xml,/);
   for (const frame of motion.frames) {
     const [head, shoulder, hip] = frame;
@@ -494,12 +497,14 @@ test("catalogue demos follow the selected exercise and apply only reviewed corre
 
 test("catalogue cards use the same reviewed media as the selected exercise", async () => {
   const { catalogueDemo, catalogueCover } = await import("../features/exercises/catalogue-demo.ts");
+  const { spotterCatalogueVideo } = await import("../features/exercises/catalogue-video.ts");
   const { catalogueMotion } = await import("../features/exercises/motion-data.ts");
   const { rows } = JSON.parse(readFileSync(new URL("../public/open-gym/index.json", import.meta.url), "utf8"));
   for (const row of rows) {
     const demo = catalogueDemo(row);
     const base = "/open-gym/spotter-3d/" + row.id;
     assert.equal(demo.video, base + ".mp4", row.id);
+    assert.equal(spotterCatalogueVideo(row.id), demo.video, "the server's list of films has " + row.id);
     assert.equal(catalogueCover(demo), base + ".jpg", row.id);
   }
   const { illustration } = catalogueMotion(rows.find(({ id }) => id === "2204"));
@@ -523,7 +528,8 @@ test("reviewed catalogue names keep existing workouts linked", async () => {
 });
 
 test("exercise animations slow existing loops and keep plan variants distinct", async () => {
-  const { exerciseMotion, slowFrameMs } = await import("../features/exercises/motion-data.ts");
+  const { exerciseMotion } = await import("../features/exercises/motion-data.ts");
+  const { slowFrameMs } = await import("../features/exercises/motion-drawing.ts");
   assert.equal(slowFrameMs(180), 360);
   assert.equal(exerciseMotion("上斜俯卧哑铃展臂", "上斜俯卧哑铃展臂").id, "0326");
   const single = exerciseMotion("哑铃单臂站姿锤式弯举", "哑铃单臂站姿锤式弯举", undefined, "1671", true);

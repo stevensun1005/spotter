@@ -23,6 +23,7 @@ import { NutritionStats } from "./nutrition-stats";
 import { NutritionTools, type NutritionTool } from "./nutrition-tools";
 import { NutritionVoice } from "./nutrition-voice";
 import { ProteinDrink } from "./protein-drink";
+import { mealForNow } from "./meal-now";
 import type { ProteinProduct } from "@/features/training/protein";
 
 type RecordOptions = { initial?: MealEntry; food?: Food; grams?: number; query?: string; proteinProductId?: string; revision?: string };
@@ -32,11 +33,6 @@ type Sheet = RecordSheet | { kind: "settings"; page: "menu" | "goals" } | { kind
 const isMeal = (shortcut: NutritionShortcut): shortcut is MealEntry["meal"] => shortcut !== "饮水" && shortcut !== "体重";
 const minDate = "1900-01-01";
 const maxDate = "2100-12-31";
-
-export function mealForNow(): MealEntry["meal"] {
-  const hour = new Date().getHours();
-  return hour < 10 ? "早餐" : hour < 14 ? "午餐" : hour < 17 ? "加餐" : "晚餐";
-}
 
 function MeasureEditor({ shortcut, day, save, close }: {
   shortcut: "饮水" | "体重"; day?: string; save: (value: number) => Promise<void>; close: () => void;

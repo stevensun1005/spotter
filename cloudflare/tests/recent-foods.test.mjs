@@ -1,7 +1,11 @@
 import { strict as assert } from "node:assert";
+import { registerHooks } from "node:module";
 import test from "node:test";
-import { foods, scaleNutrition, searchFoods } from "../features/nutrition/foods.ts";
-import { commonMealFoods, splitFoodQuery } from "../features/nutrition/recent-foods.ts";
+
+registerHooks({ resolve: (specifier, context, next) =>
+  next(specifier === "./limits" ? "./limits.ts" : specifier, context) });
+const { foods, scaleNutrition, searchFoods } = await import("../features/nutrition/foods.ts");
+const { commonMealFoods, splitFoodQuery } = await import("../features/nutrition/recent-foods.ts");
 
 test("Chinese and English portion syntax finds the exact food and fills its portion nutrition", () => {
   assert.deepEqual(splitFoodQuery("燕麦 ６０ 克"), { name: "燕麦", grams: "60" });

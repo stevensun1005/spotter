@@ -1,6 +1,6 @@
 import { dateSchema } from "@/shared/dates";
 import { futureDay, spokenDay, spokenDays, spokenNumber, spokenNumeral, vagueDay } from "@/shared/spoken";
-import { maxFoodGrams } from "./foods";
+import { maxFoodGrams } from "./limits";
 import type { ProteinProduct } from "@/features/training/protein";
 import { milkFor } from "@/features/ai-coach/protein-photo-workflow";
 

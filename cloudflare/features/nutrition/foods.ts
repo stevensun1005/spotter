@@ -1,4 +1,5 @@
 import catalog from "../../shared/food-catalog.json" with { type: "json" };
+import { maxFoodGrams } from "./limits";
 
 export type Food = {
   id: string;
@@ -13,7 +14,7 @@ export type Food = {
   brand?: string;
 };
 
-export const maxFoodGrams = 3000;
+export { maxFoodGrams };
 
 type CatalogFood = (typeof catalog.foods)[number] & { en?: string; brand?: string; ref?: string };
 type CatalogSource = { title: string; url?: string };

@@ -5,7 +5,7 @@ import { Trash2 } from "lucide-react";
 import { foodPortion } from "@/features/library/model";
 import { errorText } from "@/shared/client";
 import { displayNumber } from "@/shared/ui";
-import { maxFoodGrams } from "./foods";
+import { maxFoodGrams } from "./limits";
 import { portionKey, saveFoodPortion, type Portion } from "./portions";
 
 export function PortionEditor({ portions, save }: { portions: Portion[]; save: (portions: Portion[]) => Promise<void> }) {

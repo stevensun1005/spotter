@@ -1,6 +1,7 @@
 "use client";
 
 import { catalogueCover, catalogueDemo } from "./catalogue-demo";
+import { useMotionLibrary } from "./motion-library";
 import { useDeferredValue, useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import { ChevronDown, Grid2X2, List, Plus, Search, SlidersHorizontal, Star, X } from "lucide-react";
 import { Dialog } from "@/shared/ui";
@@ -34,12 +35,9 @@ type Props = {
 export function OpenGymCatalogue({ choose, quick, profiles = [], names = [], sameMuscle, picker }: Props) {
   const { data, error, reload } = useCatalogue();
   const families = useMemo(() => catalogFamilies(data?.rows ?? []), [data]);
-  const demonstrated = useMemo(() => {
-    return new Set((data?.rows ?? []).filter((row) => {
-      const { id, video, illustration, poseSlug } = catalogueDemo(row);
-      return Boolean(id || video || illustration || poseSlug);
-    }).map((row) => row.id));
-  }, [data]);
+  const motions = useMotionLibrary();
+  // Every catalogue exercise has a film. A custom one may not, so it sorts after them.
+  const demonstrated = useMemo(() => new Set((data?.rows ?? []).map(({ id }) => id)), [data]);
   const [query, setQuery] = useState("");
   const search = useDeferredValue(canonicalMoveName(query.trim()));
   const [area, setArea] = useState("");
@@ -76,10 +74,10 @@ export function OpenGymCatalogue({ choose, quick, profiles = [], names = [], sam
       const name = canonicalMoveName(rawName);
       const key = customNameKey(name);
       if (!key || known.has(key) || entries.has(key)) continue;
-      entries.set(key, customCatalogueEntry(name, profilesByName.get(key), data));
+      entries.set(key, customCatalogueEntry(name, profilesByName.get(key), data, motions));
     }
     return entries;
-  }, [data, known, names, profiles]);
+  }, [data, known, motions, names, profiles]);
   const source = useMemo(() => {
     const rows = [
       ...(data?.rows ?? []).filter((item) => matchesCatalogueArea(item, area)),

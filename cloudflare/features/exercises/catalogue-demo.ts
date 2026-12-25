@@ -1,17 +1,25 @@
-import { catalogueVideo } from "./catalogue-video";
 import type { CatalogEntry } from "./open-gym";
-import { catalogueMotion, exerciseMotion, type Illustration } from "./motion-data";
+import type { Illustration } from "./motion-data";
 import { paintMotionFrame } from "./motion-drawing";
 
 type ExerciseDemo = { id?: string; illustration?: Illustration; poseSlug?: string; video?: string };
 
-export function catalogueDemo(row: Pick<CatalogEntry, "id" | "name" | "animation">): ExerciseDemo {
-  return { ...catalogueMotion(row), video: catalogueVideo(row.id) };
+type MotionLibrary = Pick<typeof import("./motion-data"), "catalogueMotion" | "exerciseMotion">;
+
+/** Every catalogue exercise has a film under its id. A test compares this with the list of films. */
+const catalogueVideo = (id: string) => "/open-gym/spotter-3d/" + id + ".mp4";
+
+/** `motions` only adds what is shown when the film cannot play. */
+export function catalogueDemo(row: Pick<CatalogEntry, "id" | "name" | "animation">, motions?: MotionLibrary): ExerciseDemo {
+  return { ...motions?.catalogueMotion(row), video: catalogueVideo(row.id) };
 }
 
-export function exerciseDemo(name: string, referenceName: string, row: CatalogEntry | undefined, custom: boolean): ExerciseDemo | undefined {
-  const exact = row && catalogueDemo(row);
-  const named = custom && exerciseMotion(name, name, referenceName, row?.id);
+/** A custom exercise can have its own motion, so without `motions` it has no demo yet instead of that of a similar exercise. */
+export function exerciseDemo(name: string, referenceName: string, row: CatalogEntry | undefined, custom: boolean,
+  motions: MotionLibrary | undefined): ExerciseDemo | undefined {
+  if (custom && !motions) return;
+  const exact = row && catalogueDemo(row, motions);
+  const named = custom && motions?.exerciseMotion(name, name, referenceName, row?.id);
   if (named && (named.id || named.illustration)) {
     return { id: named.id, illustration: named.illustration ?? exact?.illustration, poseSlug: undefined, video: undefined };
   }

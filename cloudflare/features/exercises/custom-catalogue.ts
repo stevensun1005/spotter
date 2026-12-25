@@ -31,7 +31,8 @@ function primaryArea(weights: Record<string, number>) {
   return parts.length === 1 ? parts[0] : "";
 }
 
-export function customCatalogueEntry(name: string, profile: ExerciseProfile | undefined, data: Catalog | undefined) {
+export function customCatalogueEntry(name: string, profile: ExerciseProfile | undefined, data: Catalog | undefined,
+  motions: Parameters<typeof exerciseDemo>[4]) {
   const guide = researchedGuide(name);
   const row = guide?.demoCatalogueId
     ? fromCatalogue(data, { name, catalogueId: guide.demoCatalogueId })
@@ -45,7 +46,7 @@ export function customCatalogueEntry(name: string, profile: ExerciseProfile | un
   const type = profile?.classification?.type || known?.type || row?.type || "";
   const [part, target = ""] = area.split(":");
   return { personal: true as const, id: "custom:" + customNameKey(name), name, en: "", area, part, target,
-    muscles, equipment, type, demo: exerciseDemo(name, name, row, true) };
+    muscles, equipment, type, demo: exerciseDemo(name, name, row, true, motions) };
 }
 
 export type CustomCatalogueEntry = ReturnType<typeof customCatalogueEntry>;

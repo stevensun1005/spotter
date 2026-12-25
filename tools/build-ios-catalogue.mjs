@@ -29,14 +29,14 @@ const { catalogueSections, collapseCatalogueRows } = await import("../cloudflare
 const { catalogueCover, catalogueDemo, poseFrame } = await import("../cloudflare/features/exercises/catalogue-demo.ts");
 const { guideClassifications } = await import("../cloudflare/features/exercises/custom-catalogue-classifications.ts");
 const { groups, label, muscleNames, types } = await import("../cloudflare/features/exercises/labels.ts");
-const { slowFrameMs } = await import("../cloudflare/features/exercises/motion-data.ts");
-const { paintMotionFrame } = await import("../cloudflare/features/exercises/motion-drawing.ts");
+const motions = await import("../cloudflare/features/exercises/motion-data.ts");
+const { paintMotionFrame, slowFrameMs } = await import("../cloudflare/features/exercises/motion-drawing.ts");
 const { canonicalMoveName } = await import("../cloudflare/features/exercises/move-name.ts");
 const { normalizeSearch } = await import("../cloudflare/features/exercises/catalog-search.ts");
 
 const families = catalogFamilies(index.rows);
 const uniqueFamilies = [...new Set(families.values())];
-const demos = new Map(index.rows.map((row) => [row.id, catalogueDemo(row)]));
+const demos = new Map(index.rows.map((row) => [row.id, catalogueDemo(row, motions)]));
 const coverSources = [...new Set([...demos.values()].map(catalogueCover).filter(Boolean))];
 const rasters = new Array(coverSources.length);
 const labels = [...new Set(index.rows.flatMap(({ part, equipment, target, type, needs }) => [part, equipment, target, type, ...(needs ?? [])]))];

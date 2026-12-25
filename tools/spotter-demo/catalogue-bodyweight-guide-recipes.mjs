@@ -46,6 +46,7 @@ registerHooks({ resolve(specifier, context, next) {
   return next(specifier, context);
 } });
 const { catalogueDemo } = await import("../../cloudflare/features/exercises/catalogue-demo.ts");
+const motions = await import("../../cloudflare/features/exercises/motion-data.ts");
 const catalogue = new URL("../../cloudflare/public/open-gym/index.json", import.meta.url);
 const { rows } = JSON.parse(await readFile(catalogue, "utf8"));
 const entries = new Map(rows.map(row => [row.id, row]));
@@ -1360,7 +1361,7 @@ await mkdir(output, { recursive: true, mode: 0o700 });
 const items = [];
 for (const id of selection) {
   const entry = entries.get(id);
-  const { illustration: guide } = catalogueDemo(entry);
+  const { illustration: guide } = catalogueDemo(entry, motions);
   const wallTail = wallReference.has(id);
   const wall = wallSupported.has(id) || wallTail;
   const yoga = yogaStanding.has(id);

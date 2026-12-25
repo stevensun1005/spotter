@@ -18,6 +18,7 @@ import { asDate, momentText, shortDate } from "@/shared/dates";
 import { parsePlanMove } from "@/features/exercises/move-name";
 import { fromCatalogue, useCatalogue, type ExerciseChoice } from "@/features/exercises/open-gym";
 import { exerciseDemo } from "@/features/exercises/catalogue-demo";
+import { useMotionLibrary } from "@/features/exercises/motion-library";
 import { ExerciseAnimation } from "@/features/exercises/exercise-animation";
 import { exerciseTempo, tempoNotationHint } from "@/features/exercises/tempo";
 import { blockTitle, isWarmupMove, nextSet, restFor, trainingBlocks, type SetPosition } from "./sequence";
@@ -86,6 +87,7 @@ export function Workout({ data, update, finish, close, pending, error, sync, onE
   const prefs = useWorkoutPreferences();
   const adaptLoads = adaptsWorkoutLoads(plan);
   const { data: catalogue } = useCatalogue();
+  const motions = useMotionLibrary();
   const loadSuggestions = useMemo(() => adaptLoads ? data.rows.map((rows, index) =>
     workoutLoadAdvice(plan.exercises[index], rows, loadHistory, catalogue, prefs.weightStep)) : [],
   [adaptLoads, catalogue, data.rows, loadHistory, plan.exercises, prefs.weightStep]);
@@ -324,7 +326,7 @@ export function Workout({ data, update, finish, close, pending, error, sync, onE
             const finished = data.rows[i].every((line) => line.done);
             const openMove = prefs.layout === "list" ? listOpen[i] ?? !(prefs.collapseCompleted && finished) : openedMove === i;
             const demo = openMove && (prefs.layout !== "list" || openedMove === i) && prefs.animations !== "hidden"
-              ? exerciseDemo(move.name, move.sourceName ?? move.name, match, !match)
+              ? exerciseDemo(move.name, move.sourceName ?? move.name, match, !match, motions)
               : undefined;
             return <details className="set-card" key={i} open={openMove}>
           <summary onClick={(event) => {
