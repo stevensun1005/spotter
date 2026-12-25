@@ -89,6 +89,45 @@ test("a heavier old weight is not suggested after newer sets missed the target a
   assert.equal(recommendLoads(heavy, rows, history([speedDay, log(heavy, [completed(100, 5)], "2026-12-10")]))[0].weight, 100);
 });
 
+test("a light day or a deload does not hide the last heavy weight", () => {
+  const move = trainingMove({ name: "杠铃卧推", catalogueId: "0025", unit: "kg", reps: 5, weight: 107.5 });
+  const day = (weight, reps, date, title = "推") => {
+    const entry = log({ ...move, reps, weight }, Array.from({ length: 3 }, () => completed(weight, reps)), date);
+    entry.data.plan.title = title;
+    return entry;
+  };
+  const first = (entries, extra = {}) => recommendLoads({ ...move, ...extra }, [pending(107.5, 5)], history(entries))[0]?.weight;
+  const heavy = day(105, 5, "2026-12-21");
+  const light = day(80, 10, "2026-12-23");
+  assert.equal(first([light, heavy]), 105);
+  assert.equal(first([day(80, 5, "2026-12-23", "减量周 推"), heavy]), 105);
+  // The light day itself still starts from the light day.
+  assert.equal(first([light, heavy], { reps: 10, weight: 75 }), 80);
+  // More repetitions with more weight is progress, not a light day.
+  assert.equal(first([day(110, 6, "2026-12-23"), heavy]), 110);
+  // Half a year ago is no guide. The plan is, unless it has no weight or a lower one.
+  const june = day(140, 5, "2026-06-01");
+  assert.equal(first([light, june]), undefined);
+  assert.equal(first([light, june], { weight: 0 }), 80);
+  assert.equal(first([light], { weight: 70 }), 80);
+});
+
+test("an exercise listed twice keeps the weight of each place", () => {
+  const move = trainingMove({ name: "杠铃全蹲", catalogueId: "0043", unit: "kg", reps: 5, weight: 142.5 });
+  const twice = (first, second) => {
+    const entry = log(first, [completed(first.weight, first.reps)], "2026-12-23");
+    entry.data.plan.exercises.push(second);
+    entry.data.rows.push([completed(second.weight, second.reps), completed(second.weight, second.reps)]);
+    return history([entry]);
+  };
+  const ramp = { ...move, reps: 8, weight: 40 };
+  const seed = (item, logs) => recommendLoads(item, [pending(item.weight, item.reps)], logs)[0]?.weight;
+  assert.deepEqual([ramp, move].map((item) => seed(item, twice(ramp, move))), [40, 142.5]);
+  const backOff = { ...move, weight: 120 };
+  assert.deepEqual([move, backOff].map((item) => seed(item, twice(move, backOff))), [142.5, 120]);
+  assert.equal(seed({ ...backOff, weight: 125 }, twice(move, backOff)), 120);
+});
+
 test("a failed recent overload stays on cooldown until another workout proves the baseline", () => {
   const move = trainingMove({ repsMax: 12 });
   const stable = Array.from({ length: 3 }, () => completed(30, 12));

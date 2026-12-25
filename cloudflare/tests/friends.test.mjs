@@ -202,6 +202,29 @@ test("a completed workout can be renamed without changing its logged data", asyn
   await assert.rejects(updateLog(db, sam.id, id, updated, next, updated), { status: 409 });
 });
 
+test("correcting an exercise name leaves the volume of the record as it was", async (t) => {
+  const db = fixture(t);
+  const { updateLog } = await import("../features/history/update-log.ts");
+  const { sessionSchema, startSession } = await import("../features/training/model.ts");
+  const { setVolumeKg } = await import("../features/training/volume.ts");
+  const renamed = async (move, name) => {
+    const plan = { title: "推", date, minutes: 45, category: "力量训练", shared: false, video: "",
+      exercises: [{ sets: 1, reps: 10, weight: 32, unit: "kg", seconds: 0, ...move }] };
+    const original = startSession(plan, "example", date);
+    original.rows[0][0].done = true;
+    original.minutes = 28;
+    const id = crypto.randomUUID();
+    db.sqlite.prepare("INSERT INTO entries (owner, id, kind, payload, updated) VALUES (?, ?, 'log', ?, ?)").run(alex.id, id, JSON.stringify(original), date);
+    const next = sessionSchema.parse({ ...original, plan: { ...plan, exercises: [{ ...plan.exercises[0], name }] } });
+    const { data } = await updateLog(db, alex.id, id, date, next, date + "T12:00:00Z");
+    return [data.plan.exercises[0].cue, setVolumeKg(data.rows[0][0], data.plan.exercises[0])];
+  };
+  assert.deepEqual(await renamed({ name: "哑铃卧推", cue: "每手重量" }, "上斜哑铃卧推"), ["每手重量", 640]);
+  assert.deepEqual(await renamed({ name: "单臂哑铃划船", cue: "总重" }, "单臂划船"), ["总重", 320]);
+  // A cue about form belongs to the old exercise.
+  assert.deepEqual(await renamed({ name: "杠铃卧推", cue: "肩胛收紧" }, "杠铃划船"), [undefined, 320]);
+});
+
 test("a one-use friend invite shares work and diet status, with food details opt-in", async (t) => {
   const db = fixture(t);
   seedRecords(db, sam.id);

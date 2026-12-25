@@ -85,11 +85,11 @@ test("the exercise page keeps warm-up sets out of the records", () => {
 });
 
 test("muscles set on a person's own exercise count in the distribution", () => {
-  const logs = [log({ ...moveBlank(), name: "老张推胸器" }, [done(40, 8), done(40, 8)], "2026-12-01")];
+  const logs = [log({ ...moveBlank(), name: "老张的机器" }, [done(40, 8), done(40, 8)], "2026-12-01")];
   const guide = { description: "", steps: [], muscles: { chest: 100, triceps: 40 } };
-  const named = summarize(logs, [], "all", undefined, [{ name: "老张推胸器", pinned: false, note: "", videos: [], guide }]);
-  assert.deepEqual([named.primary.regions, named.secondary.regions, named.unlabelled], [{ chest: 2 }, { triceps: 2 }, 0]);
-  assert.equal(summarize(logs, [], "all").unlabelled, 1);
+  const named = summarize(logs, [], "all", undefined, [{ name: "老张的机器", pinned: false, note: "", videos: [], guide }]);
+  assert.deepEqual([named.primary.regions, named.secondary.regions, named.unlabelled], [{ chest: 2 }, { triceps: 2 }, []]);
+  assert.deepEqual(summarize(logs, [], "all").unlabelled, [{ choice: { name: "老张的机器", catalogueId: undefined }, sets: 2 }]);
 });
 
 test("an unfinished period is compared with as many days of the other one", () => {

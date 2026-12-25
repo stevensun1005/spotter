@@ -3,7 +3,7 @@
 import { useContext, useMemo, useState } from "react";
 import { Bookmark, Check, Pencil, Share2 } from "lucide-react";
 import { Dialog, displayNumber, VideoLink } from "@/shared/ui";
-import { shortDate } from "@/shared/dates";
+import { asDate, datedLabel } from "@/shared/dates";
 import { effortText, prescriptionText } from "@/features/plans/prescription";
 import { useWorkoutPreferences } from "@/features/settings/workout-prefs";
 import { sessionTotals, type Session } from "@/features/training/model";
@@ -55,7 +55,7 @@ export function LogDetail({ log, close, own, whoop, onTemplate, onEdit, today, s
   return <Dialog title={log.data.plan.title} className="log-detail-dialog" onClose={close}>
     <div className="dialog-body log-detail-body">
       <header className="log-overview">
-        <p className="muted">{shortDate(log.data.date)} · {log.data.plan.category}</p>
+        <p className="muted">{datedLabel(log.data.date, today ?? asDate())} · {log.data.plan.category}</p>
         {cardio ? <div className="totals">
           <div><strong>{cardio.durationSeconds === undefined ? "—" : formatCardioDuration(cardio.durationSeconds)}</strong><span>实际时长</span></div>
           {cardio.incline?.value !== undefined && <div><strong>{cardio.incline.value}</strong><span>{cardio.incline.kind === "percent" ? "坡度 %" : "跑步机档位"}</span></div>}

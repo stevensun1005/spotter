@@ -27,14 +27,17 @@ function setMetrics(line: SetLine, move: Move, formula: MaxFormula) {
   };
 }
 
-export function exerciseHistory(name: string, logs: TrainingEntry[], owner: string, catalogueId?: string, formula: MaxFormula = "epley") {
-  const canonicalName = parsePlanMove(name).name;
+const nameKey = (name: string) => parsePlanMove(name).name.normalize("NFKC").toLowerCase();
+
+/** `names` are other names of the same exercise, such as the English one. A pasted plan can hold either without an ID. */
+export function exerciseHistory(name: string, logs: TrainingEntry[], owner: string, catalogueId?: string, formula: MaxFormula = "epley", names: string[] = []) {
+  const known = new Set([name, ...names].map(nameKey));
   const canonicalId = catalogueId && canonicalCatalogueId(catalogueId);
   return logs.filter((log) => log.kind === "log" && log.owner === owner).flatMap((log) =>
     log.data.plan.exercises.flatMap((move, index) => {
       const matches = canonicalId && move.catalogueId
         ? canonicalId === canonicalCatalogueId(move.catalogueId)
-        : [move.name, move.sourceName].some((candidate) => candidate && parsePlanMove(candidate).name === canonicalName);
+        : [move.name, move.sourceName].some((candidate) => candidate && known.has(nameKey(candidate)));
       if (!matches) return [];
       const sets = (log.data.rows[index] ?? []).filter((line) => line.done).map((line) => ({ line, ...setMetrics(line, move, formula) }));
       const weights = sets.flatMap(({ weight }) => weight === null ? [] : [weight]);

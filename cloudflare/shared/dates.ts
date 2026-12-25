@@ -22,3 +22,6 @@ export function momentText(at: number, now = Date.now()) {
   return (day === today ? "今天" : day === offsetDate(today, -1) ? "昨天" : shortDate(day)) + " " + time;
 }
 export const shortDate = (date: string) => Number(date.slice(5, 7)) + "月" + Number(date.slice(8)) + "日";
+/** A date in a list that can go back years. Within half a year the month alone is clear, also across New Year. */
+export const datedLabel = (date: string, today: string) =>
+  date.slice(0, 4) === today.slice(0, 4) || date > offsetDate(today, -183) && date < offsetDate(today, 183) ? shortDate(date) : date.slice(0, 4) + "年" + shortDate(date);

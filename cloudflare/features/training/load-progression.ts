@@ -1,5 +1,6 @@
 import { canonicalCatalogueId, parsePlanMove, recordsAssistance } from "@/features/exercises/move-name";
 import type { Move } from "@/features/plans/model";
+import { offsetDate } from "@/shared/dates";
 import type { TrainingEntry } from "@/shared/state";
 import type { SetLine } from "./model";
 import { isWarmupMove } from "./sequence";
@@ -7,8 +8,9 @@ import { convertWeight, isPerSideLoad } from "./volume";
 
 type Load = { weight: number; rightWeight?: number };
 export type LoadSuggestion = Load & { reason: "history" | "current" | "increase" | "backoff" };
-type HistoryRow = { move: Move; rows: SetLine[]; order: number };
+type HistoryRow = { move: Move; rows: SetLine[]; order: number; workout: string; date: string; deload: boolean };
 export type LoadHistory = ReadonlyMap<string, readonly HistoryRow[]>;
+export const isDeload = (title: string) => /减量|减载|deload/i.test(title);
 
 function catalogueKey(move: Move) {
   return move.catalogueId ? "id:" + canonicalCatalogueId(move.catalogueId) : undefined;
@@ -23,13 +25,13 @@ export function buildLoadHistory(logs: readonly TrainingEntry[], owner: string):
   const ordered = logs.filter((entry) => entry.owner === owner && entry.kind === "log" && entry.data.plan.category === "力量训练")
     .sort((a, b) => b.data.date.localeCompare(a.data.date) || b.data.started - a.data.started || b.updated.localeCompare(a.updated));
   let order = 0;
-  for (const { data } of ordered) {
+  for (const { id: workout, data } of ordered) {
     data.plan.exercises.forEach((move, index) => {
       if (move.seconds || move.reps < 2 || isWarmupMove(move)) return;
       // Keep the working-set positions, including missed rows, so round N can match round N.
       const rows = (data.rows[index] ?? []).filter((line) => !line.kind);
       if (!rows.some((line) => line.done)) return;
-      const row = { move, rows, order: order++ };
+      const row = { move, rows, order: order++, workout, date: data.date, deload: isDeload(data.plan.title) };
       for (const key of [catalogueKey(move), nameKey(move)]) {
         if (!key) continue;
         const entries = history.get(key);
@@ -94,12 +96,24 @@ function maintainedLoad(a: Load, b: Load) {
   return a.weight === b.weight && effectiveRight(a) === effectiveRight(b);
 }
 
-function historyProfile(move: Move, history: LoadHistory) {
+type LoadProfile = { loads: (Load | null)[]; latest: Load; raised: boolean };
+/** How long before the last workout a weight still counts. An older one says little about today. */
+const comparableDays = 42;
+
+function historyProfile(move: Move, history: LoadHistory): LoadProfile | undefined {
   // Loads missed for the repetitions of this plan in newer workouts. An older and heavier success is out of date then.
   // A light day that reached its own lower count missed nothing.
   const missed: Load[] = [];
   const assisted = recordsAssistance(move);
+  const harder = (a: Load, b: Load) => assisted ? heavierLoad(b, a) : heavierLoad(a, b);
+  const planned = { weight: move.weight };
+  // The last deload, or workout with more repetitions than this plan. Its weight was chosen to be light.
+  let lighter: (LoadProfile & { date: string }) | undefined;
+  let found: (LoadProfile & { workout: string; reps: number }) | undefined;
   for (const previous of matchingHistory(move, history)) {
+    // One workout can hold the exercise twice, as a top set and as back-off sets.
+    if (found && (previous.workout !== found.workout || !move.weight)) break;
+    if (lighter && previous.date < offsetDate(lighter.date, -comparableDays)) break;
     const sameLoadBasis = isPerSideLoad(previous.move) === isPerSideLoad(move);
     const loads = previous.rows.map((line) => {
       if (!workable(line, Math.max(move.reps, previous.move.reps))) return null;
@@ -109,6 +123,11 @@ function historyProfile(move: Move, history: LoadHistory) {
     });
     const solid = loads.filter((load): load is Load => Boolean(load));
     const latest = solid.at(-1);
+    if (found) {
+      const off = (load: Load) => Math.abs(load.weight - move.weight);
+      if (latest && previous.move.reps === found.reps && off(latest) < off(found.latest)) found = { ...found, loads, latest, raised: false };
+      continue;
+    }
     if (!latest) {
       // Help that was too small says nothing against an older session with more help.
       if (!assisted) missed.push(...previous.rows.flatMap((line) => {
@@ -122,8 +141,15 @@ function historyProfile(move: Move, history: LoadHistory) {
     // A successful heavier finish becomes the next baseline. Preserve descending set profiles
     // when the lifter recorded back-off sets, and use the latest proven load for extra sets.
     const raised = !assisted && solid.some((load) => heavierLoad(latest, load)) && solid.every((load) => atLeastLoad(latest, load));
-    return { loads, latest, raised };
+    if (previous.deload || previous.move.reps > move.reps) {
+      lighter ??= { loads, latest, raised, date: previous.date };
+      continue;
+    }
+    if (lighter && !harder(latest, lighter.latest)) break;
+    found = { loads, latest, raised, workout: previous.workout, reps: previous.move.reps };
   }
+  // With nothing better to compare, the weight written for this workout comes before a light one.
+  return found ?? (lighter && validLoad(planned) && harder(planned, lighter.latest) ? undefined : lighter);
 }
 
 function tryIncrease(load: Load, weightStep: number): Load | null {

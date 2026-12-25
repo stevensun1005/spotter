@@ -2,7 +2,7 @@ import { offsetDate, weekdayIndex } from "@/shared/dates";
 import type { TrainingEntry } from "@/shared/state";
 import { estimatedMax, type MaxFormula } from "@/features/exercises/history";
 import { parsePlanMove, recordsAssistance } from "@/features/exercises/move-name";
-import type { CatalogEntry } from "@/features/exercises/open-gym";
+import type { CatalogEntry, ExerciseChoice } from "@/features/exercises/open-gym";
 import { anatomyParts, expandAnatomyWeights } from "@/features/exercises/labels";
 import { exerciseMuscles, researchedGuide } from "@/features/exercises/guidance";
 import type { ExerciseProfile } from "@/features/library/model";
@@ -97,7 +97,7 @@ export function summarize(records: TrainingEntry[], catalogue: CatalogEntry[], m
   const total = blank();
   const daily = new Map<string, ReturnType<typeof blank>>();
   const exercises = new Map<string, ExerciseResult>();
-  const unlabelled = new Set<string>();
+  const unlabelled = new Map<string, { choice: ExerciseChoice; sets: number }>();
   const primary: MuscleCounts = { regions: {}, buckets: {}, shared: {} };
   const secondary: MuscleCounts = { regions: {}, buckets: {}, shared: {} };
   const muscleWork = new Map<string, MuscleWork>();
@@ -151,7 +151,8 @@ export function summarize(records: TrainingEntry[], catalogue: CatalogEntry[], m
           }
         }
       } else if (!Object.keys(weights).length && !researchedGuide(referenceName)) {
-        unlabelled.add(id);
+        const other = unlabelled.get(id);
+        unlabelled.set(id, { choice: { name, catalogueId: move.catalogueId }, sets: (other?.sets ?? 0) + work.length });
       }
       const performance = exercises.get(id) ?? { name: catalog?.name ?? name, catalogueId: catalog?.id ?? move.catalogueId, sets: 0 };
       performance.sets += work.length;
@@ -182,7 +183,8 @@ export function summarize(records: TrainingEntry[], catalogue: CatalogEntry[], m
   for (const { regions, shared } of [primary, secondary]) {
     for (const part of Object.keys(shared)) if (regions[part]) regions[part] += shared[part];
   }
-  return { total, daily, exercises, primary, secondary, muscleWork, unlabelled: unlabelled.size };
+  return { total, daily, exercises, primary, secondary, muscleWork,
+    unlabelled: [...unlabelled.values()].sort((a, b) => b.sets - a.sets) };
 }
 export type StatsSummary = ReturnType<typeof summarize>;
 

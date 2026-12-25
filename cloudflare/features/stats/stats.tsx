@@ -1,6 +1,6 @@
 "use client";
 
-import { useContext, useId, useMemo, useState, type CSSProperties } from "react";
+import { Fragment, useContext, useId, useMemo, useState, type CSSProperties } from "react";
 import { BarChart3, CalendarDays, Check, ChevronLeft, ChevronRight, Clock3, Dumbbell, Settings2 } from "lucide-react";
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Anatomy, type AnatomyVariant } from "@/features/exercises/anatomy";
@@ -36,7 +36,8 @@ function Trend({ selected, set, current, comparison, range, compare }: {
   const here = cumulative(current, range, selected, points);
   const other = comparison && cumulative(comparison, compare, selected, points);
   const rows = here.map((value, i) => ({ value, previous: other?.[i],
-    day: offsetDate(range.from, Math.floor((rangeDays(range) - 1) * i / (points - 1))).slice(5) }));
+    day: offsetDate(range.from, Math.floor((rangeDays(range) - 1) * i / (points - 1))) }));
+  const long = rangeDays(range) > 366;
   const unit = metrics[selected].unit;
   return <section className="card padded stats-panel">
     <div className="stats-section-heading"><h2>累计趋势</h2><MetricSelect value={selected} set={set} label="趋势指标" /></div>
@@ -51,9 +52,9 @@ function Trend({ selected, set, current, comparison, range, compare }: {
           <stop offset="100%" stopColor="#74b587" stopOpacity={0.05} />
         </linearGradient></defs>
         <CartesianGrid vertical={false} strokeDasharray="3 3" stroke="var(--stroke)" />
-        <XAxis dataKey="day" tickLine={false} axisLine={false} minTickGap={24} tick={{ fontSize: 11, fill: "var(--stats-muted)" }} />
+        <XAxis dataKey="day" tickFormatter={(day: string) => long ? day.slice(0, 7) : day.slice(5)} tickLine={false} axisLine={false} minTickGap={24} tick={{ fontSize: 11, fill: "var(--stats-muted)" }} />
         <YAxis tickLine={false} axisLine={false} width={36} tick={{ fontSize: 11, fill: "var(--stats-muted)" }} tickFormatter={(n: number) => new Intl.NumberFormat("zh-CN", { notation: "compact" }).format(n)} />
-        <Tooltip contentStyle={{ background: "var(--card)", borderColor: "var(--stroke)" }} itemStyle={{ color: "var(--text)" }} labelFormatter={(day) => "本期 " + day} formatter={(value, name) => [displayNumber(Number(value)) + " " + unit, name === "value" ? "本期" : "对比期同进度"]} />
+        <Tooltip contentStyle={{ background: "var(--card)", borderColor: "var(--stroke)" }} itemStyle={{ color: "var(--text)" }} labelFormatter={(day) => "本期 " + (long ? day : String(day).slice(5))} formatter={(value, name) => [displayNumber(Number(value)) + " " + unit, name === "value" ? "本期" : "对比期同进度"]} />
         {other && <Area type="stepAfter" dataKey="previous" stroke="var(--stats-muted)" fill="none" strokeDasharray="5 4" isAnimationActive={false} />}
         <Area type="stepAfter" dataKey="value" stroke="var(--stats-accent)" fill={"url(#" + gradient + ")"} strokeWidth={2.5} isAnimationActive={false} />
       </AreaChart></ResponsiveContainer>
@@ -61,7 +62,10 @@ function Trend({ selected, set, current, comparison, range, compare }: {
   </section>;
 }
 
-function MusclePanel({ current, loading, error, sex }: { current: StatsSummary; loading: boolean; error: string; sex?: AnatomyVariant | null }) {
+function MusclePanel({ current, loading, error, sex, onExercise }: {
+  current: StatsSummary; loading: boolean; error: string; sex?: AnatomyVariant | null; onExercise: (choice: ExerciseChoice) => void;
+}) {
+  const missing = current.unlabelled;
   const [layer, setLayer] = useState<"primary" | "secondary">("primary");
   const muscles = current[layer];
   const max = Math.max(1, ...Object.values(muscles.buckets));
@@ -79,13 +83,15 @@ function MusclePanel({ current, loading, error, sex }: { current: StatsSummary; 
         const count = muscles.buckets[id] ?? 0;
         return <div className="stats-muscle" key={id}><strong>{name}</strong><span>{count} 组</span><progress value={count} max={max} aria-label={name + "相对训练量"} /></div>;
       })}</div>
-      {current.unlabelled > 0 && <p className="muted">{current.unlabelled} 个动作暂无肌群标注。</p>}
+      {missing.length > 0 && <p className="muted">没有肌群标注，未计入分布：{missing.slice(0, 5).map(({ choice, sets }, i) => <Fragment key={choice.catalogueId ?? choice.name}>
+        {i > 0 && "、"}<button type="button" className="text-button" onClick={() => onExercise(choice)}>{choice.name}</button> {sets} 组</Fragment>)}
+        {missing.length > 5 && "，还有 " + (missing.length - 5) + " 个动作"}。</p>}
     </>}
   </section>;
 }
 
-function Performance({ current, comparison, onExercise, pinned = defaultPins, savePins }: {
-  current: StatsSummary; comparison?: StatsSummary; onExercise: (choice: ExerciseChoice) => void;
+function Performance({ current, comparison, year, onExercise, pinned = defaultPins, savePins }: {
+  current: StatsSummary; year: string; comparison?: StatsSummary; onExercise: (choice: ExerciseChoice) => void;
   pinned?: string[]; savePins?: (ids: string[]) => Promise<void>;
 }) {
   const canPin = Boolean(savePins);
@@ -122,7 +128,7 @@ function Performance({ current, comparison, onExercise, pinned = defaultPins, sa
       return <div className="stats-lift" key={id}>
         <button className="stats-lift-link" onClick={() => onExercise(item)}><Dumbbell size={16} /><strong>{item.name}</strong><ChevronRight size={16} /></button>
         <strong className="stats-lift-value">{best ? displayNumber(best.value) : "—"} <small>kg</small></strong>
-        <span>{best ? displayNumber(best.weight) + " kg × " + best.reps + " 次 · " + best.date.slice(5) : "需要 1–10 次负重组"}</span>
+        <span>{best ? displayNumber(best.weight) + " kg × " + best.reps + " 次 · " : "需要 1–10 次负重组"}{best && <time dateTime={best.date} style={{ whiteSpace: "nowrap" }}>{best.date.slice(0, 4) === year ? best.date.slice(5) : best.date}</time>}</span>
         {comparison && <span>{compared ? "对比期 " + displayNumber(compared.value) + " kg" : "对比期暂无记录"}</span>}
         {editing && canPin && <button type="button" className="button outline small" aria-pressed={pinned.includes(id)} disabled={saving || !pinned.includes(id) && pinned.length >= 80} onClick={() => void togglePin(id)}>{pinned.includes(id) ? "取消关注" : "关注此动作"}</button>}
       </div>;
@@ -230,8 +236,8 @@ export function Stats({ today, logs, self, partner, partnerFrom, onExercise, pin
       <Trend selected={trend} set={setTrend} current={current} comparison={former} range={elapsed} compare={compare} />
       <ActivityCalendar key={subject + "/" + activityEnd} logs={logs} owner={subject} end={activityEnd} />
       <MusclePanel key={"muscles/" + subject} current={current} loading={!data && !error} error={error}
-        sex={subject === self ? undefined : partner?.anatomyVariant ?? null} />
-      <Performance key={subject} current={current} comparison={former} onExercise={(choice) => onExercise(choice, subject)}
+        sex={subject === self ? undefined : partner?.anatomyVariant ?? null} onExercise={(choice) => onExercise(choice, subject)} />
+      <Performance key={subject} year={today.slice(0, 4)} current={current} comparison={former} onExercise={(choice) => onExercise(choice, subject)}
         pinned={subject === self ? pinned : undefined} savePins={subject === self ? savePins : undefined} />
     </>}
   </div>;

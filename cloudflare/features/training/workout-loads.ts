@@ -1,11 +1,11 @@
 import type { Move, Plan } from "@/features/plans/model";
 import type { Catalog } from "@/features/exercises/open-gym";
-import { applyLoadSuggestion, lastWorkingSets, recommendLoads, type LoadHistory } from "./load-progression";
+import { applyLoadSuggestion, isDeload, lastWorkingSets, recommendLoads, type LoadHistory } from "./load-progression";
 import { recommendInitialLoad, type InitialLoadSuggestion } from "./initial-load";
 import type { Session, SetLine } from "./model";
 
 export function adaptsWorkoutLoads(plan: Plan) {
-  return plan.category === "力量训练" && !/减量|减载|deload/i.test(plan.title);
+  return plan.category === "力量训练" && !isDeload(plan.title);
 }
 
 export function seedMoveLoads(move: Move, rows: SetLine[], history: LoadHistory) {

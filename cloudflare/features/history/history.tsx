@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Dumbbell, ListFilter } from "lucide-react";
-import { offsetDate, shortDate, weekdayIndex, weekdays } from "@/shared/dates";
+import { datedLabel, offsetDate, weekdayIndex, weekdays } from "@/shared/dates";
 import type { TrainingEntry } from "@/shared/state";
 import { Dialog } from "@/shared/ui";
 import { errorText } from "@/shared/client";
@@ -119,7 +119,7 @@ export function History({ today, logs, self, partner, partnerFrom, show, orderBy
         {partner && subject !== "self" && <span data-person="partner"><i aria-hidden="true" />{partner}</span>}
       </div>
     </section>
-    {active && <Dialog title={shortDate(active) + "的打卡"} onClose={closeDay}>
+    {active && <Dialog title={datedLabel(active, today) + "的打卡"} onClose={closeDay}>
       <div className="dialog-body history-day-list">
         {saveOrder && ownLogs.length > 1 && <div className="exercise-toolbar">
           {editing ? <>

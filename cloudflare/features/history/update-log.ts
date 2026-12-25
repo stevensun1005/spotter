@@ -1,4 +1,5 @@
 import { hasCompletedWorkout, type Session } from "@/features/training/model";
+import { isPerSideLoad } from "@/features/training/volume";
 import { HttpError } from "@/server/http";
 import { syncWorkoutProteinMeal } from "@/features/training/protein-nutrition";
 import { sameJson } from "@/shared/same-json";
@@ -7,7 +8,11 @@ function mergeEdit(prior: Session, next: Session): Session {
   const exercises = prior.plan.exercises.map((item, i) => {
     const name = next.plan.exercises[i].name;
     const move = { ...item, sets: next.rows[i].length };
-    return name === item.name ? move : { ...move, name, catalogueId: undefined, sourceName: undefined, cue: undefined };
+    if (name === item.name) return move;
+    // 每手重量 in the cue doubles the volume. The weights stay as they were logged, so they still count the same way.
+    const perSide = isPerSideLoad(item);
+    const cue = isPerSideLoad({ name }) !== perSide && isPerSideLoad({ name, cue: item.cue }) === perSide ? item.cue : undefined;
+    return { ...move, name, catalogueId: undefined, sourceName: undefined, cue };
   });
   const proteinShake = next.proteinShake ?? prior.proteinShake;
   const proteinProduct = proteinShake ? next.proteinProduct ?? prior.proteinProduct : undefined;

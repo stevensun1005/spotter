@@ -4,12 +4,14 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Line, LineChart, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from "recharts";
 import { Trash2 } from "lucide-react";
 import { ClientError, errorText } from "@/shared/client";
+import { offsetDate } from "@/shared/dates";
 import { useLibrary } from "@/features/library/use-library";
 import { circumferenceMeasurements, compositionMeasurements, measurements, type BodyMetric } from "./measurements";
 import { readBodyInputs, takenAt, type AnatomyVariant } from "./profile";
 import { bodyNumber, BodyProfileForm } from "./profile-form";
 
 const rowsPerPage = 30;
+const spans = [["近三个月", 92], ["近半年", 183], ["近一年", 366], ["全部", Infinity]] as const;
 
 export function BodyView({ enabled, today, revision, onProfileSaved }: {
   /** Changes when the page may be behind the account, as after returning to the tab. */
@@ -33,6 +35,7 @@ export function BodyView({ enabled, today, revision, onProfileSaved }: {
   const [newId, setNewId] = useState(() => crypto.randomUUID());
   const [removing, setRemoving] = useState("");
   const [shown, setShown] = useState(rowsPerPage);
+  const [chosenSpan, setSpan] = useState<number>();
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
   const profileRow = body.rows.find((row) => row.kind === "body-profile");
@@ -46,6 +49,13 @@ export function BodyView({ enabled, today, revision, onProfileSaved }: {
     return [];
   }).sort((a, b) => a.date.localeCompare(b.date) || a.taken.localeCompare(b.taken));
   const latest = rows.at(-1);
+  const covered = rows.length ? (Date.parse(today) - Date.parse(rows[0].date)) / 86_400_000 : 0;
+  // Several years in one chart hide the last weeks, so it starts with a year.
+  const span = chosenSpan ?? (covered > 366 ? 366 : Infinity);
+  const from = Number.isFinite(span) ? offsetDate(today, -span) : "";
+  const points = rows.filter((row) => row.date >= from).map((row) => ({ value: row.value, at: Date.parse(row.date) }));
+  const months = points.length > 1 && points[points.length - 1].at - points[0].at > 300 * 86_400_000;
+  const dayOf = (at: number) => new Date(at).toISOString().slice(0, 10);
   // The date of a corrected reading must not carry over to the next new one.
   function stopEditing() {
     if (id) setDate(today);
@@ -107,14 +117,17 @@ export function BodyView({ enabled, today, revision, onProfileSaved }: {
       {body.error && <button className="button outline" onClick={() => void body.load()}>{body.error}</button>}
       {!rows.length && <p className="stats-empty">{body.loading ? "正在读取…" : "暂无测量记录。"}</p>}
       {rows.length > 0 && <>
+        {covered > 92 && <div className="segmented" role="group" aria-label="曲线范围">{spans.filter(([, days], index) => index === 0 || days === Infinity || covered > spans[index - 1][1]).map(([label, days]) =>
+          <button key={label} type="button" aria-pressed={span === days} onClick={() => setSpan(days)}>{label}</button>)}</div>}
+        {!points.length ? <p className="stats-empty">这段时间没有测量记录。</p> :
         <div className="stats-chart" role="img" aria-label={details.name + "变化曲线"}><ResponsiveContainer width="100%" height="100%">
-          <LineChart data={rows} margin={{ top: 15, right: 13, bottom: 0, left: -12 }}>
+          <LineChart data={points} margin={{ top: 15, right: 13, bottom: 0, left: -12 }}>
             <CartesianGrid vertical={false} strokeDasharray="3 3" stroke="var(--stroke)" />
-            <XAxis dataKey="date" tickFormatter={(value) => value.slice(5)} minTickGap={24} stroke="var(--muted)" tick={{ fill: "var(--muted)" }} /><YAxis domain={["auto", "auto"]} stroke="var(--muted)" tick={{ fill: "var(--muted)" }} />
-            <Tooltip contentStyle={{ background: "var(--card)", borderColor: "var(--stroke)" }} itemStyle={{ color: "var(--text)" }} formatter={(value) => [showValue(Number(value)), details.name]} />
-            <Line dataKey="value" stroke="var(--ink, #2c6b4a)" strokeWidth={2.5} isAnimationActive={false} />
+            <XAxis dataKey="at" type="number" scale="time" domain={["dataMin", "dataMax"]} tickFormatter={(at) => months ? dayOf(at).slice(0, 7) : dayOf(at).slice(5)} minTickGap={24} stroke="var(--muted)" tick={{ fill: "var(--muted)" }} /><YAxis domain={["auto", "auto"]} stroke="var(--muted)" tick={{ fill: "var(--muted)" }} />
+            <Tooltip contentStyle={{ background: "var(--card)", borderColor: "var(--stroke)" }} itemStyle={{ color: "var(--text)" }} labelFormatter={(at) => dayOf(Number(at))} formatter={(value) => [showValue(Number(value)), details.name]} />
+            <Line dataKey="value" stroke="var(--ink, #2c6b4a)" strokeWidth={2.5} dot={points.length <= 60} isAnimationActive={false} />
           </LineChart>
-        </ResponsiveContainer></div>
+        </ResponsiveContainer></div>}
         {[...rows].reverse().slice(0, shown).map((row) => <div key={row.id} className="list-line">
           <div><strong>{showValue(row.value)}</strong><small>{row.date}</small></div>
           {removing === row.id ? <div className="nutrition-row-actions">

@@ -115,7 +115,8 @@ function ExerciseVariantContent({ choice, select, profiles, names, logs, owner, 
   const [addingVideo, setAddingVideo] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const history = tab === "guide" || tab === "versions" ? [] : exerciseHistory(name, logs, owner, catalogueId, maxFormula);
+  const history = tab === "guide" || tab === "versions" ? [] : exerciseHistory(name, logs, owner, catalogueId, maxFormula,
+    exact ? [exact.name, exact.en] : []);
   async function update(item: ExerciseProfile, complete?: () => void) {
     setBusy(true); setError("");
     try { await save(item); complete?.(); }

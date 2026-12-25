@@ -18,7 +18,7 @@ import {
   ProgramView, ProteinWarehouse, SettingsContent, Stats,
 } from "./late-views";
 import { sameJson } from "@/shared/same-json";
-import { asDate, momentText } from "@/shared/dates";
+import { asDate, datedLabel, momentText } from "@/shared/dates";
 import { loadLateModules } from "@/shared/late-view";
 import { Toast, useLostFocus } from "@/shared/ui";
 import { usePageHistory } from "@/features/navigation/page-history";
@@ -114,6 +114,7 @@ const pageTitles: Partial<Record<View, string>> = {
 // The page keeps its copy of the records current with small updates and reads everything again after this long.
 const fullRefreshMs = 10 * 60_000;
 const completedPageSize = 30;
+const missedPageSize = 5;
 const orphanDraftSync = "草稿已在其他设备删除，完成后另存为一次打卡";
 const signedOut = "登录已过期";
 const trialSync = "试用训练，登录后才会保存记录";
@@ -228,6 +229,7 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
   const [planTab, setPlanTab] = useState<"个人模板">();
   const [planStatus, setPlanStatus] = useState<"pending" | "completed">("pending");
   const [completedShown, setCompletedShown] = useState(completedPageSize);
+  const [missedShown, setMissedShown] = useState(missedPageSize);
   const [confirmRemoveTemplate, setConfirmRemoveTemplate] = useState(false);
   const library = useLibrary(Boolean(viewer));
   const proteinFoods = useLibrary(Boolean(viewer && view === "settings" && settingsPage === "proteinWarehouse"), today);
@@ -546,6 +548,10 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
   const visiblePlans = planStatus === "completed"
     ? completedPlans.sort((a, b) => (completionFor(b)?.data.date ?? b.data.date).localeCompare(completionFor(a)?.data.date ?? a.data.date))
     : [...pendingPlans].sort((a, b) => a.data.date.localeCompare(b.data.date));
+  const waitingPlans = planStatus === "pending" ? visiblePlans.filter(({ data }) => !isFollowAlong(data)) : [];
+  const comingPlans = waitingPlans.filter(({ data }) => data.date >= today);
+  // The newest first: last week's plan may still be trained, one of last year hardly.
+  const missedPlans = waitingPlans.filter(({ data }) => data.date < today).reverse();
   const followAlongPlans = planStatus === "pending" ? visiblePlans.filter(({ data }) => isFollowAlong(data)) : [];
   const drafts = useMemo(() => {
     const ownDrafts = entries.filter(draftsOrLogs).filter((entry) => entry.kind === "draft" && entry.owner === me.id);
@@ -993,9 +999,9 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
     const fromTemplate = own && templates.some((row) => row.id === item.data.templateId);
     return <div className="plan-line" key={item.owner + ":" + item.id}>
       <span className={"tile " + (own ? "mint" : "lilac")}>{completion ? <Check size={20} /> : item.data.video ? <Play size={20} /> : <Dumbbell size={20} />}</span>
-      <div><strong>{planDisplayTitle(item.data)}</strong><small>{[shortDate(item.data.date), weekDay, item.data.category,
+      <div><strong>{planDisplayTitle(item.data)}</strong><small>{[datedLabel(item.data.date, today), weekDay, item.data.category,
         item.data.minutes > 0 && item.data.minutes + " 分钟", fromTemplate && "模板", own ? item.data.shared && "共享" : (partnerName ?? "搭子") + "共享",
-        completion?.owner === me.id ? completion.data.date === item.data.date ? "已完成" : shortDate(completion.data.date) + "打卡"
+        completion?.owner === me.id ? completion.data.date === item.data.date ? "已完成" : datedLabel(completion.data.date, today) + "打卡"
           : doneByPartner(item) && (partnerName ?? "搭子") + "已完成"].filter(Boolean).join(" · ")}</small></div>
       <div className="plan-actions">{own && planActions(item)}
         <button type="button" className="button outline small" onClick={() => begin(item)}>{completion ? "查看记录" : "开始"}</button>
@@ -1080,7 +1086,7 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
           </header>
           {rejectedCheckins.length > 0 && <section className="card sync-notice" aria-label="没有保存到云端的打卡">
             <strong>{rejectedCheckins.length} 次打卡没有保存到云端</strong>
-            {rejectedCheckins.map((item) => <div key={item.id}><span>{shortDate(item.data.date)} · {item.data.plan.title}</span>
+            {rejectedCheckins.map((item) => <div key={item.id}><span>{datedLabel(item.data.date, today)} · {item.data.plan.title}</span>
               <button className="button outline small" type="button" onClick={() => open({ kind: "log", log: item })}>处理</button></div>)}
           </section>}
           {Boolean(state.coachPlans) && <button className="import-callout home-coach-plans" type="button" onClick={() => go("coaching")}>
@@ -1184,13 +1190,19 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
             </div>
           </div>
           <div className="segmented plans-status-tabs" role="group" aria-label="计划状态">
-            <button type="button" aria-pressed={planStatus === "pending"} onClick={() => setPlanStatus("pending")}>待训练</button>
+            <button type="button" aria-pressed={planStatus === "pending"} onClick={() => { setPlanStatus("pending"); setMissedShown(missedPageSize); }}>待训练</button>
             <button type="button" aria-pressed={planStatus === "completed"} onClick={() => { setPlanStatus("completed"); setCompletedShown(completedPageSize); }}>已完成</button>
           </div>
-          {recordsMissing ? recordsMissing : visiblePlans.length ? (planStatus === "completed" ? visiblePlans.slice(0, completedShown) : visiblePlans.filter(({ data }) => !isFollowAlong(data))).map(renderPlan) : <div className="empty-state"><span className="tile mint"><ClipboardList size={22} /></span>
+          {recordsMissing ? recordsMissing : visiblePlans.length ? (planStatus === "completed" ? visiblePlans.slice(0, completedShown) : comingPlans).map(renderPlan) : <div className="empty-state"><span className="tile mint"><ClipboardList size={22} /></span>
             <h3>{planStatus === "completed" ? "还没有已完成的计划" : plans.length ? "没有待训练的计划" : "还没有训练计划"}</h3></div>}
           {planStatus === "completed" && !recordsMissing && visiblePlans.length > completedShown && <button className="button outline small" type="button"
             onClick={() => setCompletedShown((shown) => shown + completedPageSize)}>显示更多（还有 {visiblePlans.length - completedShown} 个）</button>}
+          {missedPlans.length > 0 && <section className="missed-plans" aria-label="之前没练的计划">
+            <h3>之前没练的</h3>
+            {missedPlans.slice(0, missedShown).map(renderPlan)}
+            {missedPlans.length > missedShown && <button className="button outline small" type="button"
+              onClick={() => setMissedShown((shown) => shown + completedPageSize)}>显示更早的（还有 {missedPlans.length - missedShown} 个）</button>}
+          </section>}
           {followAlongPlans.length > 0 && <section className="feature-stack" aria-label="跟练视频">
             <h3>跟练视频</h3>
             {followAlongPlans.map(renderPlan)}

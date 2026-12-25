@@ -64,6 +64,8 @@
 .week-checkin-partner .week-checkin-dot.done { color: #573f79; background: #eee5fa; }
 .week-checkin-dot i { width: 4px; height: 4px; border-radius: 50%; background: #899687; }
 .week-checkin-message { padding: 4px 0; }
+.missed-plans > h3 { margin: 14px 0 2px; font-size: 1rem; }
+.missed-plans > .button { width: 100%; margin-top: 8px; }
 @media (max-width: 620px) {
   .hero-duration-note { padding: 11px 14px; font-size: .81rem; }
   .content.content-today { padding-block-start: 12px; }
