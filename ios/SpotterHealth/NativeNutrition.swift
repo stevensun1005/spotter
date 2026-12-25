@@ -145,7 +145,10 @@ struct NutritionPayload: Decodable {
         }
         if let carbCycle, target.calories > 0, let tier = carbTier(on: date, cycle: carbCycle),
            let carbs = carbCycle.effectiveGrams(tier: tier, targetCarbs: target.carbs, targetCalories: target.calories) {
-            target.calories = max(0, target.calories + 4 * (carbs - target.carbs))
+            // 只设了热量、没设碳水时，以中碳日的克数为准，否则每天都会多出整份碳水的热量。
+            let usual = target.carbs > 0 ? target.carbs
+                : carbCycle.effectiveGrams(tier: .medium, targetCarbs: 0, targetCalories: target.calories) ?? 0
+            target.calories = max(0, target.calories + 4 * (carbs - usual))
             target.carbs = carbs
         }
         return target

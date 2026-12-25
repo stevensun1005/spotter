@@ -42,6 +42,14 @@ struct NativeWorkoutSmoke {
         expect(session.volumeKg == 240, "Per-side loads match Cloudflare capacity")
         session.setLine(move: 0, row: 0, key: "right", value: .object(["weight": .number(14), "reps": .number(8)]))
         expect(session.volumeKg == 232, "Explicit right side is not doubled again")
+        var held = session
+        held.setLine(move: 0, row: 0, key: "seconds", value: .number(30))
+        expect(held.volumeKg == 0, "A timed set with leftover repetitions adds no volume")
+        for pounds in [2.5, 45, 135, 137.5, 225] {
+            expect(NativeExerciseHistory.convert(NativeExerciseHistory.convert(pounds, from: "lb", to: "kg"), from: "kg", to: "lb") == pounds,
+                   "Plate weights survive a unit round trip")
+        }
+        expect(NativeExerciseHistory.convert(20, from: "kg", to: "lb") == 44.09, "Kilogram plates keep their exact pound value")
         var marked = session
         marked.setLine(move: 0, row: 1, key: "kind", value: .string("drop"))
         marked.setLine(move: 0, row: 1, key: "rpe", value: .number(9))
@@ -140,6 +148,16 @@ struct NativeWorkoutSmoke {
                "Poster rows preserve grouping and completed side loads without displaying unfinished sets")
         expect(poster.minutes == 2 * entry.durationMinutes && poster.sets == 2 && poster.volume == 464,
                "Poster totals use actual elapsed workout minutes, sets, and combined sides")
+        expect(poster.tiles.map(\.label) == ["分钟 · 时长", "组 · 已完成", "kg · 容量"] && !poster.isCardio, "Strength posters keep sets and volume")
+        var run = entry
+        run.data = NativeWorkoutSession.free(cardio: .running, now: started).raw
+        run.data["cardio"] = .object(["activity": .string("running"), "durationSeconds": .number(1_820), "distanceKm": .number(5.2),
+                                      "speedKmh": .number(10.3), "incline": .object(["kind": .string("percent"), "value": .number(1)])])
+        let runPoster = NativeWorkoutShareSummary(entry: run, logs: [run])
+        expect(runPoster.isCardio && Array(runPoster.tiles.map(\.label).dropFirst()) == ["km · 距离", "km/h · 速度"] &&
+               runPoster.tiles[1].value == "5.2", "A cardio poster shows its readings instead of empty sets and volume")
+        expect(runPoster.workouts[0].moves.first?.sets == ["30 分钟 20 秒", "距离 5.2 km", "速度 10.3 km/h", "坡度 1%"], "A cardio poster lists the recorded readings")
+        expect(!NativeWorkoutShareSummary(entry: run, logs: [run, entry]).isCardio, "A day with sets keeps sets and volume")
         do { _ = try NativeWorkoutSession.free(now: started).finalizing(at: started + 60_000); preconditionFailure("Empty check-in rejected") }
         catch NativeWorkoutProblem.noCompletedSet { }
         plan.raw["exercises"] = .array([])

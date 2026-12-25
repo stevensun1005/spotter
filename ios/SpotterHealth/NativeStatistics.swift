@@ -1156,7 +1156,7 @@ private struct SecondaryPerformance: View {
                 let identifier = move["catalogueId"].string
                 let key = identifier.isEmpty ? title.lowercased() : identifier
                 let factor = move["unit"].string == "lb" ? 0.45359237 : 1
-                for row in session.rows[index] where row["done"].bool && row["kind"].string != "warmup" {
+                for row in session.rows[index] where row["done"].bool && row["kind"].string != "warmup" && row["seconds"].number <= 0 {
                     for side in [row, row["right"]] {
                         let weight = side["weight"].number * factor
                         let reps = side["reps"].number

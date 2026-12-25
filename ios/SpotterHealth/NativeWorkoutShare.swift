@@ -155,7 +155,7 @@ struct NativeWorkoutShareView: View {
                 .accessibilityAddTraits(includeHeart ? .isSelected : [])
                 .disabled(api == nil)
                 if !textSize.isAccessibilitySize { Spacer(minLength: 5) }
-                if artwork?.isEmpty == false {
+                if artwork?.isEmpty == false, !(displayedLogs.count == 1 && displayedLogs[0].session?.cardioActivity != nil) {
                     SpotterMenuPicker("肌群图体型", selection: Binding(get: { figure }, set: { selectedFigure = $0 }),
                                       options: NativeAnatomyVariant.allCases.map { ($0, $0.title) }) {
                         Label(figure.title, systemImage: "figure.stand")
@@ -415,20 +415,24 @@ private struct WorkoutSharePoster: View {
                 Spacer(minLength: 0)
             }
             Divider().overlay(theme.line)
-            if artwork.isEmpty {
-                HStack { measure("分钟 · 时长", String(summary.minutes)); measure("组 · 已完成", String(summary.sets)); volume }
+            if artwork.isEmpty || summary.isCardio {
+                HStack { measures }
             } else {
                 HStack(spacing: 6) {
                     SecondaryAnatomy.poster(artwork, figure: figure, intensity: intensity, tile: theme.tile)
                         .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(theme.line).allowsHitTesting(false))
-                    VStack(spacing: 8) { measure("分钟 · 时长", String(summary.minutes)); measure("组 · 已完成", String(summary.sets)); volume }
+                    VStack(spacing: 8) { measures }
                         .frame(width: 77)
                 }
             }
         }
     }
 
-    private var volume: some View { measure("kg · 容量", NativeWorkoutShareSummary.number(summary.volume), emphasized: true) }
+    private var measures: some View {
+        ForEach(Array(summary.tiles.enumerated()), id: \.offset) { index, tile in
+            measure(tile.label, tile.value, emphasized: index == 2)
+        }
+    }
 
     private func measure(_ label: String, _ value: String, emphasized: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 2) {

@@ -686,6 +686,8 @@ struct NativeWorkoutSession: Equatable, Sendable {
         return NativeExerciseLabel(move).name.range(of: oneArm, options: [.regularExpression, .caseInsensitive]) != nil
     }
     static func setVolumeKg(_ line: NativeJSON, move: NativeJSON, perSide: Bool) -> Double {
+        // 改成计时的组可能还留着原来的次数，页面只显示秒数，容量也不算它。
+        guard line["seconds"].number <= 0 else { return 0 }
         let left = line["weight"].number * line["reps"].number
         let right: Double
         if case .object = line["right"] { right = line["right"]["weight"].number * line["right"]["reps"].number }
@@ -1250,7 +1252,7 @@ struct NativeExerciseHistory: Sendable {
         }
 
         func weightKg(_ line: NativeJSON) -> Double? {
-            guard !isTimed, Self.reps(line) > 0 else { return nil }
+            guard !isTimed, line["seconds"].number <= 0, Self.reps(line) > 0 else { return nil }
             return NativeExerciseHistory.convert(max(line["weight"].number, line["right"]["weight"].number), from: unit, to: "kg")
         }
 
@@ -1416,8 +1418,12 @@ struct NativeExerciseHistory: Sendable {
 
     static func convert(_ value: Double, from: String, to: String) -> Double {
         guard value.isFinite, value >= 0 else { return 0 }
-        let factor = from == to ? 1 : from == "lb" ? 0.45359237 : 1 / 0.45359237
-        return (value * factor * 100).rounded() / 100
+        guard from != to else { return (value * 100).rounded() / 100 }
+        if from == "lb" { return (value * 0.45359237 * 100).rounded() / 100 }
+        // 135 lb 存成 61.23 kg，直接换回是 134.99。差得很小时回到最近的 0.5 lb，和网页一样。
+        let pounds = value / 0.45359237
+        let plate = (pounds * 2).rounded() / 2
+        return abs(pounds - plate) <= 0.0111 ? plate : (pounds * 100).rounded() / 100
     }
 
     static func amount(_ row: NativeJSON, unit: String, showEffort: Bool = true) -> String {
@@ -1525,6 +1531,11 @@ struct NativeWorkoutShareSummary {
     let sets: Int
     let volume: Double
     let workouts: [Workout]
+    /// 只有一次有氧时显示时长、距离和速度，没有组数、容量和肌群图。
+    let tiles: [Tile]
+    let isCardio: Bool
+
+    struct Tile { let label: String; let value: String }
 
     init(entry: NativeWorkoutEntry, logs: [NativeWorkoutEntry]) {
         day = entry.day
@@ -1532,9 +1543,22 @@ struct NativeWorkoutShareSummary {
         minutes = logs.reduce(0) { $0 + max(0, $1.durationMinutes) }
         sets = logs.reduce(0) { $0 + ($1.session?.completedSets ?? 0) }
         volume = logs.reduce(0) { $0 + ($1.session?.volumeKg ?? 0) }
+        let single = logs.count == 1 ? logs[0].session : nil
+        isCardio = single?.cardioActivity != nil
+        let duration = Tile(label: "分钟 · 时长", value: String(minutes))
+        tiles = isCardio
+            ? [duration] + Self.cardioReadings(single?.raw["cardio"] ?? .null).prefix(2).map { Tile(label: $0.unit + " · " + $0.name, value: Self.number($0.value)) }
+            : [duration, Tile(label: "组 · 已完成", value: String(sets)), Tile(label: "kg · 容量", value: Self.number(volume))]
         workouts = logs.map { log in
             var moves: [Move] = []
             if let session = log.session {
+                if let activity = session.cardioActivity {
+                    let cardio = session.raw["cardio"]
+                    let seconds = Int(cardio["durationSeconds"].number)
+                    let time = [seconds >= 60 ? "\(seconds / 60) 分钟" : "", seconds % 60 > 0 ? "\(seconds % 60) 秒" : ""].filter { !$0.isEmpty }.joined(separator: " ")
+                    let readings = Self.cardioReadings(cardio).map { "\($0.name) \(Self.number($0.value))\($0.unit == "%" ? "" : " ")\($0.unit)" }
+                    moves.append(Move(name: activity.title, slot: "", sets: ([time] + readings).filter { !$0.isEmpty }))
+                }
                 let rows = session.rows
                 var counters: [String: Int] = [:]
                 for (index, move) in session.plan.exercises.enumerated() {
@@ -1575,6 +1599,17 @@ struct NativeWorkoutShareSummary {
         value.formatted(.number.precision(.fractionLength(0...2)))
     }
 
+    private static func cardioReadings(_ cardio: NativeJSON) -> [(name: String, value: Double, unit: String)] {
+        var result: [(name: String, value: Double, unit: String)] = []
+        if case .number(let value) = cardio["distanceKm"] { result.append(("距离", value, "km")) }
+        if case .number(let value) = cardio["speedKmh"] { result.append(("速度", value, "km/h")) }
+        if case .number(let value) = cardio["incline"]["value"] {
+            let percent = cardio["incline"]["kind"].string == "percent"
+            result.append((percent ? "坡度" : "跑步机", value, percent ? "%" : "档"))
+        }
+        return result
+    }
+
     private static func title(_ entry: NativeWorkoutEntry) -> String { entry.title.isEmpty ? "训练记录" : entry.title }
 
     private static func setText(_ line: NativeJSON, unit: String, warmup: Bool, perSide: Bool) -> String {
@@ -1612,6 +1647,8 @@ struct NativeWorkoutState: Decodable, Sendable {
     var room: NativeJSON?
     var historyFrom: String?
     var completedPlanIds: [String]?
+    /// 教练发来、还没答复的计划份数。旧服务端不返回它。
+    var coachPlans: Int?
 }
 
 struct NativeProteinRecipeEditor: Identifiable, Equatable {

@@ -70,6 +70,7 @@ struct NativeWorkoutView: View {
     @State private var queuedCatalogueDraft: NativePlanDraft?
     @State private var recordSheet: RecordSheet?
     @State private var showsInvitation = false
+    @State private var showsCoaching = false
     @State private var draftToDiscard: NativeWorkoutEntry?
     @State private var draftToRestart: NativeWorkoutEntry?
     @State private var cheering = false
@@ -172,6 +173,13 @@ struct NativeWorkoutView: View {
             case .templateMoves(let template):
                 NavigationStack { NativePersonalTemplatePreview(plan: NativePlan(raw: template["plan"]), store: store) }
                     .presentationDragIndicator(.visible)
+            }
+        }
+        // 挂在整页上：接收完最后一份计划后，首页那一行会消失，教练页不能跟着关掉。
+        .sheet(isPresented: $showsCoaching, onDismiss: { Task { await store.load() } }) {
+            NavigationStack {
+                NativeCoachingView(api: store.api, owner: store.owner)
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { showsCoaching = false } } }
             }
         }
         .fullScreenCover(item: $planEditor, onDismiss: {
@@ -395,6 +403,7 @@ struct NativeWorkoutView: View {
             let overdue = store.plans.filter { $0.day < today && store.canMovePlan($0) }
                 .sorted { ($0.day, $0.updated, $0.id) > ($1.day, $1.updated, $1.id) }
             NativeMissedPlansCard(plans: overdue) { planScheduleAction = .move($0) }
+            if store.waitingCoachPlans > 0 { coachPlansRow }
         }
         if openFriends != nil { partnerCard }
         if showCheckins { weeklyCheckins }
@@ -464,6 +473,20 @@ struct NativeWorkoutView: View {
     private var invitationDate: Date? {
         let starts = store.room["invitation"]["startsAt"].number / 1_000
         return starts > Date.now.timeIntervalSince1970 ? Date(timeIntervalSince1970: starts) : nil
+    }
+
+    private var coachPlansRow: some View {
+        Button { showsCoaching = true } label: {
+            HStack(spacing: 9) {
+                tile("graduationcap", size: 36)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("教练发来 \(store.waitingCoachPlans) 份计划").spotterText(15, .bold)
+                    Text("预览并接收后加入你的日历").font(.caption).foregroundStyle(SpotterPalette.muted)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").accessibilityHidden(true)
+            }.padding(14).contentShape(Rectangle()).spotterCard()
+        }.buttonStyle(.spotterPress)
     }
 
     private var partnerCard: some View {

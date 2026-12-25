@@ -19,12 +19,18 @@ private struct CoachingAssignmentRow: Decodable, Identifiable {
     let startDate: String
     let sessionCount: Int
     let status: String
+    /// 旧服务端不返回它。
+    let relationshipActive: Bool?
+
+    /// 关系结束后，还没确认的计划不能再接收。
+    var isPending: Bool { status == "pending" && relationshipActive != false }
 
     var statusLabel: String {
-        switch status {
+        if status == "pending", relationshipActive == false { return "教练关系已结束" }
+        return switch status {
         case "pending": "待确认"
         case "accepted": "已加入日程"
-        case "declined": "已拒绝"
+        case "declined": "已婉拒"
         case "cancelled": "已撤回"
         default: "状态待同步"
         }
@@ -97,6 +103,8 @@ struct NativeCoachingView: View {
     @State private var start = Date.now
     @State private var attempt = SendAttempt()
     @State private var assignmentPreview: CoachingAssignmentPreview?
+    @State private var disconnecting: CoachingRelationship?
+    @State private var answering: CoachingAssignmentRow?
 
     private struct SendAttempt {
         var fields: [String] = []
@@ -135,6 +143,33 @@ struct NativeCoachingView: View {
         .animation(motion, value: inviteCode != nil)
         .task(id: owner) { await reload() }
         .refreshable { await reload() }
+        .alert("断开教练关系？", isPresented: Binding(get: { disconnecting != nil }, set: { if !$0 { disconnecting = nil } }),
+               presenting: disconnecting) { link in
+            Button("断开", role: .destructive) {
+                Task {
+                    await mutate({
+                        _ = try await api.spotterSend(endpoint, body: ["action": "disconnect", "linkId": link.id])
+                    }, success: "教练关系已断开。")
+                }
+            }
+            Button("继续保持连接", role: .cancel) { }
+        } message: { link in
+            Text("断开与「\(link.coachId == owner ? link.studentName : link.coachName)」的关系后，不能再下发新的计划，教练也不能再查看完成记录。已经接收的计划和训练历史保留在学员账号。")
+        }
+        .alert(answering?.viewerRole == "coach" ? "撤回这份计划？" : "婉拒这份计划？",
+               isPresented: Binding(get: { answering != nil }, set: { if !$0 { answering = nil } }), presenting: answering) { item in
+            let withdraws = item.viewerRole == "coach"
+            Button(withdraws ? "撤回" : "婉拒", role: .destructive) {
+                Task {
+                    await mutate({
+                        _ = try await api.spotterSend(endpoint, body: ["action": withdraws ? "cancel" : "decline", "assignmentId": item.id])
+                    }, success: withdraws ? "已撤回「\(item.title)」。" : "已婉拒「\(item.title)」。")
+                }
+            }
+            Button("取消", role: .cancel) { }
+        } message: { item in
+            Text(item.viewerRole == "coach" ? "撤回后，学员不能再接收「\(item.title)」。" : "婉拒后，「\(item.title)」不会加入你的日历。")
+        }
         .sheet(item: $assignmentPreview) { review in
             NavigationStack {
                 List {
@@ -186,11 +221,15 @@ struct NativeCoachingView: View {
             ForEach(links) { link in
                 if link.coachId == owner {
                     HStack {
-                        NativePersonAvatar(id: link.studentId, name: link.studentName, size: 30)
-                        Text(link.studentName)
+                        HStack {
+                            NativePersonAvatar(id: link.studentId, name: link.studentName, size: 30)
+                            Text(link.studentName)
+                        }
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("学员 \(link.studentName)")
+                        Spacer(minLength: 8)
+                        disconnectButton(link, name: link.studentName)
                     }
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("学员 \(link.studentName)")
                 } else if link.studentId == owner {
                     Toggle(isOn: Binding(get: { link.shareDetails }, set: { value in
                         Task {
@@ -209,9 +248,17 @@ struct NativeCoachingView: View {
                             }
                         }
                     }.disabled(isBusy)
+                    disconnectButton(link, name: link.coachName)
                 }
             }
         }
+    }
+
+    private func disconnectButton(_ link: CoachingRelationship, name: String) -> some View {
+        Button("断开教练关系", role: .destructive) { disconnecting = link }
+            .font(.subheadline).buttonStyle(.borderless).foregroundStyle(SpotterPalette.danger)
+            .frame(minHeight: 44).contentShape(Rectangle())
+            .disabled(isBusy).accessibilityLabel("断开与\(name)的教练关系")
     }
 
     private var invitations: some View {
@@ -250,6 +297,8 @@ struct NativeCoachingView: View {
                         }, success: "已建立教练关系。")
                     }
                 }.disabled(isBusy)
+                Text("连接后，教练能看到他发给你的训练有没有完成。实际组数和重量默认不分享，可以在「当前关系」里打开。其他训练、心率、身体和饮食记录不会分享。")
+                    .font(.caption).foregroundStyle(.secondary)
             }
         }
     }
@@ -301,7 +350,7 @@ struct NativeCoachingView: View {
                     Text("\(item.viewerRole == "student" ? item.coachName : item.studentName) · \(item.startDate) · \(item.sessionCount) 堂 · \(item.statusLabel)")
                         .font(.caption).foregroundStyle(.secondary)
                     if !item.note.isEmpty { Text(item.note).font(.subheadline) }
-                    if item.viewerRole == "student", item.status == "pending" {
+                    if item.viewerRole == "student", item.isPending {
                         Button("预览并接受") {
                             Task {
                                 await mutate({
@@ -310,6 +359,12 @@ struct NativeCoachingView: View {
                                 }, refresh: false)
                             }
                         }.buttonStyle(.spotterControl).disabled(isBusy)
+                    }
+                    if item.isPending {
+                        Button(item.viewerRole == "coach" ? "撤回" : "婉拒", role: .destructive) { answering = item }
+                            .font(.subheadline).buttonStyle(.borderless).foregroundStyle(SpotterPalette.danger)
+                            .frame(minHeight: 44).contentShape(Rectangle()).disabled(isBusy)
+                            .accessibilityLabel((item.viewerRole == "coach" ? "撤回" : "婉拒") + "「\(item.title)」")
                     }
                 }
             }
@@ -343,6 +398,8 @@ struct NativeCoachingView: View {
             return
         } catch {
             failure = (error as? LocalizedError)?.errorDescription ?? "教练功能暂时无法同步。请检查网络后重试。"
+            // 对方已先处理时服务端会拒绝，读一次最新状态，页面不再停在旧按钮上。
+            if refresh, !(error is URLError) { try? await loadHome() }
         }
     }
 }

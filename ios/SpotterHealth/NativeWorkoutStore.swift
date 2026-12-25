@@ -95,6 +95,8 @@ final class NativeWorkoutStore: ObservableObject {
             }
         }
     }
+    /// 教练发来、还没答复的计划份数。
+    @Published private(set) var waitingCoachPlans = 0
     @Published private(set) var viewerName = "我"
     @Published private var viewerAnatomyVariant: NativeAnatomyVariant?
     /// 训练概览读到过（联网或本机快照）。没读到时，空列表不代表没有内容。
@@ -443,7 +445,7 @@ final class NativeWorkoutStore: ObservableObject {
             let value = try await api.spotterRead("/api/workout?scope=overview", as: NativeWorkoutState.self)
             guard revision == localRevision, edit == entryRevision else { return }
             guard value.me.id == owner else {
-                entries = []; room = .null; viewerAnatomyVariant = nil
+                entries = []; room = .null; viewerAnatomyVariant = nil; waitingCoachPlans = 0
                 throw NativeWorkoutProblem.accountChanged
             }
             let anatomyVariant = value.me.anatomyVariant.flatMap(NativeAnatomyVariant.init(rawValue:))
@@ -475,6 +477,8 @@ final class NativeWorkoutStore: ObservableObject {
                 room = currentRoom
                 widgetRevision &+= 1
             }
+            let coachPlans = max(0, value.coachPlans ?? 0)
+            if waitingCoachPlans != coachPlans { waitingCoachPlans = coachPlans }
             if viewerName == loadedViewerName, let name = value.me.name { useConfirmedViewerName(name) }
             if let active, value.entries.contains(where: { $0.owner == owner && $0.kind == "log" && $0.id == active.id }) {
                 self.active = nil
@@ -759,7 +763,7 @@ final class NativeWorkoutStore: ObservableObject {
         unconfirmedDraft = nil
         receivedWatchCheckins = []
         watchHistory = nil
-        active = nil; pendingCheckins = []; rejectedCheckins = [:]; entries = []; room = .null
+        active = nil; pendingCheckins = []; rejectedCheckins = [:]; entries = []; room = .null; waitingCoachPlans = 0
         libraryRows = []
         libraryLoaded = false
         viewerAnatomyVariant = nil
@@ -1000,19 +1004,20 @@ final class NativeWorkoutStore: ObservableObject {
     func convertUnit(move: Int) {
         guard let session = active?.session, session.plan.exercises.indices.contains(move) else { return }
         let unit = session.plan.exercises[move]["unit"].string
-        let factor = unit == "kg" ? 1 / 0.45359237 : 0.45359237
-        guard session.rows[move].allSatisfy({ max($0["weight"].number, $0["right"]["weight"].number) * factor <= 2000 }), session.plan.exercises[move]["weight"].number * factor <= 2000 else {
+        let next = unit == "kg" ? "lb" : "kg"
+        let converted = { (value: NativeJSON) in NativeExerciseHistory.convert(value.number, from: unit, to: next) }
+        guard session.rows[move].allSatisfy({ max(converted($0["weight"]), converted($0["right"]["weight"])) <= 2000 }), converted(session.plan.exercises[move]["weight"]) <= 2000 else {
             errorMessage = "换算后超过单组可记录的最大重量。"; return
         }
         mutate { session in
             var moves = session.plan.exercises
-            moves[move]["unit"] = .string(unit == "kg" ? "lb" : "kg")
-            moves[move]["weight"] = .number((moves[move]["weight"].number * factor * 100).rounded() / 100)
+            moves[move]["unit"] = .string(next)
+            moves[move]["weight"] = .number(converted(moves[move]["weight"]))
             session.raw["plan"]["exercises"] = .array(moves)
             var rows = session.rows
             for index in rows[move].indices {
-                rows[move][index]["weight"] = .number((rows[move][index]["weight"].number * factor * 100).rounded() / 100)
-                if case .object = rows[move][index]["right"] { rows[move][index]["right"]["weight"] = .number((rows[move][index]["right"]["weight"].number * factor * 100).rounded() / 100) }
+                rows[move][index]["weight"] = .number(converted(rows[move][index]["weight"]))
+                if case .object = rows[move][index]["right"] { rows[move][index]["right"]["weight"] = .number(converted(rows[move][index]["right"]["weight"])) }
             }
             session.raw["rows"] = .array(rows.map(NativeJSON.array))
         }
