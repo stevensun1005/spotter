@@ -2,6 +2,9 @@
 # Temporary: creates a throwaway localhost certificate and starts the synthetic Worker.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
+# wrangler watches every built file, and the default limit on macOS is 256.
+ulimit -n 65536 2>/dev/null || ulimit -n 10240 2>/dev/null || true
+echo "open files $(ulimit -n)"
 export UI_WORK="${UI_WORK:-$PWD/work/ui-check}"
 mkdir -p "$UI_WORK"
 cat > "$UI_WORK/openssl.cnf" <<CNF

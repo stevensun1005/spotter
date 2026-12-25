@@ -1,7 +1,7 @@
 // Temporary: a local HTTPS Worker with synthetic accounts for simulator screenshots. No real data, no secrets.
 import { execFileSync, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { writeFileSync, rmSync, openSync } from "node:fs";
+import { readFileSync, writeFileSync, rmSync, openSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -10,7 +10,11 @@ const work = process.env.UI_WORK || join(root, "work/ui-check");
 const state = join(work, "d1");
 const port = Number(process.env.UI_PORT || 8787);
 const origin = `https://localhost:${port}`;
-const config = join(root, "cloudflare/dist/server/wrangler.json");
+// The app only calls the API, so the web files are left out: watching each of them runs out of file handles on macOS.
+const built = JSON.parse(readFileSync(join(root, "cloudflare/dist/server/wrangler.json"), "utf8"));
+delete built.assets;
+const config = join(root, "cloudflare/dist/server/wrangler.ui-check.json");
+writeFileSync(config, JSON.stringify(built));
 const wrangler = join(root, "cloudflare/node_modules/wrangler/bin/wrangler.js");
 const code = "synthetic-access-code-for-ui-check-0001";
 const people = [["ui-a", "a@example.com", "小林"], ["ui-b", "b@example.com", "阿杰"]];
