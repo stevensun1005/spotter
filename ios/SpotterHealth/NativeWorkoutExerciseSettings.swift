@@ -1,12 +1,13 @@
 import SwiftUI
 
 enum NativeWorkoutExerciseAction: String {
-    case detail, rest, reorder, replace, delete
+    case detail, rest, removeSet, reorder, replace, delete
 
     var title: String {
         switch self {
         case .detail: "动作详情"
         case .rest: "设置组间休息"
+        case .removeSet: "移除最后一组"
         case .reorder: "动作排序"
         case .replace: "替换动作"
         case .delete: "删除"
@@ -17,6 +18,7 @@ enum NativeWorkoutExerciseAction: String {
         switch self {
         case .detail: "doc.text.magnifyingglass"
         case .rest: "timer"
+        case .removeSet: "minus.circle"
         case .reorder: "arrow.up.arrow.down"
         case .replace: "arrow.triangle.swap"
         case .delete: "trash"
@@ -32,6 +34,7 @@ struct NativeWorkoutExerciseMenu: View {
     let canReplace: Bool
     let canReorder: Bool
     let canDelete: Bool
+    let canRemoveSet: Bool
     let choose: (NativeWorkoutExerciseAction) -> Void
     @State private var showsMenu = false
     @State private var pendingAction: NativeWorkoutExerciseAction?
@@ -45,6 +48,7 @@ struct NativeWorkoutExerciseMenu: View {
                     Section {
                         nativeAction(.detail)
                         nativeAction(.rest)
+                        nativeAction(.removeSet)
                     }
                     Section {
                         nativeAction(.reorder)
@@ -79,6 +83,7 @@ struct NativeWorkoutExerciseMenu: View {
                 VStack(spacing: 0) {
                     row(.detail)
                     row(.rest)
+                    row(.removeSet)
                     Divider().padding(.horizontal, 12)
                     row(.reorder)
                     row(.replace)
@@ -101,6 +106,7 @@ struct NativeWorkoutExerciseMenu: View {
     private func isEnabled(_ action: NativeWorkoutExerciseAction) -> Bool {
         switch action {
         case .detail, .rest: true
+        case .removeSet: canRemoveSet
         case .reorder: canReorder
         case .replace: canReplace
         case .delete: canDelete

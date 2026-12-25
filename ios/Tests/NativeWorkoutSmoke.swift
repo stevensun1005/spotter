@@ -48,6 +48,12 @@ struct NativeWorkoutSmoke {
         expect(marked.rows[0][2]["kind"] == .null && marked.rows[0][2]["rpe"] == .null &&
                marked.rows[0][2]["weight"] == marked.rows[0][1]["weight"] && marked.rows[0][2]["reps"] == marked.rows[0][1]["reps"],
                "A new set keeps the load but not the previous set's marks or effort")
+        expect(marked.canRemoveLastSet(move: 0), "An unfinished extra set can be removed")
+        marked.removeLastSet(move: 0)
+        expect(marked.rows[0].count == 2 && marked.plan.exercises[0]["sets"].number == 2, "Removing the last set keeps the set count in step")
+        marked.setLine(move: 0, row: 1, key: "done", value: .bool(true))
+        marked.removeLastSet(move: 0)
+        expect(marked.rows[0].count == 2, "A finished set is never removed by mistake")
         func typed(_ keys: [String], from text: String, field: String) -> String? {
             keys.reduce((text: text, pristine: true)) { state, key in
                 NativeSetNumberText.pressing(key, text: state.text, pristine: state.pristine, field: field).map { ($0, false) } ?? state
@@ -58,7 +64,7 @@ struct NativeWorkoutSmoke {
         expect(typed(["1", "0", "0", "0"], from: "10", field: "reps") == "100", "A digit past the limit is not shown as if it were saved")
         expect(typed(["1", "2", ".", "5", "5", "5"], from: "0", field: "weight") == "12.55", "Weights keep two decimals")
         expect(typed([".", "5"], from: "20", field: "weight") == ".5" && NativeSetNumberText.number(in: ".5") == 0.5 &&
-               NativeSetNumberText.number(in: "7.") == 7 && NativeSetNumberText.number(in: ".") == 0, "Partial decimals read as numbers")
+               NativeSetNumberText.number(in: "7.") == 7 && NativeSetNumberText.number(in: ".") == nil, "Partial decimals read as numbers")
         expect(typed([".", "8"], from: "10", field: "reps") == "8" && typed(["0", "5"], from: "10", field: "reps") == "5",
                "Counts take whole numbers without leading zeros")
         expect(NativeSetNumberText.pressing("1", text: "10", pristine: false, field: "rpe") == nil &&

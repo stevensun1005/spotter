@@ -75,6 +75,7 @@ struct NativeFocusedWorkoutSetView<ExerciseMenu: View, SetTimer: View>: View {
                 }
                 .fixedSize(horizontal: true, vertical: false)
             }
+            Text(prescription(move)).font(.footnote.weight(.semibold)).foregroundStyle(SpotterPalette.muted)
             if !move["cue"].string.isEmpty {
                 Text(move["cue"].string).font(.footnote).foregroundStyle(SpotterPalette.muted)
             }
@@ -143,7 +144,7 @@ struct NativeFocusedWorkoutSetView<ExerciseMenu: View, SetTimer: View>: View {
                 ScrollView(.horizontal) {
                     HStack(spacing: 5) {
                         ForEach(rows.indices, id: \.self) { row in
-                            setPickerButton(row, done: rows[row]["done"].bool)
+                            setPickerButton(row, done: rows[row]["done"].bool, kind: rows[row]["kind"].string)
                                 .id(row)
                         }
                     }
@@ -166,11 +167,14 @@ struct NativeFocusedWorkoutSetView<ExerciseMenu: View, SetTimer: View>: View {
         }
     }
 
-    private func setPickerButton(_ row: Int, done: Bool) -> some View {
+    private func setPickerButton(_ row: Int, done: Bool, kind: String) -> some View {
         let selected = row == position.row
+        let mark = kind == "warmup" ? "热身" : kind == "drop" ? "递减" : ""
         return Button { onSelect(.init(move: position.move, row: row)) } label: {
-            Text("\(row + 1)")
-                .font(.subheadline.weight(.semibold)).monospacedDigit()
+            VStack(spacing: 0) {
+                Text("\(row + 1)").font(.subheadline.weight(.semibold)).monospacedDigit()
+                if !mark.isEmpty { Text(mark).font(.system(size: 9, weight: .medium)) }
+            }
                 .foregroundStyle(selected || done ? accent.tint : SpotterPalette.muted)
                 .frame(width: 44, height: 44)
                 .background(selected ? accent.selection : SpotterPalette.background, in: RoundedRectangle(cornerRadius: 12))
@@ -192,7 +196,7 @@ struct NativeFocusedWorkoutSetView<ExerciseMenu: View, SetTimer: View>: View {
         .buttonStyle(.spotterPress)
         .disabled(isBusy)
         .accessibilityLabel("第 \(row + 1) 组")
-        .accessibilityValue(done ? "已完成" : "待完成")
+        .accessibilityValue((mark.isEmpty ? "" : mark + "组，") + (done ? "已完成" : "待完成"))
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("workout-focus-set-\(position.move)-\(row)")
     }

@@ -317,6 +317,7 @@ private struct NativeWorkoutLogEditor: View {
     @State private var session: NativeWorkoutSession
     @State private var busy = false
     @State private var problem: String?
+    @State private var confirmsDiscard = false
 
     init(entry: NativeWorkoutEntry, store: NativeWorkoutStore) {
         self.entry = entry
@@ -324,6 +325,7 @@ private struct NativeWorkoutLogEditor: View {
         _session = State(initialValue: NativeWorkoutSession(raw: entry.data))
     }
 
+    private var changed: Bool { session.raw != entry.data }
     private var hasCardio: Bool { session.raw["cardio"] != .null }
     private var today: Date { Calendar.current.startOfDay(for: Date()) }
 
@@ -353,9 +355,14 @@ private struct NativeWorkoutLogEditor: View {
         .background(SpotterPalette.background)
         .navigationTitle("编辑训练记录")
         .navigationBarTitleDisplayMode(.inline)
-        .interactiveDismissDisabled(busy)
+        .interactiveDismissDisabled(busy || changed)
+        .confirmationDialog("放弃这次修改？", isPresented: $confirmsDiscard, titleVisibility: .visible) {
+            Button("放弃修改", role: .destructive) { dismiss() }
+        }
         .toolbar {
-            ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() }.disabled(busy) }
+            ToolbarItem(placement: .cancellationAction) {
+                Button("取消") { if changed { confirmsDiscard = true } else { dismiss() } }.disabled(busy)
+            }
             ToolbarItem(placement: .confirmationAction) {
                 Button(busy ? "正在保存" : "保存修改") { Task { await save() } }.fontWeight(.bold).disabled(busy)
             }
@@ -412,7 +419,7 @@ private struct NativeWorkoutLogEditor: View {
                     }))
                     Button(role: .destructive) {
                         withAnimation(motion) { removeSet(move: index, row: position) }
-                    } label: { Image(systemName: "trash").padding(6) }
+                    } label: { Image(systemName: "trash").frame(width: 44, height: 44).contentShape(Rectangle()) }
                         .buttonStyle(.spotterPress).foregroundStyle(.red).accessibilityLabel("移除第 \(position + 1) 组")
                 }
                 let isSplit = row["right"] != .null

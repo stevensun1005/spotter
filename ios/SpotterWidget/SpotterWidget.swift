@@ -310,7 +310,7 @@ private struct SpotterHomeCard: View {
                 }
             } else {
                 emptyState(
-                    entry.snapshot?.day == entry.day ? "还没有可显示的搭子" : "等待同步搭子打卡",
+                    entry.snapshot?.day == entry.day && entry.snapshot?.weekly != nil ? "还没有可显示的搭子" : "等待同步搭子打卡",
                     detail: "打开 App 查看搭子"
                 )
             }
@@ -446,7 +446,8 @@ private struct SpotterHomeCard: View {
             workoutCard(title: "今日已完成", status: "已打卡", subtitle: "\(snapshot.todayCompleted) 堂训练",
                         action: "打开训练", icon: "checkmark")
         } else {
-            workoutCard(title: entry.snapshot == nil ? "打开训练" : "今天暂无安排", status: nil, subtitle: "",
+            let current = entry.snapshot?.day == entry.day
+            workoutCard(title: current ? "今天暂无安排" : "打开训练", status: nil, subtitle: current ? "" : "同步今天的安排",
                         action: "选择训练", icon: "arrow.up.right")
         }
     }

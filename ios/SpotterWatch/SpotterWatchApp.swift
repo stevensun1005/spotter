@@ -165,6 +165,11 @@ private final class SpotterWatchWorkout: NSObject, ObservableObject {
             launchNearby(option, binding: binding, using: connectivity)
             return
         }
+        startOnWatch(option, binding: binding)
+    }
+
+    private func startOnWatch(_ option: NativeWatchLaunchOption, binding: String) {
+        guard localDraft == nil, session == nil else { return }
         guard let draft = NativeWatchOfflineWorkout(option: option, binding: binding) else {
             actionNotice = "这堂训练需要在 iPhone 上开始。"
             return
@@ -189,7 +194,18 @@ private final class SpotterWatchWorkout: NSObject, ObservableObject {
         }
         connectivity.sendMessage([NativeWatchNearbyLaunch.key: data]) { [weak self] reply in
             guard reply["started"] as? Bool != true else { return }
-            Task { @MainActor in self?.nearbyLaunchFailed(marker, notice: "请打开 iPhone 上的训练搭子后重试。") }
+            let phoneReady = reply["ready"] as? Bool ?? true
+            Task { @MainActor in
+                guard let self else { return }
+                // iPhone 在附近但 App 没有载入账号（例如锁屏放在口袋里）：计划已在表上，直接在表上开始。
+                guard !phoneReady, !option.isResume, option.plan != nil, self.pendingActionID == marker else {
+                    self.nearbyLaunchFailed(marker, notice: "请打开 iPhone 上的训练搭子后重试。")
+                    return
+                }
+                self.phase = .idle
+                self.resolveAction(marker, notice: nil)
+                self.startOnWatch(option, binding: binding)
+            }
         } errorHandler: { [weak self] _ in
             Task { @MainActor in self?.nearbyLaunchFailed(marker, notice: "暂时无法连接 iPhone，请稍后重试。") }
         }
@@ -468,6 +484,12 @@ private final class SpotterWatchWorkout: NSObject, ObservableObject {
     }
 
     func receive(_ configuration: HKWorkoutConfiguration) async {
+        if let current = session, localDraft == nil, !phoneConnected, !isReportingSummary {
+            // 断线期间在 iPhone 点「重试」：沿用手表上仍在进行的训练，重新连上 iPhone。
+            clearMirroredState()
+            try? await current.startMirroringToCompanionDevice()
+            return
+        }
         guard session == nil, localDraft == nil, phase != .checking else { return }
         pendingConfiguration = configuration
         clearMirroredState()
@@ -492,7 +514,10 @@ private final class SpotterWatchWorkout: NSObject, ObservableObject {
         do {
             try await store.requestAuthorization(toShare: [workoutType], read: workoutReadTypes)
             guard store.authorizationStatus(for: workoutType) == .sharingAuthorized else {
-                phase = .permissionRequired
+                // 拒绝过一次后系统不再弹授权。停在授权页会把所有开练按钮一起锁住。
+                pendingConfiguration = nil
+                phase = .failed
+                actionNotice = "请在 iPhone「健康」App 的共享设置里允许训练搭子写入体能训练，再重试。"
                 return
             }
             await startPendingWorkout()
@@ -761,11 +786,15 @@ private final class SpotterWatchWorkout: NSObject, ObservableObject {
             refreshWorkoutState()
         } else {
             disconnectTask = Task { [weak self] in
-                // Allow HealthKit to reestablish mirroring after a brief disconnect.
-                for _ in 0..<5 {
+                // 手机留在柜子里几分钟很常见。保留训练和心率约 10 分钟，每半分钟尝试重新连上 iPhone。
+                for attempt in 1...60 {
                     do { try await Task.sleep(for: .seconds(10)) }
                     catch { return }
                     guard let self, session === current, !phoneConnected else { return }
+                    if attempt.isMultiple(of: 3) {
+                        try? await current.startMirroringToCompanionDevice()
+                        guard session === current, !phoneConnected else { return }
+                    }
                     let status = phase == .paused ? "paused" : "running"
                     send(Message(version: 1, kind: "status", status: status), via: current)
                 }

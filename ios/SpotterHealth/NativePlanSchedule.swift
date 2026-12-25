@@ -188,7 +188,8 @@ struct NativePlanMoveSheet: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() }.disabled(busy) } }
         }
         .onChange(of: activePlan?.updated) { updated in
-            if let review, review.choice.revision != updated {
+            // 正在移动时的变化来自这次保存本身。
+            if operation != .commit, let review, review.choice.revision != updated {
                 self.review = nil
                 problem = "计划已变更，请重新核对日期。"
             }

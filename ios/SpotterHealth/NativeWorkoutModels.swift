@@ -332,6 +332,7 @@ enum NativeSetNumberText {
 
     /// 清空时重量、次数和秒数记为 0，RPE 没有数值。
     static func number(in text: String) -> Double? {
+        guard text != "." else { return nil }
         let digits = text.hasPrefix(".") ? "0" + text : text
         return Double(digits.hasSuffix(".") ? String(digits.dropLast()) : digits)
     }
@@ -736,6 +737,25 @@ struct NativeWorkoutSession: Equatable, Sendable {
         moves[move]["sets"] = .number(Double(groups[move].count))
         raw["plan"]["exercises"] = .array(moves)
     }
+
+    /// 只能移除最后一组，而且这一组还没标记完成。每个动作至少留一组。
+    func canRemoveLastSet(move: Int) -> Bool {
+        let groups = rows
+        guard groups.indices.contains(move), plan.exercises.indices.contains(move), groups[move].count > 1,
+              let last = groups[move].last else { return false }
+        return !last["done"].bool
+    }
+
+    mutating func removeLastSet(move: Int) {
+        guard canRemoveLastSet(move: move) else { return }
+        var groups = rows
+        groups[move].removeLast()
+        raw["rows"] = .array(groups.map(NativeJSON.array))
+        var moves = plan.exercises
+        moves[move]["sets"] = .number(Double(groups[move].count))
+        raw["plan"]["exercises"] = .array(moves)
+    }
+
     @discardableResult
     mutating func setExerciseRest(_ seconds: Int?, at index: Int) -> Bool {
         var moves = plan.exercises

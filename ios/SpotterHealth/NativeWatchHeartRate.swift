@@ -412,7 +412,8 @@ extension NativeWatchHeartRate: WCSessionDelegate {
         }
         Task { @MainActor in
             let started = trainingCatalog?.binding == request.binding && (startFromWatch?(request) == true)
-            replyHandler(["started": started])
+            // 后台唤起时还没有载入账号，手表据此改为在表上直接开始。
+            replyHandler(["started": started, "ready": trainingCatalog?.binding != nil])
         }
     }
 

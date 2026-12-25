@@ -81,6 +81,8 @@ struct NativeWatchLaunchOption: Codable, Equatable, Identifiable, Sendable {
     let day: String
     let isResume: Bool
     var plan: NativeJSON? = nil
+    /// iPhone 上设置的默认组间休息。表上直接开始时，计划没写休息就用它。
+    var restSeconds: Int? = nil
 
     var valid: Bool {
         !id.isEmpty && id.utf16.count <= 100 && (1...100).contains(title.utf16.count) &&
@@ -188,7 +190,10 @@ struct NativeWatchOfflineWorkout: Codable, Equatable, Sendable {
         guard (1...30).contains(plan.exercises.count), plan.video.isEmpty, plan.exercises.allSatisfy({
             (1...30).contains($0["sets"].number) && $0["sets"].number.rounded() == $0["sets"].number
         }) else { return nil }
-        let session = NativeWorkoutSession.start(plan: plan, planId: option.id, now: now)
+        var session = NativeWorkoutSession.start(plan: plan, planId: option.id, now: now)
+        if plan.raw["defaultRestSeconds"] == .null, let rest = option.restSeconds, (0...600).contains(rest) {
+            session.raw["defaultRestOverride"] = .number(Double(rest))
+        }
         guard NativeWatchWorkoutSnapshot(session: session, previous: nil).isValid else { return nil }
         self.id = UUID()
         self.binding = binding

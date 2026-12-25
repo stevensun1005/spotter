@@ -143,7 +143,10 @@ final class NativeWorkoutStore: ObservableObject {
     private var widgetNutritionInFlight = false
     private var reloadWidgetNutrition = false
     private var widgetNutritionUpdatedAt: Date?
-    var drafts: [NativeWorkoutEntry] { savedDrafts.filter { $0.id != active?.id } }
+    /// 已经结束、还在等上传的训练不再作为草稿出现，否则删除或继续它会丢掉这次打卡。
+    var drafts: [NativeWorkoutEntry] {
+        savedDrafts.filter { draft in draft.id != active?.id && !pendingCheckins.contains { $0.id == draft.id } }
+    }
     var latestSetCompletionID: UUID? { lastSetCompletion?.eventID }
 
     var undoableSet: NativeWorkoutSession.SetPosition? {
@@ -808,7 +811,8 @@ final class NativeWorkoutStore: ObservableObject {
     }
 
     func resume(_ entry: NativeWorkoutEntry) {
-        guard active == nil, entry.owner == owner, entry.kind == "draft", let session = entry.session else { return }
+        guard active == nil, entry.owner == owner, entry.kind == "draft",
+              !pendingCheckins.contains(where: { $0.id == entry.id }), let session = entry.session else { return }
         var restored = session
         // A draft opened from another device keeps saved elapsed time until explicitly resumed here.
         if restored.isRunning { restored.pause(at: Int64(restored.raw["clock"]["runningSince"].number)) }
@@ -1006,7 +1010,8 @@ final class NativeWorkoutStore: ObservableObject {
             let plan = NativePlan(raw: entry.data)
             let supportsOffline = !plan.exercises.isEmpty && plan.video.isEmpty
             return NativeWatchLaunchOption(id: entry.id, title: String(entry.displayTitle.prefix(45)), day: entry.day,
-                                           isResume: false, plan: supportsOffline ? entry.data : nil)
+                                           isResume: false, plan: supportsOffline ? entry.data : nil,
+                                           restSeconds: supportsOffline ? NativePreferenceKey.restSeconds : nil)
         }
         return (resume.map { [$0] } ?? []) + scheduled
     }
@@ -1429,6 +1434,7 @@ final class NativeWorkoutStore: ObservableObject {
                 throw NativeAPIError.invalidResponse
             }
             entries = entries.filter { $0.kind != "plan" || $0.key != plan.key }
+            saveSnapshot()
         }
     }
 
@@ -1480,6 +1486,7 @@ final class NativeWorkoutStore: ObservableObject {
         saved.data = receipt.data
         entryRevision &+= 1
         entries = entries.map { $0.key == saved.key && $0.kind == "log" ? saved : $0 }
+        saveSnapshot()
         invalidateWidgetHistory(for: record.day, saved.day)
         return saved
     }
@@ -1535,9 +1542,14 @@ final class NativeWorkoutStore: ObservableObject {
         guard !isBusy else { return "正在保存，请稍后重试。" }
         isBusy = true
         defer { isBusy = false }
+        let revision = localRevision
         do {
-            _ = try await api.request(path, method: "POST", json: JSONEncoder().encode(body))
-            await load()
+            _ = try await api.request(path, method: "POST", json: JSONEncoder().encode(body), for: owner)
+            guard revision == localRevision else { return NativeWorkoutProblem.accountChanged.localizedDescription }
+            // 正在刷新时，那次读取可能早于这次保存。等它结束后再读一次。
+            entryRevision &+= 1
+            if isLoading { reloadAfterPlanWrite = true }
+            else { await load() }
             return nil
         } catch { return error.localizedDescription }
     }

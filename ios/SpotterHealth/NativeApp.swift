@@ -497,6 +497,9 @@ private enum NativeTrainingWidgetBridge {
                            today: day, hasTrainingOverview: knownOverview, previous: previous?.progressWeek)
             : previous?.progressWeek
         guard knownOverview || previous != nil || nutrition != nil || active != nil || plan != nil else { return }
+        // 新的一天还没同步成功时，保留昨天的小组件内容。它会标明日期，不会显示成没有搭子或没有记录。
+        if !knownOverview, previous == nil, let result, result.activeWorkout == nil, nutrition == nil, active == nil,
+           plan?.day != day, !checkedInDates.contains(day) { return }
 
         let snapshot = SpotterWidgetSnapshot(
             updatedAt: now, day: day,
@@ -1057,6 +1060,8 @@ private struct NativeSpotterTabs: View {
             do {
                 try await Task.sleep(for: .milliseconds(250))
                 refreshWidget()
+                // 计划载入或变化后，手表上的可选训练一起更新。
+                updateWatchTrainingCatalog()
             } catch {}
         }
         .onChange(of: workouts.active) { _ in refreshWidget() }
@@ -1083,7 +1088,7 @@ private struct NativeSpotterTabs: View {
                     await overview
                 }
             }
-            if phase == .background { refreshWidget() }
+            if phase == .background { refreshWidget(); updateWatchTrainingCatalog() }
             refreshLiveActivity()
         }
         .onChange(of: workouts.active) { _ in

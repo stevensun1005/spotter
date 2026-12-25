@@ -105,6 +105,8 @@ struct NativeWorkoutView: View {
         nonmutating set { dateSelection.wrappedValue = newValue }
     }
     private var selectedDay: String { NativeWorkoutSession.day(selectedDate) }
+    /// 训练页没有选日期的地方，新建和安排都从今天开始。首页沿用正在看的日期。
+    private var newPlanDay: String { showsAllPlans ? NativeWorkoutSession.day() : selectedDay }
     private var partnerDisplayName: String { remarks.name(for: store.partnerID, fallback: store.partnerName) }
 
     var body: some View {
@@ -193,8 +195,9 @@ struct NativeWorkoutView: View {
             switch action {
             case .move(let plan):
                 NativePlanMoveSheet(store: store, entry: plan) { receipt in
-                    if let date = nativePlanDate(receipt.date) { selectedDate = date }
-                    planNotice = receipt.moved > 1 ? "已顺延 \(receipt.moved) 节训练" : "训练已移动"
+                    // 从「待调整训练」移动时留在今天，方便接着处理其他错过的计划。
+                    if plan.day == selectedDay, let date = nativePlanDate(receipt.date) { selectedDate = date }
+                    planNotice = receipt.moved > 1 ? "已顺延 \(receipt.moved) 节训练" : "训练已移到\(shortDay(receipt.date))"
                 }
             case .remove(let plan):
                 NativePlanDeleteSheet(store: store, entry: plan) { planNotice = "计划已删除" }
@@ -1007,7 +1010,7 @@ struct NativeWorkoutView: View {
     }
 
     private func editCataloguePlan(_ entry: NativeCatalogEntry, in plan: NativeWorkoutEntry?) {
-        queuedCatalogueDraft = NativeCataloguePlanMove(entry: entry).draft(addingTo: plan, on: selectedDay)
+        queuedCatalogueDraft = NativeCataloguePlanMove(entry: entry).draft(addingTo: plan, on: newPlanDay)
         cataloguePlanMove = nil
     }
 
@@ -1045,7 +1048,7 @@ struct NativeWorkoutView: View {
                             Label("添加计划", systemImage: "plus.square.on.square").font(.system(size: 12, weight: .semibold))
                         }
                         Button {
-                            planEditor = NativePlanDraft(day: selectedDay)
+                            planEditor = NativePlanDraft(day: newPlanDay)
                             guide?.advance(.newPlan)
                         } label: {
                             Label("新建计划", systemImage: "plus").font(.system(size: 12, weight: .semibold))
@@ -1100,7 +1103,7 @@ struct NativeWorkoutView: View {
         let templates = store.libraryRows.filter { $0["kind"].string == "template" }
         let workouts = templates.filter { !isFollowAlong($0["plan"]) }
         let videos = templates.filter { isFollowAlong($0["plan"]) }
-        Button { planEditor = NativePlanDraft(day: selectedDay, template: true) } label: { Label("新建模板", systemImage: "plus") }
+        Button { planEditor = NativePlanDraft(day: newPlanDay, template: true) } label: { Label("新建模板", systemImage: "plus") }
             .buttonStyle(SpotterNativeButtonStyle(primary: true))
         if templates.isEmpty {
             emptyCard("还没有个人模板", symbol: "bookmark", detail: "也可以从现有计划或已完成的打卡另存为模板。")
@@ -1160,12 +1163,12 @@ struct NativeWorkoutView: View {
             }
             HStack {
                 Button {
-                    planEditor = NativePlanDraft(template: template, day: selectedDay, schedule: false)
+                    planEditor = NativePlanDraft(template: template, day: newPlanDay, schedule: false)
                 } label: {
                     Label(plan.exercises.isEmpty ? "编辑模板" : "编辑动作", systemImage: "pencil")
                 }.buttonStyle(SpotterNativeButtonStyle(primary: false))
                 Button {
-                    planEditor = NativePlanDraft(template: template, day: selectedDay, schedule: true)
+                    planEditor = NativePlanDraft(template: template, day: newPlanDay, schedule: true)
                 } label: {
                     Label("安排训练", systemImage: "calendar.badge.plus")
                 }.buttonStyle(SpotterNativeButtonStyle(primary: true))
@@ -1475,7 +1478,8 @@ private func localRecordDay(_ timestamp: String) -> String? {
 }
 
 func prescription(_ move: NativeJSON) -> String {
-    let repetitions = move["seconds"].number > 0 ? "\(Int(move["seconds"].number)) 秒" : "\(Int(move["reps"].number)) 次"
+    let reps = Int(move["reps"].number), maximum = Int(move["repsMax"].number)
+    let repetitions = move["seconds"].number > 0 ? "\(Int(move["seconds"].number)) 秒" : (maximum > reps ? "\(reps)–\(maximum)" : "\(reps)") + " 次"
     return "\(Int(move["sets"].number)) 组 × \(repetitions)" + (move["weight"].number > 0 ? " · \(move["weight"].number.formatted()) \(move["unit"].string)" : "")
 }
 
