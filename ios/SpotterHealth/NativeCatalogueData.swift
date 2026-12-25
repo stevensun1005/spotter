@@ -43,10 +43,12 @@ struct NativeGymPreferences: Codable, Equatable {
 
     var catalogueGear: Set<String> {
         let selected = gym.gear
-        guard !selected.isEmpty else { return [] }
+        // 全部勾选就是不限器械。清单里没有的器械（曲杆、六角杠、TRX 等）也一起显示。
+        guard !selected.isEmpty, !allSelected else { return [] }
         var gear = selected
         if selected.contains("band") { gear.insert("resistance band") }
-        if selected.contains("barbell") { gear.insert("olympic barbell") }
+        // 清单里没有单独的曲杆、六角杠和地雷杆，和动作库的「杠铃」分区一样归到杠铃。
+        if selected.contains("barbell") { gear.formUnion(["olympic barbell", "ez barbell", "trap bar", "landmine"]) }
         return gear
     }
 
@@ -62,7 +64,8 @@ struct NativeGymPreferences: Codable, Equatable {
 
     func canAdd(_ name: String) -> Bool {
         let label = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        return (1...40).contains(label.count) && profiles.count < 12 &&
+        // 服务器按 UTF-16 计长度。
+        return (1...40).contains(label.utf16.count) && profiles.count < 12 &&
             !profiles.contains { $0.name.caseInsensitiveCompare(label) == .orderedSame }
     }
 
@@ -614,7 +617,10 @@ struct NativeCatalogIndex: Sendable {
                  terms: Set<String> = [], any: Bool = false, gear: Set<String> = [], scope: NativeCatalogScope = .all,
                  favorites: Set<String> = [], frequent: Set<String> = [], personal: [NativeCatalogEntry] = [],
                  byMuscle: Bool = false) -> NativeCatalogResults {
+        // 目录里写 push-up，几种拼法都能搜到。
         let phrase = catalogSearchKey(canonicalName(query))
+            .replacingOccurrences(of: #"\b(push|pull|chin|sit|step) ?ups?\b"#, with: "$1 up", options: .regularExpression)
+        let loose = looseParts(phrase)
         let words = phrase.split(separator: " ").map(String.init)
         let preferredFamily = metadata.preferredFamilies[phrase]
         let preferredMuscles = terms.map { term in metadata.groups.first { "group:" + $0.id == term }?.muscles ?? [term] }
@@ -626,12 +632,13 @@ struct NativeCatalogIndex: Sendable {
             }
         let modifiersPattern = #"杠铃|哑铃|壶铃|绳索|弹力带|自重|史密斯|器械|上斜|下斜|平板|跪姿|坐姿|站姿|单臂|单腿|负重|助力|后踢"#
         let modifiers = substrings(in: phrase, matching: modifiersPattern)
+        let modifierWords = modifiers.map { term in Self.sameWords.first { $0.words.contains(term) }?.words ?? [term] }
         let bench = benchSearch(phrase)
-        var scores: [String: Int] = [:]
+        var scores: [String: Double] = [:]
         let matching = (rows + customRows).filter { row in
             guard matchesArea(row, area) else { return false }
             if equipment.isEmpty, !gear.isEmpty, row.equipment != "body weight",
-               !(row.isPersonal && row.equipment.isEmpty), !gear.contains(row.equipment) { return false }
+               !row.isPersonal, !gear.contains(row.equipment) { return false }
             if scope == .pinned && !favoriteNames.contains(row.normalizedName) { return false }
             if scope == .frequent && !frequentNames.contains(row.normalizedName) { return false }
             if !preferredMuscles.isEmpty {
@@ -647,7 +654,14 @@ struct NativeCatalogIndex: Sendable {
             let related = ownText + " " + aliases.joined(separator: " ")
             let familyMatch = modifiers.allSatisfy { ownText.contains($0) } && words.allSatisfy { related.contains($0) }
             let benchMatch = bench.map { matchesBench(row, angle: $0.angle, gear: $0.gear) } ?? false
-            guard words.allSatisfy({ ownText.contains($0) }) || familyMatch || benchMatch else { return false }
+            guard words.allSatisfy({ ownText.contains($0) }) || familyMatch || benchMatch else {
+                // 换了顺序或说法的排在直接匹配后面，名称短的在前。
+                guard let loose, loose.allSatisfy({ part in
+                    part.words.contains { related.contains($0) } && !part.excluded.contains { row.normalizedName.contains($0) }
+                }), modifierWords.allSatisfy({ words in words.contains { ownText.contains($0) } }) else { return false }
+                scores[row.id] = Double(phrase.count) / Double(phrase.count + row.normalizedName.count)
+                return true
+            }
             let exact = row.normalizedName == phrase || row.normalizedEnglish == phrase
             let starts = row.normalizedName.hasPrefix(phrase) || row.normalizedEnglish.hasPrefix(phrase)
             scores[row.id] = exact ? 4 : (benchMatch || (familyMatch && aliases.contains(phrase)) ? 3 : (starts ? 2 : 1))
@@ -677,13 +691,20 @@ struct NativeCatalogIndex: Sendable {
             return left.hasCover && !right.hasCover
         }
         var seenFamilies = Set<String>()
+        var shown = Set<String>()
         let collapsed = sortRows.compactMap { row -> NativeCatalogEntry? in
             guard let family = familiesByRow[row.id] else { return row }
+            // 自己置顶的变式、「置顶动作」和「常用动作」里的变式各占一张卡。
+            if scope != .all || favoriteNames.contains(row.normalizedName) {
+                // 置顶的变式不顶替标准动作，标准动作仍有自己的卡。
+                if row.id == family.primary { seenFamilies.insert(family.id) }
+                return shown.insert(row.id).inserted ? row : nil
+            }
             guard seenFamilies.insert(family.id).inserted else { return nil }
-            let keepVariant = scores[row.id] == 4 || favoriteNames.contains(row.normalizedName)
-            if !keepVariant, included.contains(family.primary), let primary = rowsByID[family.primary],
-               !row.hasCover || primary.hasCover { return primary }
-            return row
+            var pick = row
+            if scores[row.id] != 4, included.contains(family.primary), let primary = rowsByID[family.primary],
+               !row.hasCover || primary.hasCover { pick = primary }
+            return shown.insert(pick.id).inserted ? pick : nil
         }
         let custom = filtered.filter(\.isPersonal)
         let sections = words.isEmpty
@@ -695,6 +716,28 @@ struct NativeCatalogIndex: Sendable {
         return NativeCatalogResults(sections: sections, featured: featured, count: collapsed.count + custom.count,
                                     typeOptions: typeOptions, equipmentOptions: allowedEquipment,
                                     activeType: activeType, activeEquipment: activeEquipment)
+    }
+
+    /// 健身房里的叫法和动作库里的写法，与网页 catalog-search.ts 的 sameWords 相同。
+    private static let sameWords: [(words: [String], excluded: [String])] = [
+        (["肩推", "推肩", "肩部推举", "肩上推举"], []), (["夹胸", "飞鸟"], ["反向", "后束"]), (["摇摆", "甩摆", "摆荡", "摆动"], []),
+        (["举腿", "抬腿"], []), (["登山跑", "登山者"], []), (["臀推", "髋推"], []), (["弓箭步蹲", "弓箭步", "箭步蹲", "弓步蹲", "弓步"], []),
+        (["翻握", "反握"], []), (["单手", "单臂"], []), (["龙门架", "绳索"], []), (["助力", "辅助"], []),
+        (["史密斯机", "史密斯"], []), (["保加利亚分腿蹲", "保加利亚深蹲", "保加利亚蹲"], []),
+    ]
+
+    /// 「坐姿哑铃肩推」拆成坐姿、哑铃和肩推，每一部分都要对得上。
+    private func looseParts(_ phrase: String) -> [(words: [String], excluded: [String])]? {
+        let pattern = Self.sameWords.flatMap(\.words).joined(separator: "|")
+            + "|杠铃|哑铃|壶铃|弹力带|自重|史密斯|器械|上斜|下斜|平板|跪姿|坐姿|站姿|单腿|负重|后踢"
+        let known = substrings(in: phrase, matching: pattern)
+        let rest = phrase.replacingOccurrences(of: pattern, with: " ", options: .regularExpression).split(separator: " ").map(String.init)
+        guard !known.isEmpty, rest.allSatisfy({ $0.count > 1 || $0 == "臀" }) else { return nil }
+        return (known + rest).map { part in
+            guard let same = Self.sameWords.first(where: { $0.words.contains(part) }) else { return (words: [part], excluded: []) }
+            // 搜「反向飞鸟」时不排除反向的动作。
+            return (words: same.words, excluded: same.excluded.contains { phrase.contains($0) } ? [] : same.excluded)
+        }
     }
 
     private func canonicalName(_ raw: String) -> String {

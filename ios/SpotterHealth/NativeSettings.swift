@@ -12,11 +12,16 @@ struct NativeSettings: View {
     @State private var showDelete = false
     @State private var working = false
     @State private var note: String?
-    @State private var deleted = false
-    @State private var revokeInSettings = false
+    @State private var confirmsSignOut = false
+    @State private var confirmsSignOutOthers = false
+    @State private var signingOutOthers = false
+    @State private var othersNotice: String?
+    @State private var othersFailed = false
     @State private var handle: NativeHandleProfile?
     @State private var username = ""
     @State private var usernameTag = ""
+    @ScaledMetric(relativeTo: .subheadline) private var tagWidth: CGFloat = 66
+    @Environment(\.dynamicTypeSize) private var textSize
     @State private var handleBusy = false
     @State private var handleNotice: String?
     @State private var handleError = false
@@ -115,9 +120,9 @@ struct NativeSettings: View {
                     TextField("搜索设置", text: $search).textInputAutocapitalization(.never).autocorrectionDisabled()
                     if !search.isEmpty {
                         Button { search = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(SpotterPalette.muted) }
-                            .buttonStyle(.spotterPress).accessibilityLabel("清除设置搜索")
+                            .buttonStyle(.spotterTextPress).accessibilityLabel("清除设置搜索")
                     }
-                }.padding(.horizontal, 13).frame(minHeight: 45).secondaryCard(radius: 13)
+                }.padding(.leading, 13).padding(.trailing, search.isEmpty ? 13 : 0).frame(minHeight: 45).secondaryCard(radius: 13)
 
                 if search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     accountHeader
@@ -145,7 +150,8 @@ struct NativeSettings: View {
                     .accessibilityIdentifier("spotter-settings-back")
             }
         }
-        .task { await loadHandle() }
+        // 不用 .task：点进下一层时它会取消读取，用户名就一直空着。
+        .onAppear { if handle == nil { Task { await loadHandle() } } }
         .sheet(isPresented: $showRestSchedule, onDismiss: { Task { await refreshPlans() } }) {
             NativeRestSchedule(api: account.api, owner: owner, addToday: false)
         }
@@ -361,12 +367,29 @@ struct NativeSettings: View {
             }
 
             SecondaryGroup {
-                Button { Task { await account.signOut() } } label: {
+                Button { confirmsSignOutOthers = true } label: {
+                    SecondaryRow(title: signingOutOthers ? "正在退出其他设备…" : "退出其他设备", detail: "手机丢失或借用过别人的电脑时使用",
+                                 icon: "laptopcomputer.and.iphone", accessory: nil)
+                }.buttonStyle(.spotterPress).disabled(signingOutOthers || account.isBusy)
+                    .confirmationDialog("退出其他设备？", isPresented: $confirmsSignOutOthers, titleVisibility: .visible) {
+                        Button("退出其他设备", role: .destructive) { Task { await signOutOthers() } }
+                        Button("取消", role: .cancel) {}
+                    } message: {
+                        Text("其他手机和浏览器需要重新登录，在那之前不再收到推送。这台手机保持登录。还没上传的训练会留在原设备上，重新登录后继续上传。")
+                    }
+                Divider()
+                Button { confirmsSignOut = true } label: {
                     SecondaryRow(title: "退出当前账号", icon: "rectangle.portrait.and.arrow.right", accessory: nil)
                 }.buttonStyle(.spotterPress).disabled(account.isBusy)
+                    .confirmationDialog("退出当前账号？", isPresented: $confirmsSignOut, titleVisibility: .visible) {
+                        Button("退出", role: .destructive) { Task { await account.signOut() } }
+                        Button("取消", role: .cancel) {}
+                    } message: { Text("还没上传的训练会留在这台手机，重新登录同一账号后继续上传。") }
             }
+            if let othersNotice { SecondaryNotice(message: othersNotice, warning: othersFailed) }
         }
         .sheet(isPresented: $showProfileEditor) { profileEditor }
+        .task { if account.needsReconnect { await account.restore(quietly: true) } }
     }
 
     private var privacyContent: some View {
@@ -385,7 +408,7 @@ struct NativeSettings: View {
 
             SecondaryGroup {
                 Button(role: .destructive) { showDelete = true } label: {
-                    Label("删除账号", systemImage: "trash").font(.subheadline.weight(.semibold)).foregroundStyle(.red)
+                    Label("删除账号", systemImage: "trash").font(.subheadline.weight(.semibold)).foregroundStyle(SpotterPalette.danger)
                         .padding(.horizontal, 13).frame(maxWidth: .infinity, minHeight: 55, alignment: .leading)
                 }.buttonStyle(.spotterPress).disabled(working || account.isBusy)
             }
@@ -394,11 +417,8 @@ struct NativeSettings: View {
         .confirmationDialog("永久删除训练搭子账号？", isPresented: $showDelete, titleVisibility: .visible) {
             Button("删除账号和数据", role: .destructive) { Task { await deleteAccount() } }
             Button("取消", role: .cancel) {}
-        } message: { Text("你的训练、饮食、计划和登录绑定会一并删除。") }
-        .alert("账号已删除", isPresented: $deleted) {
-            Button("完成") { Task { await account.signOut() } }
         } message: {
-            if revokeInSettings { Text("可在 iPhone「设置 → 你的姓名 → 通过 Apple 登录」中撤销训练搭子的 Apple 授权。") }
+            Text("你的训练、饮食、计划和登录绑定会一并删除，所有设备都会退出。想留一份记录，请先在「设置 → 数据导入与导出」保存备份。训练周期不在备份里，需要在「训练周期」逐个导出。固定模版和收藏的食物会一起删除，也不在备份里。")
         }
     }
 
@@ -410,7 +430,7 @@ struct NativeSettings: View {
                 .accessibilityLabel("昵称")
                 .onSubmit { Task { await saveNickname() } }
                 .disabled(nicknameBusy)
-            Text("搭子、好友和搜索结果默认显示昵称。昵称最多 32 个字符。")
+            Text("搭子、好友和搜索结果默认显示昵称。填写 1–32 个字符，避开邮箱地址（@）和系统占位名称。")
                 .font(.caption).foregroundStyle(SpotterPalette.muted)
             Button(nicknameBusy ? "正在保存…" : "保存昵称") { Task { await saveNickname() } }
                 .buttonStyle(SecondaryButtonStyle(primary: true)).disabled(!canSaveNickname)
@@ -425,7 +445,10 @@ struct NativeSettings: View {
     private var canSaveNickname: Bool {
         guard let proposedNickname, proposedNickname != account.profile?.name,
               account.profile?.id == owner, !handleBusy, !nicknameBusy, !account.isBusy else { return false }
-        return (1...32).contains(proposedNickname.unicodeScalars.count)
+        // 与服务器相同：带 @ 的名称和系统占位名称不能用作昵称。
+        let comparable = proposedNickname.precomposedStringWithCompatibilityMapping.lowercased()
+        return (1...32).contains(proposedNickname.unicodeScalars.count) && !comparable.contains("@") &&
+            !["spotter 用户", "spotter用户", "spotter user", "训练搭子用户"].contains(comparable)
     }
 
     private func saveNickname() async {
@@ -464,19 +487,23 @@ struct NativeSettings: View {
                     } label: { Label("复制用户名", systemImage: "doc.on.doc") }
                     .labelStyle(.iconOnly).buttonStyle(SecondaryButtonStyle())
                 }
-                HStack(spacing: 6) {
+                let row = textSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 6))
+                row {
                     TextField("输入新的用户名", text: $username)
                         .textFieldStyle(.roundedBorder).textInputAutocapitalization(.never).autocorrectionDisabled()
                         .submitLabel(.done).onSubmit { Task { await saveHandle() } }
                         .accessibilityLabel("新的用户名")
-                    Text("#").font(.subheadline.monospaced()).foregroundStyle(SpotterPalette.muted).accessibilityHidden(true)
-                    TextField("0000", text: $usernameTag).textFieldStyle(.roundedBorder)
-                        .font(.subheadline.monospaced()).keyboardType(.numberPad).frame(width: 66)
-                        .accessibilityLabel("四位数字标签")
-                        .onChange(of: usernameTag) { value in
-                            let digits = String(value.precomposedStringWithCompatibilityMapping.filter { ("0"..."9").contains($0) }.prefix(4))
-                            if digits != value { usernameTag = digits }
-                        }
+                    HStack(spacing: 6) {
+                        Text("#").font(.subheadline.monospaced()).foregroundStyle(SpotterPalette.muted).accessibilityHidden(true)
+                        TextField("0000", text: $usernameTag).textFieldStyle(.roundedBorder)
+                            .font(.subheadline.monospaced()).keyboardType(.numberPad).frame(width: tagWidth)
+                            .accessibilityLabel("四位数字标签")
+                            .onChange(of: usernameTag) { value in
+                                let digits = String(value.precomposedStringWithCompatibilityMapping.filter { ("0"..."9").contains($0) }.prefix(4))
+                                if digits != value { usernameTag = digits }
+                            }
+                    }
                     Button("保存") { Task { await saveHandle() } }
                         .buttonStyle(SecondaryButtonStyle(primary: true)).disabled(!canSaveHandle)
                 }
@@ -509,9 +536,13 @@ struct NativeSettings: View {
         do {
             let result = try await account.api.spotterRead("/api/auth/profile", as: NativeHandleResponse.self)
             if let name = result.profile.name, !name.isEmpty { try useProfileName(name) }
+            // 等回复时可能已经开始输入新的用户名，改过的不覆盖。
+            let editing = showProfileEditor && handle != nil && (username != handle?.username || usernameTag != handle?.tag)
             handle = result.profile
-            username = result.profile.username
-            usernameTag = result.profile.tag
+            if !editing {
+                username = result.profile.username
+                usernameTag = result.profile.tag
+            }
             handleNotice = nil
         } catch is CancellationError { }
         catch { handleNotice = error.localizedDescription; handleError = true }
@@ -571,11 +602,27 @@ struct NativeSettings: View {
             HStack {
                 Label(provider, systemImage: icon).font(.subheadline.weight(.semibold))
                 Spacer()
-                SecondaryBadge(text: option.linked ? "已绑定" : option.enabled ? "绑定" : "待开通", green: option.linked)
+                SecondaryBadge(text: option.linked ? "已绑定" : option.enabled ? "绑定" : account.needsReconnect ? "联网后显示" : "待开通", green: option.linked)
             }.padding(.horizontal, 11).frame(minHeight: 45).secondaryCard(radius: 10).contentShape(Rectangle())
         }
         .buttonStyle(.spotterPress).foregroundStyle(SpotterPalette.ink)
         .disabled(option.linked || !option.enabled || account.isBusy)
+    }
+
+    private func signOutOthers() async {
+        guard !signingOutOthers else { return }
+        signingOutOthers = true
+        othersNotice = nil
+        defer { signingOutOthers = false }
+        do {
+            _ = try await account.api.spotterSend("/api/auth/sign-out-others", body: ["expectedOwner": owner])
+            othersNotice = "其他设备已退出，这台手机保持登录。"
+            othersFailed = false
+        } catch {
+            // The web service gains this endpoint in a separate release.
+            othersNotice = (error as? NativeAPIError)?.statusCode == 404 ? "服务器还不支持这个操作，请以后再试。" : error.localizedDescription
+            othersFailed = true
+        }
     }
 
     private func deleteAccount() async {
@@ -584,10 +631,11 @@ struct NativeSettings: View {
         do {
             let response = try await account.api.spotterSend("/api/auth/delete-account", body: ["expectedOwner": owner, "confirm": true])
             let result = try JSONSerialization.jsonObject(with: response) as? [String: Any]
-            revokeInSettings = result?["appleRevocation"] as? String == "manual"
+            let revokeInSettings = result?["appleRevocation"] as? String == "manual"
             onDeleted()
             NativeCoachConsent.revoke(owner: owner)
-            deleted = true
+            await account.finishDeletion("账号已删除。" + (revokeInSettings
+                ? "可在 iPhone「设置 → 你的姓名 → 通过 Apple 登录」中撤销训练搭子的 Apple 授权。" : ""))
         } catch { note = error.localizedDescription }
     }
 }
@@ -769,7 +817,7 @@ private struct NativeCoachMessageUsage: View {
                 allowance("本月", remaining: quota.monthlyRemaining, limit: quota.monthlyLimit, reset: quota.monthlyResetsAt)
             } else if failed {
                 Button { Task { await load() } } label: { Label("暂时无法读取用量，点此重试", systemImage: "arrow.clockwise") }
-                    .buttonStyle(.spotterPress).font(.subheadline)
+                    .buttonStyle(.spotterTextPress).font(.subheadline)
             } else if config != nil {
                 Text("AI 教练当前不可用。").font(.subheadline).foregroundStyle(SpotterPalette.muted)
             } else {
@@ -790,7 +838,9 @@ private struct NativeCoachMessageUsage: View {
                     .fontWeight(.semibold).monospacedDigit()
             }.font(.subheadline)
             ProgressView(value: Double(limit - remaining), total: Double(max(1, limit))).tint(SpotterPalette.accent)
-            if let time = ISO8601DateFormatter().date(from: reset) {
+            // 服务器的时间带毫秒，默认格式读不出来。
+            if let time = (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(reset))
+                ?? ISO8601DateFormatter().date(from: reset) {
                 Text("重置于 \(time.formatted(date: .abbreviated, time: .shortened))")
                     .font(.caption).foregroundStyle(SpotterPalette.muted)
             }
@@ -823,11 +873,11 @@ private struct NativeTimerPreferences: View {
                 sync?.save(rest: value)
             }), in: 0...600, step: 5).padding(13)
             Divider()
-            NativeSettingToggle(title: "提示声音", detail: "训练页面打开时，组间休息倒数结束后提示。", value: $sound)
+            NativeSettingToggle(title: "提示声音", detail: "组间休息倒数结束后响一声。「锁屏时提醒」是否出声或振动，也由这个开关决定。", value: $sound)
             Divider()
             NativeSettingToggle(title: "提示触感", detail: "训练页面打开时，组间休息倒数结束后振动。", value: $haptics)
             Divider()
-            NativeSettingToggle(title: "锁屏时提醒", detail: "App 进入后台或锁屏后，在组间休息结束时发送系统通知。", value: Binding(
+            NativeSettingToggle(title: "锁屏时提醒", detail: "App 进入后台或锁屏后，在组间休息结束时发送系统通知。要让通知出声或振动，请同时打开「提示声音」。", value: Binding(
                 get: { backgroundRestAlerts },
                 set: { value in
                     if value { Task { await requestRestNotifications() } }
@@ -891,6 +941,7 @@ private struct NativeTrainingReminderSettings: View {
     @AppStorage private var minute: Int
     @State private var showPreview = false
     @State private var permissionMessage: String?
+    @State private var permissionConfirmed = false
     @Environment(\.openURL) private var openURL
 
     init(owner: String) {
@@ -913,20 +964,25 @@ private struct NativeTrainingReminderSettings: View {
                 get: { enabled },
                 set: { value in
                     if value { Task { await requestNotifications() } }
-                    else { enabled = false; permissionMessage = nil }
+                    else { enabled = false; permissionMessage = nil; permissionConfirmed = false }
                 }
             ))
             Divider()
             DatePicker("提醒时间", selection: time, displayedComponents: .hourAndMinute).padding(13).disabled(!enabled)
             if enabled {
                 Divider()
-                Button("检查系统通知权限") { Task { await requestNotifications() } }
-                    .buttonStyle(.spotterPress).padding(13)
+                Button("检查系统通知权限") { Task { await requestNotifications(); permissionConfirmed = enabled } }
+                    .buttonStyle(.spotterTextPress).padding(.horizontal, 13)
+                if permissionConfirmed {
+                    Text("系统通知已允许。有训练安排的日子会在上面的时间提醒。")
+                        .font(.footnote).foregroundStyle(SpotterPalette.muted)
+                        .padding(.horizontal, 13).padding(.bottom, 13)
+                }
             }
             if let permissionMessage {
                 Text(permissionMessage).font(.footnote).foregroundStyle(SpotterPalette.muted).padding(.horizontal, 13)
                 if let url = URL(string: UIApplication.openSettingsURLString) {
-                    Button("打开 iPhone 设置") { openURL(url) }.buttonStyle(.spotterPress).padding(13)
+                    Button("打开 iPhone 设置") { openURL(url) }.buttonStyle(.spotterTextPress).padding(.horizontal, 13)
                 }
             }
             Divider()
@@ -1005,6 +1061,7 @@ private struct NativeEquipmentPreferences: View {
                 Text("添加健身房").font(.subheadline.weight(.bold))
                 HStack(spacing: 9) {
                     TextField("名称", text: $name)
+                        .onChange(of: name) { name = $0.limited(toUTF16: 40) }
                         .padding(.horizontal, 10)
                         .frame(minHeight: 37)
                         .secondaryCard(radius: 10)
@@ -1049,7 +1106,7 @@ struct NativeGymEquipmentGrid: View {
                 Spacer()
                 Button(preferences.allSelected ? "清空" : "全选", action: toggleAll)
                     .font(.subheadline.weight(.semibold)).foregroundStyle(SpotterPalette.accent)
-                    .buttonStyle(.spotterPress)
+                    .buttonStyle(.spotterTextPress)
                     .accessibilityLabel(preferences.allSelected ? "清空器械" : "全选器械")
             }.padding(.horizontal, 12)
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), alignment: .leading),
@@ -1116,7 +1173,7 @@ private struct NativeAppearancePreferences: View {
 
             }.padding(13)
             Divider()
-            NativeSettingToggle(title: "加大文字", detail: "增大使用系统动态字体的文字。", value: $largerText)
+            NativeSettingToggle(title: "加大文字", detail: "放大 App 里的文字，训练页面也会跟着变大。", value: $largerText)
             Divider()
             NativeSettingToggle(title: "减少动画", detail: "减少应用内的界面过渡。", value: $reduceMotion)
         }
@@ -1174,11 +1231,12 @@ private struct NativeBackupSettings: View {
     @State private var isExporting = false
     @State private var isImporting = false
     @State private var showRestore = false
-    @State private var selectedFile: Data?
+    @State private var selectedFile: NativeBackupFile?
     @State private var preview: String?
     @State private var notice: String?
     @State private var warning = false
     @State private var busy = false
+    @State private var progress: String?
 
     private enum Scope: String, CaseIterable {
         case all, training, nutrition, body, templates
@@ -1212,11 +1270,14 @@ private struct NativeBackupSettings: View {
                 Button { Task { await export() } } label: { SecondaryRow(title: "保存备份文件", icon: "square.and.arrow.up") }
                     .buttonStyle(.spotterPress).disabled(busy)
             }
+            Text("备份不包含训练周期、编排偏好、手表训练摘要和自己上传的动作动图。固定模版、收藏的食物和记住的条码只保存在这台 iPhone，也不在备份里。周期可以在「训练周期」里打开后逐个导出，文件会带上编排偏好。已排入日历的训练包含在备份里。")
+                .font(.caption).foregroundStyle(SpotterPalette.muted).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4)
             SecondaryGroup(title: "恢复备份") {
                 Button { isImporting = true } label: {
-                    SecondaryRow(title: "选择 Spotter JSON 备份", detail: "将缺少的条目恢复到当前账号。", icon: "square.and.arrow.down")
+                    SecondaryRow(title: "选择 Spotter JSON 备份", detail: "补上当前账号里缺少的记录，已有记录保留。", icon: "square.and.arrow.down")
                 }.buttonStyle(.spotterPress).disabled(busy)
             }
+            if let progress { ProgressView(progress).font(.footnote).frame(maxWidth: .infinity) }
             if let notice { SecondaryNotice(message: notice, warning: warning) }
         }
         .onChange(of: scope) { value in if !value.supportsCSV { format = .json } }
@@ -1245,7 +1306,7 @@ private struct NativeBackupSettings: View {
         busy = true
         defer { busy = false }
         do {
-            let bytes = try await api.request("/api/data?scope=\(chosenScope.rawValue)&format=\(chosenFormat.rawValue)")
+            let bytes = try await api.request(dataPath([URLQueryItem(name: "scope", value: chosenScope.rawValue), URLQueryItem(name: "format", value: chosenFormat.rawValue)]))
             exportDocument = NativeBackupDocument(bytes: bytes)
             exportType = chosenFormat.type
             filename = "spotter-\(chosenScope.rawValue)-\(spotterDay())"
@@ -1253,42 +1314,52 @@ private struct NativeBackupSettings: View {
         } catch { report(error.localizedDescription, failed: true) }
     }
 
+    private func dataPath(_ items: [URLQueryItem] = []) throws -> String {
+        var components = URLComponents()
+        components.path = "/api/data"
+        components.queryItems = items + [URLQueryItem(name: "expectedOwner", value: owner)]
+        guard let path = components.string else { throw URLError(.badURL) }
+        return path
+    }
+
     private func loadFile(_ result: Result<URL, Error>) async {
         do {
             let url = try result.get()
-            let (data, label) = try await Task.detached(priority: .userInitiated) {
+            let file = try await Task.detached(priority: .userInitiated) {
                 let scoped = url.startAccessingSecurityScopedResource()
                 defer { if scoped { url.stopAccessingSecurityScopedResource() } }
                 let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize
-                guard let size, size <= 8_000_000 else { throw CocoaError(.fileReadTooLarge) }
+                guard let size, size <= NativeBackupFile.sizeLimit else { throw CocoaError(.fileReadTooLarge) }
                 let data = try Data(contentsOf: url)
-                guard data.count <= 8_000_000 else { throw CocoaError(.fileReadTooLarge) }
-                let file = try JSONSerialization.jsonObject(with: data) as? [String: Any]
-                guard file?["format"] as? String == "spotter-backup", file?["version"] as? Int == 1,
-                      let training = file?["training"] as? [Any], let library = file?["library"] as? [Any], let heart = file?["heart"] as? [Any] else {
-                    throw CocoaError(.fileReadCorruptFile)
-                }
-                return (data, "\(training.count) 条训练、\(library.count) 条个人资料、\(heart.count) 条心率记录。")
+                guard data.count <= NativeBackupFile.sizeLimit else { throw CocoaError(.fileReadTooLarge) }
+                return try NativeBackupFile(data)
             }.value
-            selectedFile = data
-            preview = label
+            selectedFile = file
+            preview = "\(file.training) 条训练、\(file.library) 条个人资料、\(file.heart) 条心率记录。已有记录保留，备份之后删除过的计划会恢复。"
             showRestore = true
-        } catch { report("无法读取 Spotter 备份。请选择 8 MB 以内的 Spotter JSON 文件。", failed: true) }
+        } catch let error as CocoaError where error.code == .userCancelled {
+        } catch { report("无法读取 Spotter 备份。请选择 50 MB 以内的 Spotter JSON 文件。", failed: true) }
     }
 
     private func restore() async {
         guard !busy, let selectedFile else { return }
         busy = true
-        defer { busy = false; self.selectedFile = nil }
+        notice = nil
+        defer { busy = false; progress = nil; self.selectedFile = nil }
+        var added = 0, skipped = 0, done = 0
         do {
-            var components = URLComponents()
-            components.path = "/api/data"
-            components.queryItems = [URLQueryItem(name: "expectedOwner", value: owner)]
-            guard let path = components.string else { throw URLError(.badURL) }
-            let response = try await api.request(path, method: "POST", json: selectedFile)
-            let result = try JSONDecoder().decode(RestoreResult.self, from: response)
-            report("已恢复 \(result.added) 条，跳过 \(result.skipped) 条。")
-            await didImport()
-        } catch { report(error.localizedDescription, failed: true) }
+            let path = try dataPath()
+            for part in selectedFile.parts {
+                progress = selectedFile.parts.count > 1 ? "正在恢复第 \(done + 1) / \(selectedFile.parts.count) 部分…" : "正在恢复…"
+                let result = try JSONDecoder().decode(RestoreResult.self, from: try await api.request(path, method: "POST", json: part))
+                added += result.added
+                skipped += result.skipped
+                done += 1
+            }
+            report("已恢复 \(added) 条，跳过 \(skipped) 条已有或不匹配的记录。")
+        } catch {
+            report(error.localizedDescription + (done > 0 ? " 已恢复 \(added) 条，再选一次这个文件会接着处理，不会重复。" : ""), failed: true)
+        }
+        if done > 0 { await didImport() }
     }
 }

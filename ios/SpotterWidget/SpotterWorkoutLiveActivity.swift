@@ -19,6 +19,7 @@ struct SpotterWorkoutLiveActivity: Widget {
                 DynamicIslandExpandedRegion(.leading) {
                     Label("训练搭子", systemImage: "dumbbell.fill")
                         .font(.caption.weight(.semibold)).foregroundStyle(lime).lineLimit(1)
+                        .dynamicTypeSize(...DynamicTypeSize.xLarge)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
                     elapsed(context.state).foregroundStyle(lime)
@@ -36,24 +37,33 @@ struct SpotterWorkoutLiveActivity: Widget {
                             }
                         }
                         rest(context.state)
-                        HStack(spacing: 8) {
-                            progress(context.state)
-                            if context.state.totalSets > 0 { sets(context.state) }
+                        if context.state.totalSets > 0 {
+                            HStack(spacing: 8) {
+                                progress(context.state)
+                                sets(context.state)
+                            }
                         }
-                    }.padding(.top, 3)
+                    }.padding(.top, 3).dynamicTypeSize(...DynamicTypeSize.xLarge)
                 }
             } compactLeading: {
                 elapsed(context.state, compact: true)
                     .frame(width: 46, alignment: .trailing)
                     .foregroundStyle(lime)
             } compactTrailing: {
-                Text("\(context.state.completedSets)/\(context.state.totalSets)")
-                    .font(.caption2.weight(.semibold)).monospacedDigit().foregroundStyle(lime)
-                    .lineLimit(1).minimumScaleFactor(0.7)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .accessibilityLabel("已完成 \(context.state.completedSets) 组，共 \(context.state.totalSets) 组")
+                if context.state.totalSets > 0 {
+                    Text("\(context.state.completedSets)/\(context.state.totalSets)")
+                        .font(.caption2.weight(.semibold)).monospacedDigit().foregroundStyle(lime)
+                        .lineLimit(1).minimumScaleFactor(0.7)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .dynamicTypeSize(...DynamicTypeSize.xLarge)
+                        .accessibilityLabel("已完成 \(context.state.completedSets) 组，共 \(context.state.totalSets) 组")
+                } else {
+                    Image(systemName: context.state.isRunning ? "dumbbell.fill" : "pause.fill")
+                        .font(.caption2.weight(.semibold)).foregroundStyle(lime)
+                        .accessibilityLabel(context.state.isRunning ? "训练中" : "训练已暂停")
+                }
             } minimal: {
-                Image(systemName: context.state.restDeadline == nil ? "dumbbell.fill" : "timer")
+                Image(systemName: context.state.visibleRest() == nil ? "dumbbell.fill" : "timer")
                     .font(.caption.weight(.bold)).foregroundStyle(lime).accessibilityLabel("训练搭子")
             }
             .widgetURL(trainingURL)
@@ -75,7 +85,7 @@ struct SpotterWorkoutLiveActivity: Widget {
 
     private func watchCard(_ state: SpotterTrainingActivityAttributes.ContentState) -> some View {
         HStack(spacing: 9) {
-            let resting = state.restDeadline != nil || state.pausedRestSeconds != nil
+            let resting = state.visibleRest() != nil || state.pausedRestSeconds != nil
             Image(systemName: resting ? "timer" : (state.isRunning ? "dumbbell.fill" : "pause.fill"))
                 .font(.system(size: 14, weight: .semibold))
                 .frame(width: 27, height: 27)
@@ -123,18 +133,22 @@ struct SpotterWorkoutLiveActivity: Widget {
                 elapsed(state).foregroundStyle(lime).fixedSize(horizontal: true, vertical: false)
             }
             rest(state)
-            HStack(spacing: 10) {
-                progress(state)
-                if state.totalSets > 0 { sets(state) }
+            if state.totalSets > 0 {
+                HStack(spacing: 10) {
+                    progress(state)
+                    sets(state)
+                }
             }
         }
         .padding(.horizontal, 16).padding(.vertical, 14)
+        // 系统把锁屏卡片限制在 160 点高，再放大会切掉上下两行。
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)
         .accessibilityElement(children: .combine)
     }
 
     @ViewBuilder private func nextSet(_ state: SpotterTrainingActivityAttributes.ContentState) -> some View {
         if let movement = state.nextMovement, let next = state.nextSet {
-            Text("下一组 · \(movement) · \(next) 组")
+            Text("下一组 · \(movement) · 第 \(next) 组")
                 .font(.subheadline.weight(.semibold)).lineLimit(2).foregroundStyle(.white)
                 .privacySensitive()
         } else {
@@ -157,7 +171,8 @@ struct SpotterWorkoutLiveActivity: Widget {
         Group {
             if let start = state.elapsedStartedAt, state.isRunning {
                 Text(timerInterval: start...start.addingTimeInterval(86_400), countsDown: false, showsHours: true)
-                    .accessibilityLabel("训练用时")
+                    // 标签会盖掉正在走的时间，旁白就读不出用了多久。
+                    .accessibilityHint("训练用时")
             } else if let seconds = state.elapsedSeconds {
                 Text(duration(seconds))
                     .accessibilityLabel("训练用时 \(seconds) 秒，已暂停")
@@ -168,10 +183,11 @@ struct SpotterWorkoutLiveActivity: Widget {
         }
         .font(compact ? .caption2.weight(.semibold) : .subheadline.weight(.bold))
         .monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)
     }
 
     @ViewBuilder private func rest(_ state: SpotterTrainingActivityAttributes.ContentState) -> some View {
-        if state.restDeadline != nil || state.pausedRestSeconds != nil {
+        if state.visibleRest() != nil || state.pausedRestSeconds != nil {
             HStack(spacing: 8) {
                 Label(state.isRunning ? "组间休息" : "休息已暂停", systemImage: "timer")
                 Spacer(minLength: 0)
@@ -182,9 +198,8 @@ struct SpotterWorkoutLiveActivity: Widget {
     }
 
     @ViewBuilder private func restCountdown(_ state: SpotterTrainingActivityAttributes.ContentState) -> some View {
-        if let end = state.restDeadline {
+        if let end = state.visibleRest() {
             Text(timerInterval: end.addingTimeInterval(-600)...end, countsDown: true, showsHours: false)
-                .accessibilityLabel("休息倒计时")
         } else if let seconds = state.pausedRestSeconds {
             Text(duration(seconds)).accessibilityLabel("休息剩余 \(seconds) 秒")
         }

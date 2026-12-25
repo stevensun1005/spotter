@@ -13,7 +13,15 @@ struct NativeProgramPlanEditor: View {
     @State private var moves: [NativeJSON]
     @State private var templateID = ""
     @State private var catalogueSelection: CatalogueSelection?
+    @State private var rowVersion = 0
     @State private var issue: String?
+    @State private var original: NativeJSON
+    @State private var confirmingLeave = false
+    /// 刚套用、还没改过的模板动作。改过以后换模板先确认。
+    @State private var applied: [NativeJSON]?
+    @State private var replacingTemplate: String?
+
+    private var changed: Bool { plan != original || moves != original["exercises"].array }
 
     init(plan: NativeJSON, date: String, store: NativeWorkoutStore?, templates: [NativeProgramTemplate] = [], save: @escaping (NativeJSON) -> Void) {
         self.date = date
@@ -22,6 +30,7 @@ struct NativeProgramPlanEditor: View {
         self.save = save
         _plan = State(initialValue: plan)
         _moves = State(initialValue: plan["exercises"].array)
+        _original = State(initialValue: plan)
     }
 
     var body: some View {
@@ -29,13 +38,10 @@ struct NativeProgramPlanEditor: View {
             Section {
                 LabeledContent("训练日期", value: date)
                 if !templates.isEmpty {
-                    SpotterMenuPicker("个人模板", selection: $templateID,
-                                      options: [("", "自定义训练")] + templates.map { ($0.id, $0.title) })
-                    .onChange(of: templateID) { id in
-                        let source = templates.first { $0.id == id }?.plan ?? NativePlanDraft(day: date).plan
-                        plan = NativeTrainingProgram.privatePlan(source, date: date)
-                        moves = plan["exercises"].array
-                    }
+                    SpotterMenuPicker("个人模板", selection: Binding(get: { templateID }, set: { id in
+                        guard id != templateID else { return }
+                        if moves.isEmpty || moves == applied { applyTemplate(id) } else { replacingTemplate = id }
+                    }), options: [("", "自定义训练")] + templates.map { ($0.id, $0.title) })
                 }
                 TextField("训练名称", text: planText("title", limit: 100))
                 SpotterMenuPicker("训练类型", selection: planText("category", limit: 20),
@@ -58,15 +64,30 @@ struct NativeProgramPlanEditor: View {
             }
             exerciseSection(warmup: true)
             exerciseSection(warmup: false)
-            if let issue { Text(issue).font(.footnote).foregroundStyle(.red) }
         }
+        // 动作多时写在最下面看不到。
+        .alert("这一节还不能保存", isPresented: Binding(get: { issue != nil }, set: { if !$0 { issue = nil } }), presenting: issue) { _ in
+            Button("知道了", role: .cancel) {}
+        } message: { Text($0) }
         .scrollContentBackground(.hidden).background(SpotterPalette.background).foregroundStyle(SpotterPalette.ink)
         .scrollDismissesKeyboard(.interactively)
         .navigationTitle("编辑这一节").navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+            ToolbarItem(placement: .cancellationAction) {
+                Button("取消") { if changed { confirmingLeave = true } else { dismiss() } }
+            }
             ToolbarItem(placement: .confirmationAction) { Button("完成编辑", action: submit).fontWeight(.bold) }
         }
+        .interactiveDismissDisabled(changed)
+        .confirmationDialog("放弃这次编辑？", isPresented: $confirmingLeave, titleVisibility: .visible) {
+            Button("放弃更改", role: .destructive) { dismiss() }
+            Button("继续编辑", role: .cancel) {}
+        } message: { Text("返回后，这一节的修改不会保存。") }
+        .confirmationDialog("替换已填的动作？", isPresented: Binding(get: { replacingTemplate != nil }, set: { if !$0 { replacingTemplate = nil } }),
+                            titleVisibility: .visible, presenting: replacingTemplate) { id in
+            Button("替换", role: .destructive) { applyTemplate(id) }
+            Button("取消", role: .cancel) {}
+        } message: { _ in Text("这一节已填的动作会被替换，不能撤销。") }
         .sheet(item: $catalogueSelection) { selection in
             if let store {
                 NavigationStack {
@@ -85,6 +106,24 @@ struct NativeProgramPlanEditor: View {
         }
     }
 
+    /// 行按序号对应。增删后换掉行的标识，后一个动作不会以展开的样子顶到原来的位置。
+    private func changeRows(_ change: @escaping @MainActor () -> Void) {
+        afterTyping {
+            let before = moves
+            change()
+            // 只在末尾加一个动作时，前面展开的行不用收起。
+            if moves.count < before.count || Array(moves.prefix(before.count)) != before { rowVersion += 1 }
+        }
+    }
+
+    private func applyTemplate(_ id: String) {
+        let source = templates.first { $0.id == id }?.plan ?? NativePlanDraft(day: date).plan
+        templateID = id
+        plan = NativeTrainingProgram.privatePlan(source, date: date)
+        moves = plan["exercises"].array
+        applied = moves
+    }
+
     private func exerciseSection(warmup: Bool) -> some View {
         Section(warmup ? "热身动作" : "正式动作") {
             ForEach(moves.indices.filter { NativeExerciseLabel(moves[$0]).warmup == warmup }, id: \.self) { index in
@@ -97,6 +136,7 @@ struct NativeProgramPlanEditor: View {
                         Text(Self.prescription(move)).font(.caption).foregroundStyle(SpotterPalette.muted)
                     }
                 }
+                .id("\(rowVersion)-\(index)")
             }
             if !warmup, plan["category"].string == "有氧训练" {
                 NativeCardioPlanPresets { add($0, warmup: false) }
@@ -107,7 +147,7 @@ struct NativeProgramPlanEditor: View {
                     .disabled(moves.count >= 30)
             }
             Button {
-                add(NativePreferenceKey.newMove(name: ""), warmup: warmup)
+                changeRows { add(NativePreferenceKey.newMove(name: ""), warmup: warmup) }
             } label: { Label("填写自定义动作", systemImage: "pencil") }.disabled(moves.count >= 30)
         }
     }
@@ -151,13 +191,15 @@ struct NativeProgramPlanEditor: View {
         SpotterMenu {
             if store != nil { Button("从动作库替换", systemImage: "arrow.triangle.2.circlepath") { catalogueSelection = .replace(index) } }
             Button(warmup ? "转为正式动作" : "设为热身", systemImage: "arrow.up.arrow.down") {
-                let source = move(index)
-                guard moves.indices.contains(index) else { return }
-                moves.remove(at: index)
-                add(source, warmup: !warmup)
+                changeRows {
+                    guard moves.indices.contains(index) else { return }
+                    let source = move(index)
+                    moves.remove(at: index)
+                    add(source, warmup: !warmup)
+                }
             }
             Button("移除动作", systemImage: "trash", role: .destructive) {
-                if moves.indices.contains(index) { moves.remove(at: index) }
+                changeRows { if moves.indices.contains(index) { moves.remove(at: index) } }
             }
         } label: { Label("动作操作", systemImage: "ellipsis.circle") }
     }
@@ -177,7 +219,7 @@ struct NativeProgramPlanEditor: View {
     }
 
     private func planText(_ field: String, limit: Int) -> Binding<String> {
-        Binding(get: { plan[field].string }, set: { plan[field] = .string(String($0.prefix(limit))) })
+        Binding(get: { plan[field].string }, set: { plan[field] = .string($0.limited(toUTF16: limit)) })
     }
 
     private func planNumber(_ field: String) -> Binding<Double> {
@@ -198,7 +240,13 @@ struct NativeProgramPlanEditor: View {
                 setMove(index, "catalogueId", nil)
                 setMove(index, "sourceName", nil)
             }
-            let text = String(value.prefix(limit))
+            let text = value.limited(toUTF16: limit)
+            // 改掉或清空组别时，原来的编号（例如 A1）不再适用，否则训练里仍会按编号编成一组。
+            let slot = move(index)["sourceSlot"].string
+            if field == "block", slot.range(of: "^[A-Z][0-9]+$", options: .regularExpression) != nil,
+               slot.prefix(1) != text.uppercased().prefix(1) {
+                setMove(index, "sourceSlot", nil)
+            }
             setMove(index, field, .string(field == "block" ? text.uppercased() : text))
         })
     }
@@ -258,7 +306,7 @@ struct NativeProgramPlanEditor: View {
     private func pick(_ entry: NativeCatalogEntry, for selection: CatalogueSelection) {
         let picked = NativeCataloguePlanMove.planMove(entry)
         switch selection {
-        case .add(let warmup): add(picked, warmup: warmup)
+        case .add(let warmup): changeRows { add(picked, warmup: warmup) }
         case .replace(let index):
             setMove(index, "name", picked["name"])
             setMove(index, "catalogueId", entry.isPersonal ? nil : picked["catalogueId"])
@@ -272,6 +320,7 @@ struct NativeProgramPlanEditor: View {
             for field in ["title", "video", "durationNote"] where updated[field] != .null {
                 updated[field] = .string(updated[field].string.trimmingCharacters(in: .whitespacesAndNewlines))
             }
+            if updated["video"] != .null { updated["video"] = .string(NativePlanImport.videoLink(in: updated["video"].string)) }
             updated["exercises"] = .array(try moves.map { move in
                 var fields = move.object
                 for field in ["name", "block", "station", "cue", "tempo"] {

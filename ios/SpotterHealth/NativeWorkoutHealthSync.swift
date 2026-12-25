@@ -83,7 +83,7 @@ final class NativeWorkoutHealthSync: ObservableObject {
                       let window = Self.window(for: entry, owner: owner) else { continue }
                 attempts = attempts.filter { now.timeIntervalSince($0.value) < 86_400 }
                 attempts[key] = now
-                if let summary = try? await HealthKitReader().readWorkoutSummary(window) {
+                if let summary = try? await HealthKitReader().readWorkoutSummary(window, clockSeconds: entry.data["clock"]["elapsed"].number / 1_000) {
                     cache(summary, origin: api.origin, owner: owner, window: window)
                 }
             }
@@ -95,7 +95,8 @@ final class NativeWorkoutHealthSync: ObservableObject {
               refresh: Bool = false) async throws -> NativeWorkoutHealthSummary? {
         guard let window = Self.window(for: entry, owner: owner) else { return nil }
         var local = stored(origin: api.origin, owner: owner, id: entry.id)?.summary
-        if refresh, local?.metricCount != 3, let reading = try? await HealthKitReader().readWorkoutSummary(window) {
+        if refresh, local?.metricCount != 3,
+           let reading = try? await HealthKitReader().readWorkoutSummary(window, clockSeconds: entry.data["clock"]["elapsed"].number / 1_000) {
             cache(reading, origin: api.origin, owner: owner, window: window)
             local = stored(origin: api.origin, owner: owner, id: entry.id)?.summary
         }

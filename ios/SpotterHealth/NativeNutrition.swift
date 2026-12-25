@@ -145,7 +145,10 @@ struct NutritionPayload: Decodable {
         }
         if let carbCycle, target.calories > 0, let tier = carbTier(on: date, cycle: carbCycle),
            let carbs = carbCycle.effectiveGrams(tier: tier, targetCarbs: target.carbs, targetCalories: target.calories) {
-            target.calories = max(0, target.calories + 4 * (carbs - target.carbs))
+            // 只设了热量、没设碳水时，以中碳日的克数为准，否则每天都会多出整份碳水的热量。
+            let usual = target.carbs > 0 ? target.carbs
+                : carbCycle.effectiveGrams(tier: .medium, targetCarbs: 0, targetCalories: target.calories) ?? 0
+            target.calories = max(0, target.calories + 4 * (carbs - usual))
             target.carbs = carbs
         }
         return target
@@ -398,12 +401,15 @@ private struct NativeQuickMealStatus: View {
                 Label(receipt.name, systemImage: "checkmark.circle")
                     .font(.footnote.weight(.medium))
                 Spacer(minLength: 4)
-                Button("撤销") { Task { await undo() } }
-                    .font(.footnote.weight(.semibold)).buttonStyle(.spotterPress).disabled(pending)
+                Button { Task { await undo() } } label: {
+                    Text("撤销").font(.footnote.weight(.semibold))
+                        .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.spotterPress).disabled(pending)
             }
             Text(nutritionRecordDateLabel(receipt.day)).font(.caption).foregroundStyle(SpotterPalette.muted)
-            if let error { Text(error).font(.caption).foregroundStyle(.red) }
-        }.padding(9).background(SpotterPalette.wash, in: RoundedRectangle(cornerRadius: 9))
+            if let error { Text(error).font(.caption).foregroundStyle(SpotterPalette.danger) }
+        }.padding(.horizontal, 9).padding(.bottom, 9).background(SpotterPalette.wash, in: RoundedRectangle(cornerRadius: 9))
     }
 
     private func undo() async {
@@ -559,10 +565,15 @@ private struct NativeNutritionDailySummary: View {
 
     private var waterMetric: some View {
         let amount = totals.map { "\(nutritionNumber($0.water)) mL" }
-        return sideMetric("已饮水", symbol: "drop", value: amount ?? "—", color: SpotterPalette.color(0x14868a))
+        let goal = targets?.water ?? 0
+        let reached = goal > 0 && totals != nil
+            ? "目标的 " + ratio(totals?.water, goal: goal).formatted(.percent.precision(.fractionLength(0))) : nil
+        return sideMetric(reached ?? "已饮水", symbol: "drop", value: amount ?? "—", color: SpotterPalette.color(0x14868a),
+                          spoken: ("已饮水", (amount ?? "—") + (reached == nil ? "" : "，目标 \(nutritionNumber(goal)) mL")))
     }
 
-    private func sideMetric(_ title: String, symbol: String, value: String, color: Color) -> some View {
+    private func sideMetric(_ title: String, symbol: String, value: String, color: Color,
+                            spoken: (label: String, value: String)? = nil) -> some View {
         VStack(spacing: 5) {
             Image(systemName: symbol)
                 .font(.caption.weight(.semibold)).foregroundStyle(color)
@@ -576,23 +587,22 @@ private struct NativeNutritionDailySummary: View {
         .lineLimit(1)
         .minimumScaleFactor(0.70)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(title)
-        .accessibilityValue(value)
+        .accessibilityLabel(spoken?.label ?? title)
+        .accessibilityValue(spoken?.value ?? value)
     }
 
     @ViewBuilder private var macros: some View {
-        macro("碳水", id: "carbs", key: \.carbs, tint: 0x7764c3)
-        macro("蛋白质", id: "protein", key: \.protein, tint: 0xbd632f)
-        macro("脂肪", id: "fat", key: \.fat, tint: 0xbd5061)
+        macro("碳水", id: "carbs", key: \.carbs, tint: SpotterPalette.carbs)
+        macro("蛋白质", id: "protein", key: \.protein, tint: SpotterPalette.protein)
+        macro("脂肪", id: "fat", key: \.fat, tint: SpotterPalette.fat)
     }
 
-    private func macro(_ title: String, id: String, key: KeyPath<Values, Double>, tint: UInt32) -> some View {
+    private func macro(_ title: String, id: String, key: KeyPath<Values, Double>, tint color: Color) -> some View {
         let intake = totals?[keyPath: key]
         let goal = targets?[keyPath: key] ?? 0
         let amount = intake.map(nutritionNumber) ?? "—"
         let value = goal > 0 ? "\(amount) / \(nutritionNumber(goal)) g" : "\(amount) g"
         let fill = min(ratio(intake, goal: goal), 1)
-        let color = SpotterPalette.color(tint)
         return VStack(alignment: .leading, spacing: 5) {
             Text(title).font(.caption.weight(.semibold))
             Text(value).font(.caption2.monospacedDigit()).foregroundStyle(SpotterPalette.muted)
@@ -623,7 +633,7 @@ private struct NativeNutritionDailySummary: View {
 }
 
 func nutritionNumber(_ value: Double) -> String {
-    value.formatted(.number.precision(.fractionLength(0...1)))
+    value.formatted(.number.precision(.fractionLength(0...1)).rounded(rule: .toNearestOrAwayFromZero))
 }
 
 func nutritionCalories(protein: Double, carbs: Double, fat: Double) -> Double {
@@ -754,8 +764,11 @@ struct NativeHomeNutrition: View {
                                         targets: current?.targets(on: day, countingWorkoutIDs: workoutIDs),
                                         onOpen: onOpen, onCollapse: onCollapse, onSetGoal: onSetGoal, compactHeader: true)
             if let error {
-                Button("重新读取饮食记录") { Task { await load(day) } }
-                    .font(.footnote.weight(.semibold)).buttonStyle(.spotterPress).accessibilityHint(error)
+                Button { Task { await load(day) } } label: {
+                    Text("重新读取饮食记录").font(.footnote.weight(.semibold))
+                        .frame(minHeight: 44).contentShape(Rectangle())
+                }
+                    .buttonStyle(.spotterPress).accessibilityHint(error)
                     .transition(.opacity)
             }
         }
@@ -810,6 +823,12 @@ enum NativeNutritionWidgetEntry: Equatable {
     case frequentMeals, water, recordMeal, photo, goalEstimate
 }
 
+/// 饮食详情已经打开时，从小组件再次点进来的请求。`entry` 为空表示只看今天。
+struct NativeNutritionWidgetRequest: Equatable {
+    let id = UUID()
+    let entry: NativeNutritionWidgetEntry?
+}
+
 extension NativeWorkoutStore {
     var nutritionPlannedWorkouts: [NativeWorkoutEntry]? {
         // Either marker confirms the plans were loaded, including a genuinely empty calendar.
@@ -829,6 +848,7 @@ struct NativeNutritionDetail: View {
     var logs: [NativeWorkoutEntry]? = nil
     private let plannedWorkouts: [NativeWorkoutEntry]?
     var initialWidgetEntry: NativeNutritionWidgetEntry? = nil
+    @Binding private var widgetRequest: NativeNutritionWidgetRequest?
     private let onDateChange: ((Date) -> Void)?
     private let onBodyProfileSaved: @MainActor (NativeAnatomyVariant?) -> Void
     private let ownsNutritionWeek: Bool
@@ -846,6 +866,7 @@ struct NativeNutritionDetail: View {
     @State private var mutationError: String?
     @State private var destination: NutritionDestination?
     @State private var queuedDestination: NutritionDestination?
+    @State private var queuedWidgetEntry: NativeNutritionWidgetEntry?
     @State private var photoCapture: NutritionPhotoRequest?
     @State private var showDate = false
     @State private var deleting = false
@@ -853,10 +874,12 @@ struct NativeNutritionDetail: View {
     @State private var quickMeal: NativeQuickMealReceipt?
     @State private var reloadRevision = 0
     @State private var didOpenWidgetEntry = false
+    @State private var awaitsGoalEstimate = false
     @State private var closesAfterGuidedMeal = false
 
     init(api: NativeAPI, owner: String, logs: [NativeWorkoutEntry]? = nil, plannedWorkouts: [NativeWorkoutEntry]? = nil,
-         initialDate: Date = .now, initialWidgetEntry: NativeNutritionWidgetEntry? = nil, week: NativeNutritionWeek? = nil,
+         initialDate: Date = .now, initialWidgetEntry: NativeNutritionWidgetEntry? = nil,
+         widgetRequest: Binding<NativeNutritionWidgetRequest?> = .constant(nil), week: NativeNutritionWeek? = nil,
          onDateChange: ((Date) -> Void)? = nil,
          onBodyProfileSaved: @escaping @MainActor (NativeAnatomyVariant?) -> Void = { _ in }) {
         self.api = api
@@ -864,6 +887,7 @@ struct NativeNutritionDetail: View {
         self.logs = logs
         self.plannedWorkouts = plannedWorkouts
         self.initialWidgetEntry = initialWidgetEntry
+        _widgetRequest = widgetRequest
         self.onDateChange = onDateChange
         self.onBodyProfileSaved = onBodyProfileSaved
         self.ownsNutritionWeek = week == nil
@@ -884,7 +908,9 @@ struct NativeNutritionDetail: View {
 
     private var day: String { spotterDay(date) }
     private var canRecord: Bool { day <= spotterDay() }
-    private var ready: Bool { loadedDate == day && loadError == nil }
+    /// 这一天的记录已经读到。之后更新失败时继续显示，不清空列表。
+    private var hasRecords: Bool { loadedDate == day }
+    private var ready: Bool { hasRecords && loadError == nil }
     private var rows: [NutritionPayload.Row] { payload.entries(on: day).filter { $0.entry?.type != "measurement" } }
     private var mealNow: NutritionShortcut { .suggestedMeal }
     private var weekDates: [Date] { SpotterWeekDateStrip.dates(containing: date) }
@@ -918,23 +944,17 @@ struct NativeNutritionDetail: View {
         .onAppear {
             updateCivilDate()
             guard !didOpenWidgetEntry, let initialWidgetEntry else { return }
-            if initialWidgetEntry == .goalEstimate {
-                openWidgetGoalEstimate()
-                return
-            }
             didOpenWidgetEntry = true
-            switch initialWidgetEntry {
-            case .frequentMeals: destination = .favorites(date)
-            case .water: openRecord(.entry(.water, nil, nil, 250, day: day))
-            case .photo: openPhotoCapture()
-            case .recordMeal:
-                closesAfterGuidedMeal = canRecord && guide?.step.presentation == .mealEditor
-                openRecord(.logger(day: day))
-            case .goalEstimate: break
-            }
+            open(initialWidgetEntry)
         }
         .onChange(of: ready) { _ in openWidgetGoalEstimate() }
-        .onChange(of: phase) { phase in if phase == .active { updateCivilDate() } }
+        .onChange(of: phase) { phase in
+            guard phase == .active else { return }
+            updateCivilDate()
+            // 离开期间可能在网页、另一台设备或 Agent 里记了饮食。
+            reloadRevision &+= 1
+        }
+        .onChange(of: widgetRequest) { _ in openWidgetRequest() }
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in updateCivilDate() }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in updateCivilDate() }
         .onReceive(NotificationCenter.default.publisher(for: .spotterNativeNutritionUpdated)) { _ in
@@ -950,7 +970,7 @@ struct NativeNutritionDetail: View {
         .fullScreenCover(item: $photoCapture) { request in
             NativeNutritionPhotoCapture(api: api, owner: owner, nutritionDate: request.day, initialMeal: request.meal.rawValue)
         }
-        .sheet(isPresented: $showDate) {
+        .sheet(isPresented: $showDate, onDismiss: finishDestination) {
             SpotterWeekCalendarSheet(selection: $date, title: "选择饮食日期", bounds: dateBounds)
         }
         .onChange(of: day) { _ in
@@ -962,19 +982,61 @@ struct NativeNutritionDetail: View {
         }
         .confirmationDialog("删除这条记录？", isPresented: Binding(get: { deleteCandidate != nil }, set: { visible in
             if !visible { deleteCandidate = nil }
-        }), presenting: deleteCandidate) { row in
+        }), titleVisibility: .visible, presenting: deleteCandidate) { row in
             Button("删除", role: .destructive) { Task { await remove(row) } }
+        } message: { row in
+            if let entry = row.entry {
+                let name = entry.name ?? (entry.type == "water" ? "饮水" : entry.type == "weight" ? "体重" : "餐食")
+                Text(name + " · " + recordDetail(entry) + "。删除后不能恢复。")
+            }
         }
     }
 
+    private func open(_ entry: NativeNutritionWidgetEntry) {
+        switch entry {
+        case .frequentMeals: destination = .favorites(date)
+        case .water: openRecord(.entry(.water, nil, nil, 250, day: day))
+        case .photo: openPhotoCapture()
+        case .recordMeal:
+            closesAfterGuidedMeal = canRecord && guide?.step.presentation == .mealEditor
+            openRecord(.logger(day: day))
+        case .goalEstimate:
+            awaitsGoalEstimate = true
+            openWidgetGoalEstimate()
+        }
+    }
+
+    /// 页面已经打开时再点小组件。正在填写的表单保留，不切换。设置、统计和选日期没有要保留的内容，先收起再打开。
+    private func openWidgetRequest() {
+        guard let request = widgetRequest else { return }
+        widgetRequest = nil
+        guard queuedDestination == nil, queuedWidgetEntry == nil, photoCapture == nil, deleteCandidate == nil else { return }
+        switch destination {
+        case .none where !showDate:
+            break
+        case .none, .settings?, .stats?:
+            queuedWidgetEntry = request.entry
+            showDate = false
+            destination = nil
+            if day != spotterDay() { date = .now }
+            return
+        default:
+            return
+        }
+        if day != spotterDay() { date = .now }
+        if let entry = request.entry { open(entry) }
+    }
+
     private func openWidgetGoalEstimate() {
-        guard initialWidgetEntry == .goalEstimate, ready, !didOpenWidgetEntry else { return }
-        didOpenWidgetEntry = true
+        guard awaitsGoalEstimate, ready else { return }
+        awaitsGoalEstimate = false
+        // 等读取的时候已经打开了别的表单：保留那张表单。
+        guard destination == nil, queuedDestination == nil, photoCapture == nil, !showDate, deleteCandidate == nil else { return }
         destination = .goalEstimate
     }
 
     private var nutritionScroll: some View {
-        let current = ready ? payload : nutritionWeek.payload(containing: date)
+        let current = hasRecords ? payload : nutritionWeek.payload(containing: date)
         let workoutIDs = logs.map { Set($0.lazy.filter { $0.owner == owner && $0.day == day }.map(\.id)) }
         return ScrollView {
             VStack(alignment: .leading, spacing: 14) {
@@ -990,20 +1052,21 @@ struct NativeNutritionDetail: View {
                 }
                 if let loadError {
                     Button { Task { await refreshSelection() } } label: {
-                        Label(loadError, systemImage: "arrow.clockwise")
+                        Label(hasRecords ? "更新失败，显示上次数据。" + loadError : loadError, systemImage: "arrow.clockwise")
                             .font(.footnote).multilineTextAlignment(.leading)
+                            .frame(minHeight: 44).contentShape(Rectangle())
                     }
                     .buttonStyle(.spotterPress)
                     .transition(.opacity)
                 }
-                if let mutationError { Text(mutationError).font(.footnote).foregroundStyle(.red).transition(.opacity) }
-                if ready {
+                if let mutationError { Text(mutationError).font(.footnote).foregroundStyle(SpotterPalette.danger).transition(.opacity) }
+                if hasRecords {
                     records.transition(.opacity)
                 } else if loadError == nil {
                     ProgressView().frame(maxWidth: .infinity, minHeight: 140).transition(.opacity)
                 }
             }
-            .animation(motion, value: ready)
+            .animation(motion, value: hasRecords)
             .animation(motion, value: loadError != nil)
             .animation(motion, value: mutationError != nil)
             .animation(motion, value: quickMeal?.id)
@@ -1044,7 +1107,7 @@ struct NativeNutritionDetail: View {
             guard bounds.contains(date) else {
                 return SpotterWeekDateStrip.Day(date: date, accessibilityStatus: "不可选", isEnabled: false)
             }
-            return nutritionWeek.ringDay(date, logs: logs, dailyPayload: spotterDay(date) == day && ready ? payload : nil)
+            return nutritionWeek.ringDay(date, logs: logs, dailyPayload: spotterDay(date) == day && hasRecords ? payload : nil)
         }
         return SpotterWeekDateStrip(days: days, selection: date, ringPalette: .nutrition) { selected in
             if spotterDay(selected) != day { date = selected }
@@ -1069,7 +1132,7 @@ struct NativeNutritionDetail: View {
         return LazyVStack(alignment: .leading, spacing: 16) {
             if dailyRows.isEmpty {
                 VStack(spacing: 8) {
-                    Image("NutritionLunch").renderingMode(.template)
+                    Image("NutritionLunch").renderingMode(.template).accessibilityHidden(true)
                     Text("这一天还没有记录").font(.subheadline)
                 }
                 .foregroundStyle(SpotterPalette.muted)
@@ -1100,6 +1163,7 @@ struct NativeNutritionDetail: View {
                     .frame(width: 19, height: 19).frame(width: 40, height: 40)
                     .foregroundStyle(SpotterPalette.accent)
                     .background(SpotterPalette.wash, in: RoundedRectangle(cornerRadius: 12))
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(name).font(.subheadline.weight(.bold)).fixedSize(horizontal: false, vertical: true)
                     Text(recordDetail(entry)).font(.subheadline).foregroundStyle(SpotterPalette.muted)
@@ -1150,12 +1214,14 @@ struct NativeNutritionDetail: View {
 
     private func openRecord(_ item: NutritionDestination, allowsExisting: Bool = false) {
         guard canRecord || allowsExisting else { return }
+        awaitsGoalEstimate = false
         quickMeal = nil
         destination = item
     }
 
     private func openPhotoCapture() {
         guard canRecord else { return }
+        awaitsGoalEstimate = false
         quickMeal = nil
         photoCapture = NutritionPhotoRequest(day: day)
     }
@@ -1169,6 +1235,12 @@ struct NativeNutritionDetail: View {
         }
         .buttonStyle(.spotterPress)
         .accessibilityLabel(label)
+    }
+
+    private var goalEstimator: some View {
+        NativeNutritionGoalEstimator(api: api, owner: owner, savedTargets: payload.rows.first { $0.kind == "targets" },
+                                     nutritionPlan: payload.rows.first { $0.kind == "nutrition-plan" },
+                                     logs: logs ?? [], plannedWorkouts: plannedWorkouts, onBodyProfileSaved: onBodyProfileSaved)
     }
 
     @ViewBuilder private func destinationView(_ item: NutritionDestination) -> some View {
@@ -1203,12 +1275,9 @@ struct NativeNutritionDetail: View {
                 }
             }
         case .goals, .goalEstimate:
-            NativeNutritionGoalEstimator(api: api, owner: owner, savedTargets: payload.rows.first { $0.kind == "targets" },
-                                         logs: logs ?? [], plannedWorkouts: plannedWorkouts, onBodyProfileSaved: onBodyProfileSaved)
+            goalEstimator
         case .cycle:
-            NativeNutritionCarbCycleSettings(api: api, owner: owner, date: date, payload: payload) {
-                openAfterDismiss(.goals)
-            }
+            NativeNutritionCarbCycleSettings(api: api, owner: owner, date: date, payload: payload) { AnyView(goalEstimator) }
         case .energy:
             NativeNutritionExerciseEnergy(api: api, owner: owner, day: day, payload: payload, logs: logs ?? [])
         case .voice(let day):
@@ -1256,6 +1325,11 @@ struct NativeNutritionDetail: View {
             dismiss()
             return
         }
+        if let entry = queuedWidgetEntry {
+            queuedWidgetEntry = nil
+            open(entry)
+            return
+        }
         guard let next = queuedDestination else { return }
         queuedDestination = nil
         destination = next
@@ -1272,8 +1346,10 @@ struct NativeNutritionDetail: View {
         let now = Date.now
         let today = spotterDay(now)
         guard today != observedToday else { return }
+        let followsToday = day == observedToday
         observedToday = today
-        date = now
+        // 手动选中的其他日期保留。
+        if followsToday { date = now }
     }
 
     private func refreshSelection() async {
@@ -1305,10 +1381,25 @@ struct NativeNutritionDetail: View {
             var request: [String: Any] = ["action": "remove", "kind": "nutrition", "id": id, "expectedOwner": owner]
             if let revision = row.updated { request["revision"] = revision }
             try await api.spotterSend("/api/library", body: request)
+            if row.entry?.type == "weight" {
+                // 和「身体数据」里删除一样记下来，自动同步不会把它从 Apple 健康再加回来。
+                let preferences = NativeHealthPreferences(origin: api.origin, owner: owner)
+                preferences.sentBodySamples = NativeHealthSentSamples.merged(preferences.sentBodySamples, adding: [id])
+            }
             if quickMeal?.rows.contains(where: { $0.id == id }) == true { quickMeal = nil }
             NotificationCenter.default.post(name: .spotterNativeNutritionUpdated, object: nil)
-        } catch { mutationError = error.localizedDescription }
+        } catch {
+            mutationError = error.localizedDescription
+            reloadDiaryIfChanged(error)
+        }
     }
+}
+
+/// 记录在别处改过时重新读取日记，关闭后看到的就是最新内容，再删或再改也能成功。
+@MainActor
+private func reloadDiaryIfChanged(_ error: Error) {
+    guard (error as? NativeAPIError)?.statusCode == 409 else { return }
+    NotificationCenter.default.post(name: .spotterNativeNutritionUpdated, object: nil)
 }
 
 private struct NativeMealCopyItem: Identifiable {
@@ -1571,28 +1662,6 @@ enum NativeWidgetMealAction {
                 Text("快速记餐会记入 \(spotterDay(date))。常用组合保存在这台 iPhone，新的饮食记录会自动同步。")
             }
             Section {
-                if presets.isEmpty { Text("新建常用餐后就可以添加到桌面。").foregroundStyle(.secondary) }
-                ForEach(presets) { preset in
-                    let pinned = widgetMealIDs.contains(preset.id)
-                    Toggle(preset.name, isOn: Binding(
-                        get: { widgetMealIDs.contains(preset.id) },
-                        set: { selected in
-                            if selected && widgetMealIDs.count < 3 {
-                                widgetMealIDs.append(preset.id)
-                            } else if !selected {
-                                widgetMealIDs.removeAll { $0 == preset.id }
-                            }
-                            store.saveWidgetMeals(widgetMealIDs)
-                        }
-                    ))
-                    .disabled(!pinned && widgetMealIDs.count >= 3)
-                }
-            } header: {
-                Text("桌面快捷记餐 · \(widgetMealIDs.count)/3")
-            } footer: {
-                Text("最多选三款。从今日饮食小组件点一下，就按默认餐次记一份。")
-            }
-            Section {
                 if presets.isEmpty { Text("还没有常用餐").foregroundStyle(.secondary) }
                 ForEach(presets) { preset in
                     VStack(alignment: .leading, spacing: 7) {
@@ -1634,7 +1703,7 @@ enum NativeWidgetMealAction {
                     Text("向左滑动一份常用餐可打开删除操作。")
                 }
             }
-            if let error { Section { Text(error).font(.footnote).foregroundStyle(.red) } }
+            if let error { Section { Text(error).font(.footnote).foregroundStyle(SpotterPalette.danger) } }
         }
         .task {
             do {
@@ -1758,7 +1827,7 @@ enum NativeWidgetMealAction {
                         dismiss()
                     } catch { self.error = "暂时无法保存这份组合。" }
                 }.disabled(loading || selected.isEmpty || !(1...100).contains(title.utf16.count))
-                if let error { Text(error).font(.footnote).foregroundStyle(.red) }
+                if let error { Text(error).font(.footnote).foregroundStyle(SpotterPalette.danger) }
             }
         }
         .buttonStyle(.spotterPress)
@@ -1835,7 +1904,7 @@ enum NativeWidgetMealAction {
                 Button(busy ? "正在记录…" : (submitted ? "重试记餐" : "记入饮食")) {
                     if let servings { Task { await log(servings) } }
                 }.disabled(!allowed || busy)
-                if let error { Text(error).font(.footnote).foregroundStyle(.red) }
+                if let error { Text(error).font(.footnote).foregroundStyle(SpotterPalette.danger) }
             }
         }
         .buttonStyle(.spotterPress)
@@ -1945,7 +2014,7 @@ private struct NativeNutritionCopy: View {
                     Label(receiptText(receipt), systemImage: "checkmark.circle.fill")
                         .font(.footnote).foregroundStyle(accent.tint)
                 }
-                if let copyError { Text(copyError).font(.footnote).foregroundStyle(.red) }
+                if let copyError { Text(copyError).font(.footnote).foregroundStyle(SpotterPalette.danger) }
             }
         }
         .presentationDetents([.large])
@@ -1960,7 +2029,7 @@ private struct NativeNutritionCopy: View {
             if from == destination {
                 Text("请选择另一天的餐食。")
             } else if let loadError {
-                Text(loadError).font(.footnote).foregroundStyle(.red)
+                Text(loadError).font(.footnote).foregroundStyle(SpotterPalette.danger)
                 Button("重试读取") { Task { await load(from) } }
             } else if loadedDay != from {
                 ProgressView("正在读取餐食")
@@ -2067,9 +2136,13 @@ private struct NativeNutritionEditor: View {
     private let proteinProductId: String?
     private let recent: [NativeRecentServing]
     private let onQuickSave: ((NativeQuickMealReceipt) -> Void)?
+    /// 打开时的份量和营养。改重量时按它换算，不从中间输入值累积误差。
+    private let portionBasis: (grams: Double, facts: NativeNutritionFood.Facts)?
 
     @Environment(\.dismiss) private var dismiss
     @State private var shortcut: NutritionShortcut
+    /// 由打开时的值或换算填入的营养。与当前输入不同说明本人改过，不再换算。
+    @State private var filledNutrition: [String] = []
     @State private var id = UUID().uuidString.lowercased()
     @State private var name = ""
     @State private var calories = ""
@@ -2081,6 +2154,15 @@ private struct NativeNutritionEditor: View {
     @State private var busy = false
     @State private var error: String?
     @State private var quickItem: NativeRecentServing?
+    /// 打开时的内容。改过以后不能下拉关闭，用左上角「取消」离开。
+    @State private var opened: [String]?
+
+    private var fields: [String] { [shortcut.rawValue, name, quantity, calories, protein, carbs, fat] }
+    private var hasInput: Bool {
+        guard shortcut.isMeal else { return false }
+        if !isEditing, !name.isEmpty { return true }
+        return opened.map { $0 != fields } ?? false
+    }
 
     private static let waterPresets = [150, 250, 500, 750]
 
@@ -2106,6 +2188,10 @@ private struct NativeNutritionEditor: View {
             _carbs = State(initialValue: nutritionInput(entry.carbs ?? 0))
             _fat = State(initialValue: nutritionInput(entry.fat ?? 0))
             _quantity = State(initialValue: (shortcut == .water ? entry.ml : entry.grams).map(nutritionInput) ?? "")
+            let facts = NativeNutritionFood.Facts(calories: entry.calories ?? 0, protein: entry.protein ?? 0,
+                                                  carbs: entry.carbs ?? 0, fat: entry.fat ?? 0)
+            portionBasis = entry.grams.flatMap { $0 > 0 ? (grams: $0, facts: facts) : nil }
+            _filledNutrition = State(initialValue: [facts.calories, facts.protein, facts.carbs, facts.fat].map(nutritionInput))
         } else if let food {
             let grams = grams ?? 100
             let facts = food.facts.scaled(grams)
@@ -2115,8 +2201,11 @@ private struct NativeNutritionEditor: View {
             _carbs = State(initialValue: nutritionInput(facts.carbs))
             _fat = State(initialValue: nutritionInput(facts.fat))
             _quantity = State(initialValue: nutritionInput(grams))
-        } else if shortcut == .water, let grams {
-            _quantity = State(initialValue: nutritionInput(grams))
+            portionBasis = (grams: grams, facts: facts)
+            _filledNutrition = State(initialValue: [facts.calories, facts.protein, facts.carbs, facts.fat].map(nutritionInput))
+        } else {
+            portionBasis = nil
+            if shortcut == .water, let grams { _quantity = State(initialValue: nutritionInput(grams)) }
         }
     }
 
@@ -2133,7 +2222,7 @@ private struct NativeNutritionEditor: View {
                         }
                         if !recent.isEmpty { recentFoods(recent) }
                         field("食物名称", value: $name, numeric: false)
-                        field("重量（g，选填）", value: $quantity)
+                        field("重量（g，选填）", value: Binding(get: { quantity }, set: setPortion))
                         field("蛋白质（g）", value: $protein)
                         field("碳水（g）", value: $carbs)
                         field("脂肪（g）", value: $fat)
@@ -2152,7 +2241,7 @@ private struct NativeNutritionEditor: View {
                             .accessibilityLabel("单位")
                         field(imperialWeight ? "体重（lb）" : "体重（kg）", value: $quantity)
                     }
-                    if let error { Text(error).font(.footnote).foregroundStyle(.red).transition(.opacity) }
+                    if let error { Text(error).font(.footnote).foregroundStyle(SpotterPalette.danger).transition(.opacity) }
                     Button {
                         if shortcut == .water { waterQuantityFocused = false }
                         Task { await save() }
@@ -2181,7 +2270,8 @@ private struct NativeNutritionEditor: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { NutritionDismissButton(label: "取消") { dismiss() }.disabled(busy) } }
         }
-        .interactiveDismissDisabled(busy)
+        .onAppear { if opened == nil { opened = fields } }
+        .interactiveDismissDisabled(busy || hasInput)
         .presentationDetents(shortcut.isMeal ? [.large] : [.medium, .large])
         .presentationDragIndicator(.visible)
     }
@@ -2251,6 +2341,23 @@ private struct NativeNutritionEditor: View {
         }
     }
 
+    /// 改重量时同比换算营养，清空重量时回到打开时的数值。本人改过任一项营养后保留手填值。
+    private func setPortion(_ text: String) {
+        quantity = text
+        guard let portionBasis, [calories, protein, carbs, fat] == filledNutrition else { return }
+        let values: [String]
+        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let facts = portionBasis.facts
+            values = [facts.calories, facts.protein, facts.carbs, facts.fat].map(nutritionInput)
+        } else {
+            guard let grams = nutritionValue(text), (0.1...3_000).contains(grams) else { return }
+            let facts = portionBasis.facts.scaled(grams * 100 / portionBasis.grams)
+            values = [facts.calories, facts.protein, facts.carbs, facts.fat].map { nutritionInput(($0 * 100).rounded() / 100) }
+        }
+        calories = values[0]; protein = values[1]; carbs = values[2]; fat = values[3]
+        filledNutrition = values
+    }
+
     private var editorTitle: String {
         if isEditing { return "编辑食物" }
         return shortcut.isMeal ? "记\(shortcut.rawValue)" : shortcut.rawValue
@@ -2308,15 +2415,20 @@ private struct NativeNutritionEditor: View {
         mealMacros.map { nutritionCalories(protein: $0.protein, carbs: $0.carbs, fat: $0.fat) }
     }
 
+    private func fail(_ message: String) {
+        error = message
+        spotterAnnounce(message)
+    }
+
     private func save() async {
-        guard let entry = entryPayload else { error = "请检查名称、数值和单位。"; return }
-        guard quickItem == nil else { error = "请先重试上方所选的最近食物，或关闭后重新打开。"; return }
+        guard let entry = entryPayload else { fail("请检查名称、数值和单位。"); return }
+        guard quickItem == nil else { fail("请先重试上方所选的最近食物，或关闭后重新打开。"); return }
         await save(entry)
     }
 
     private func save(_ entry: [String: Any], quickName: String? = nil) async {
         guard !busy else { return }
-        guard isEditing || date <= spotterDay() else { error = "未来日期不能记录饮食。"; return }
+        guard isEditing || date <= spotterDay() else { fail("未来日期不能记录饮食。"); return }
         busy = true
         error = nil
         defer { busy = false }
@@ -2332,14 +2444,17 @@ private struct NativeNutritionEditor: View {
             }
             NotificationCenter.default.post(name: .spotterNativeNutritionUpdated, object: nil)
             dismiss()
-        } catch { self.error = error.localizedDescription }
+        } catch {
+            fail(error.localizedDescription)
+            reloadDiaryIfChanged(error)
+        }
     }
 
     private var entryPayload: [String: Any]? {
         if shortcut.isMeal {
             let food = name.trimmingCharacters(in: .whitespacesAndNewlines)
             let energy = calories.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? estimatedCalories : number(calories)
-            guard (1...100).contains(food.count), let energy, (0...30_000).contains(energy), let macros = mealMacros else { return nil }
+            guard (1...100).contains(food.utf16.count), let energy, (0...30_000).contains(energy), let macros = mealMacros else { return nil }
             var entry: [String: Any] = ["type": "meal", "meal": shortcut.rawValue, "name": food,
                                         "calories": energy, "protein": macros.protein, "carbs": macros.carbs, "fat": macros.fat]
             if !quantity.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -2491,7 +2606,7 @@ private struct NativeNutritionExerciseEnergy: View {
     var body: some View {
         NativeNutritionSheet(title: "计入运动消耗", busy: busy) {
             energyContent
-            if let error { Text(error).font(.footnote).foregroundStyle(.red).transition(.opacity) }
+            if let error { Text(error).font(.footnote).foregroundStyle(SpotterPalette.danger).transition(.opacity) }
             Button(busy ? "保存中…" : "保存") { Task { await save() } }
                 .foregroundStyle(SpotterPalette.accent)
                 .disabled(busy || logs.isEmpty)
@@ -2571,12 +2686,14 @@ private struct NativeNutritionProtein: View {
                     if let current { serving(current).id(current.id).transition(.opacity) }
                 } else if error == nil {
                     Text("仓库暂时没有营养资料完整的配方。").foregroundStyle(.secondary)
-                    NavigationLink { NativeProteinView(api: api, owner: owner) } label: { Text("打开蛋白粉仓库") }
+                    NavigationLink {
+                        NativeProteinView(api: api, owner: owner).onDisappear { Task { await load() } }
+                    } label: { Text("打开蛋白粉仓库") }
                     Button("刷新仓库") { Task { await load() } }.foregroundStyle(SpotterPalette.accent)
                 }
             }
             if let error {
-                Text(error).font(.footnote).foregroundStyle(.red)
+                Text(error).font(.footnote).foregroundStyle(SpotterPalette.danger)
                 if products.isEmpty { Button("重试") { Task { await load() } }.foregroundStyle(SpotterPalette.accent) }
             }
             if alreadyLogged {
@@ -2736,8 +2853,15 @@ private struct NativeNutritionStats: View {
         }
         .frame(height: 175)
         .animation(reduceMotion || systemReduceMotion ? nil : .easeInOut(duration: 0.24), value: metric)
-        let average = points.isEmpty ? 0 : points.reduce(0) { $0 + metric[$1.total] } / Double(points.count)
-        Text("每日平均 \(nutritionNumber(average)) \(metric.unit)").font(.footnote).foregroundStyle(.secondary)
+        Text(averageText(points)).font(.footnote).foregroundStyle(.secondary)
+    }
+
+    /// 没记录的日子按缺失处理，不当作 0 计入平均。
+    private func averageText(_ points: [Point]) -> String {
+        let recorded = points.map { metric[$0.total] }.filter { $0 > 0 }
+        guard !recorded.isEmpty else { return "这段时间还没有\(metric.title)记录" }
+        let average = recorded.reduce(0, +) / Double(recorded.count)
+        return "有记录的 \(recorded.count) 天平均 \(nutritionNumber(average)) \(metric.unit)"
     }
 
     private func load(_ request: String) async {
@@ -2820,19 +2944,6 @@ struct NativeNutritionFood: Identifiable, Equatable, Sendable {
         self.init(id: "fdc-\(code)", name: name, aliases: aliases, facts: Facts(calories: calories, protein: protein, carbs: carbs, fat: fat))
     }
 
-    private static func normalize(_ name: String) -> String {
-        name.folding(options: [.widthInsensitive, .diacriticInsensitive, .caseInsensitive], locale: .current)
-            .filter { $0.isLetter || $0.isNumber }
-    }
-
-    func matches(_ text: String) -> Bool {
-        let needle = Self.normalize(text)
-        guard !needle.isEmpty else { return true }
-        return ([name] + aliases).contains { candidate in
-            let key = Self.normalize(candidate)
-            return !key.isEmpty && (key.contains(needle) || needle.contains(key))
-        }
-    }
 }
 
 @MainActor
@@ -2858,9 +2969,42 @@ private struct NativeNutritionVoice: View {
         }
     }
 
-    private var suggestions: [NativeNutritionFood] {
-        guard !voice.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
-        return Array((personal + NativeNutritionFood.builtIn).filter { $0.matches(voice.text) }.prefix(15))
+    @State private var suggestions: [NativeNutritionFood] = []
+    @State private var searchedText = ""
+
+    /// 每说一个字都会变，停一下再找，也不占用界面。
+    private func search(_ text: String) async {
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            suggestions = []
+            searchedText = text
+            return
+        }
+        do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
+        let foods = personal
+        let work = Task.detached(priority: .userInitiated) { () -> [NativeNutritionFood] in
+            // 「三文鱼60克」先去掉重量再找，和添加饮食页一样。
+            let query = nativeFoodQuery(text.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))).name
+            let found = NativeFoodSearchIndex.matching(foods, text: query, includeCatalog: true)
+            guard !Task.isCancelled else { return [] }
+            // 「一个梨」这类一个字的食物名：先去掉已经找到的名称，剩下的话里还有才补在后面。
+            var rest = NativeNutritionFood.searchKey(text)
+            let names = found.flatMap { [$0.name] + $0.aliases }.map { NativeNutritionFood.searchKey($0) }
+            for name in names.filter({ $0.count > 1 }).sorted(by: { $0.count > $1.count }) {
+                rest = rest.replacingOccurrences(of: name, with: " ")
+            }
+            let listed = Set(found.map(\.id))
+            let short = (foods + NativeNutritionFood.builtIn).filter { food in
+                !listed.contains(food.id) && ([food.name] + food.aliases).contains { label in
+                    let key = NativeNutritionFood.searchKey(label)
+                    return key.count == 1 && rest.contains(key)
+                }
+            }
+            return Array(found.prefix(short.isEmpty ? 15 : 10)) + short
+        }
+        let found = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
+        guard !Task.isCancelled else { return }
+        suggestions = Array(found.prefix(15))
+        searchedText = text
     }
 
     var body: some View {
@@ -2872,6 +3016,7 @@ private struct NativeNutritionVoice: View {
             voiceInput
             foodList
         }
+        .task(id: voice.text) { await search(voice.text) }
         .onDisappear { voice.stop() }
     }
 
@@ -2883,7 +3028,7 @@ private struct NativeNutritionVoice: View {
                 else { Task { await voice.start() } }
             } label: {
                 Label(voice.recording ? "结束录音" : "开始录音", systemImage: voice.recording ? "stop.circle.fill" : "mic")
-                    .foregroundStyle(voice.recording ? .red : SpotterPalette.accent)
+                    .foregroundStyle(voice.recording ? SpotterPalette.danger : SpotterPalette.accent)
                     .contentTransition(.opacity)
             }
             .disabled(voice.starting)
@@ -2910,7 +3055,7 @@ private struct NativeNutritionVoice: View {
                     .contentShape(Rectangle())
                 }
             }
-            if !voice.text.isEmpty, suggestions.isEmpty {
+            if !voice.text.isEmpty, searchedText == voice.text, suggestions.isEmpty {
                 Text("没有找到匹配的食物，试试食物简称。")
                     .font(.footnote).foregroundStyle(.secondary)
             }
@@ -2918,8 +3063,11 @@ private struct NativeNutritionVoice: View {
     }
 
     private var spokenGrams: Double? {
-        guard let range = voice.text.range(of: #"[0-9]+(?:\.[0-9]+)?\s*(?:克|g)"#, options: .regularExpression),
-              let number = nutritionValue(String(voice.text[range].dropLast())), (0.1...3000).contains(number) else { return nil }
+        let amounts = voice.text.precomposedStringWithCompatibilityMapping
+            .matches(of: #/([0-9]+(?:\.[0-9]+)?)\s*(公克|克|毫升|(?i:grams?|g|ml)(?!\p{Script=Latin}))/#)
+        // 说了几个份量时分不清属于哪种食物，留给本人填。
+        guard amounts.count == 1, let amount = amounts.first, !["毫升", "ml"].contains(amount.output.2.lowercased()),
+              let number = Double(amount.output.1), (0.1...3_000).contains(number) else { return nil }
         return number
     }
 }

@@ -20,6 +20,8 @@ struct NativeProgramsView: View {
     @State private var message: String?
     @State private var issue: String?
     @State private var templateIssue: String?
+    /// 已经发出、还没收到结果的编排偏好。
+    @State private var sentRules: NativeProgramRules?
 
     private var service: NativeProgramService { .init(api: api, owner: owner) }
 
@@ -28,7 +30,7 @@ struct NativeProgramsView: View {
             LazyVStack(alignment: .leading, spacing: 14) {
                 Text("训练周期").font(.largeTitle.weight(.heavy)).accessibilityAddTraits(.isHeader)
                 actions
-                if let issue { Text(issue).font(.footnote).foregroundStyle(.red) }
+                if let issue { Text(issue).font(.footnote).foregroundStyle(SpotterPalette.danger) }
                 if let message { Label(message, systemImage: "checkmark.circle").font(.footnote).foregroundStyle(accent.tint) }
                 if busy { ProgressView("正在读取训练周期…").frame(maxWidth: .infinity) }
                 if hasLoaded, records.isEmpty {
@@ -54,7 +56,7 @@ struct NativeProgramsView: View {
                     NativeProgramImport(save: create)
                 case .rules:
                     NativeProgramRulesEditor(value: rules.rules) { next in
-                        rules = try await service.saveRules(next, revision: rules.revision)
+                        try await storeRules(next)
                         message = "编排偏好已保存。"
                     }
                 case .edit(let record):
@@ -125,6 +127,25 @@ struct NativeProgramsView: View {
         } catch {
             templateIssue = "暂时无法读取个人模板。你可以填写自定义训练。"
         }
+    }
+
+    private func storeRules(_ next: NativeProgramRules) async throws {
+        let sent = sentRules
+        sentRules = next
+        do {
+            rules = try await service.saveRules(next, revision: rules.revision)
+        } catch let error as NativeAPIError where error.statusCode == 409 {
+            // 上次可能已经存上，只是没收到结果。也可能在别处改过。
+            let latest = try await service.load().rules
+            rules = latest
+            if latest.rules != next {
+                guard latest.rules == sent else {
+                    throw NativePlanImport.Problem("编排偏好已在别处更新。再点「保存偏好」会以这里填写的内容为准。")
+                }
+                rules = try await service.saveRules(next, revision: latest.revision)
+            }
+        }
+        sentRules = nil
     }
 
     private func create(_ program: NativeTrainingProgram) async throws {
@@ -209,7 +230,16 @@ private struct NativeProgramService {
         }.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
     }
 
+    /// 新周期的编号由 App 生成。云端已有同一编号，说明上次其实存上了，只是没收到结果，这次按修改保存。
     func save(_ draft: NativeTrainingProgram, revision: String?) async throws -> NativeProgramRecord {
+        do { return try await write(draft, revision: revision) }
+        catch let error as NativeAPIError where error.statusCode == 409 && revision == nil {
+            guard let mine = try await load().programs.first(where: { $0.id == draft.id }) else { throw error }
+            return try await write(draft, revision: mine.revision)
+        }
+    }
+
+    private func write(_ draft: NativeTrainingProgram, revision: String?) async throws -> NativeProgramRecord {
         try draft.validate()
         let response: Saved = try await send("save", object: ["program": try payload(draft), "revision": revision.map(NativeJSON.string) ?? .null])
         guard response.program.id == draft.id else { throw NativeAPIError.invalidResponse }
@@ -287,6 +317,8 @@ private struct NativeTrainingProgramEditor: View {
     @State private var message: String?
     @State private var document: NativeProgramDocument?
     @State private var exporting = false
+    /// 云端的周期已在别处改过，这里的修改存不进去。
+    @State private var outdated = false
 
     init(draft: NativeTrainingProgram, record: NativeProgramRecord? = nil, rules: NativeProgramRules, store: NativeWorkoutStore?,
          templates: [NativeProgramTemplate], service: NativeProgramService, closeTitle: String = "全部周期",
@@ -315,8 +347,6 @@ private struct NativeTrainingProgramEditor: View {
                 summary
                 weekPicker
                 weekContent
-                if let issue { Text(issue).font(.footnote).foregroundStyle(.red) }
-                if let message { Label(message, systemImage: "checkmark.circle").font(.footnote).foregroundStyle(accent.tint) }
             }.padding(14)
         }
         .background(SpotterPalette.background.ignoresSafeArea()).foregroundStyle(SpotterPalette.ink)
@@ -330,7 +360,13 @@ private struct NativeTrainingProgramEditor: View {
         .alert("\(confirm?.title ?? "确认操作")", isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } }), presenting: confirm) { action in
             Button(action.action, role: .destructive) { perform(action) }
             Button("取消", role: .cancel) { confirm = nil }
-        } message: { action in Text(action.message) }
+        } message: { action in
+            if case .leave = action, record == nil {
+                Text("这个周期还没有保存过，返回后这次的修改会丢失。")
+            } else {
+                Text(action.message)
+            }
+        }
         .fileExporter(isPresented: $exporting, document: document, contentType: .json, defaultFilename: "spotter-program-\(draft.id)") { result in
             switch result {
             case .success: message = "周期及编排偏好已导出。"; issue = nil
@@ -354,6 +390,19 @@ private struct NativeTrainingProgramEditor: View {
             }
 
             if busy { ProgressView().accessibilityLabel("正在处理周期") }
+            // 放在保存按钮下面，一周训练多时也看得到。
+            if let issue { Text(issue).font(.footnote).foregroundStyle(SpotterPalette.danger) }
+            if let message { Label(message, systemImage: "checkmark.circle").font(.footnote).foregroundStyle(accent.tint) }
+            if outdated {
+                Text("云端的周期已在别处改过。").font(.footnote).foregroundStyle(SpotterPalette.muted)
+                if dirty {
+                    Button("把我的修改另存为新周期") { Task { await act { try await saveAsNew() } } }
+                        .buttonStyle(.spotterControl).disabled(busy)
+                }
+                Button("打开最新版本") {
+                    if dirty { confirm = .reload } else { Task { await act { try await reload() } } }
+                }.buttonStyle(.spotterControl).disabled(busy)
+            }
         }.frame(maxWidth: .infinity, alignment: .leading).padding(14).spotterCard()
     }
 
@@ -416,7 +465,7 @@ private struct NativeTrainingProgramEditor: View {
             Text(["\(plan.exercises.count) 个动作", session.plan["minutes"].number > 0 ? "\(Int(session.plan["minutes"].number)) 分钟" : nil,
                   plan.video.isEmpty ? nil : "包含跟练视频", "仅自己可见"].compactMap { $0 }.joined(separator: " · "))
                 .font(.caption2).foregroundStyle(SpotterPalette.muted)
-            Button("编辑这一节") { sheet = .session(session) }.buttonStyle(.spotterPress)
+            Button("编辑这一节") { sheet = .session(session) }.buttonStyle(.spotterTextPress)
                 .font(.footnote.weight(.semibold)).foregroundStyle(accent.tint)
         }.frame(maxWidth: .infinity, alignment: .leading).padding(12)
             .background(SpotterPalette.wash.opacity(0.45), in: RoundedRectangle(cornerRadius: 12))
@@ -511,8 +560,21 @@ private struct NativeTrainingProgramEditor: View {
         }
         self.record = newest
         change(newest.program)
+        outdated = false
         didSave(newest)
         message = "已读取云端版本。"
+    }
+
+    private func saveAsNew() async throws {
+        let original = record?.id
+        let saved = try await service.save(try draft.copied(), revision: nil)
+        record = saved
+        change(saved.program)
+        outdated = false
+        // 列表里的原周期还是旧版本，读一次最新的。
+        if let newest = try? await service.load().programs.first(where: { $0.id == original }) { didSave(newest) }
+        didSave(saved)
+        message = "已另存为新的周期草稿，原来的周期没有改动。"
     }
 
     private func exportDraft() {
@@ -551,7 +613,10 @@ private struct NativeTrainingProgramEditor: View {
         message = nil
         defer { busy = false }
         do { try await action() }
-        catch { issue = error.localizedDescription }
+        catch {
+            if record != nil, (error as? NativeAPIError)?.statusCode == 409 { outdated = true }
+            issue = error.localizedDescription
+        }
     }
 
     private enum Sheet: Identifiable {
@@ -631,7 +696,7 @@ private struct NativeProgramMetadataFields: View {
 
     var body: some View {
         Section("周期安排") {
-            TextField("周期名称", text: $draft.title).onChange(of: draft.title) { draft.title = String($0.prefix(100)) }
+            TextField("周期名称", text: $draft.title).onChange(of: draft.title) { draft.title = $0.limited(toUTF16: 100) }
             DatePicker("第一周开始日期", selection: Binding(get: { NativeTrainingProgram.pickerDate(draft.startDate) ?? .now }, set: {
                 draft.startDate = NativeTrainingProgram.dayString($0, timeZone: .current)
             }), displayedComponents: .date)
@@ -673,20 +738,30 @@ private struct NativeProgramMetadataEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var draft: NativeTrainingProgram
     @State private var issue: String?
+    @State private var confirmingLeave = false
+    private let original: NativeTrainingProgram
+    private var changed: Bool { draft != original }
 
     init(draft: NativeTrainingProgram, save: @escaping (NativeTrainingProgram) -> Void) {
         _draft = State(initialValue: draft)
+        original = draft
         self.save = save
     }
 
     var body: some View {
         Form {
             NativeProgramMetadataFields(draft: $draft)
-            if let issue { Text(issue).font(.footnote).foregroundStyle(.red) }
+            if let issue { Text(issue).font(.footnote).foregroundStyle(SpotterPalette.danger) }
         }
+        .scrollContentBackground(.hidden).background(SpotterPalette.background)
+        .interactiveDismissDisabled(changed)
+        .confirmationDialog("放弃这次修改？", isPresented: $confirmingLeave, titleVisibility: .visible) {
+            Button("放弃更改", role: .destructive) { dismiss() }
+            Button("继续编辑", role: .cancel) {}
+        } message: { Text("返回后，已填的内容不会保存。") }
         .navigationTitle("周期信息与阶段").navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+            ToolbarItem(placement: .cancellationAction) { Button("取消") { if changed { confirmingLeave = true } else { dismiss() } } }
             ToolbarItem(placement: .confirmationAction) { Button("应用") { apply() }.fontWeight(.bold) }
         }
     }
@@ -712,7 +787,14 @@ private struct NativeCreateProgram: View {
     @Environment(\.dismiss) private var dismiss
     @State private var draft: NativeTrainingProgram
     @State private var days: [NativeTrainingProgram.BaseDay]
+    // 每次重建都会生成新的周期编号，所以开始时的内容也要存成状态才能比较。
+    @State private var originalDraft: NativeTrainingProgram
+    @State private var originalDays: [NativeTrainingProgram.BaseDay]
+    /// 取消勾选的训练日。再勾选时放回原来填的动作。
+    @State private var parkedDays: [Int: NativeTrainingProgram.BaseDay] = [:]
+    @State private var confirmingLeave = false
     @State private var editedDay: DayEditor?
+    @State private var replacing: Replacement?
     @State private var pending: NativeTrainingProgram?
     @State private var weeklyWeight = "0"
     @State private var weeklyReps = "0"
@@ -728,8 +810,18 @@ private struct NativeCreateProgram: View {
         self.save = save
         let start = NativeTrainingProgram.dayString(.now, timeZone: .current)
         let draft = NativeTrainingProgram(startDate: start, phases: [.init(name: "训练阶段", fromWeek: 1, toWeek: 4, color: .mint)])
+        let days: [NativeTrainingProgram.BaseDay] = [1, 3, 5].map {
+            .init(day: $0, plan: NativePlanDraft(day: draft.date(week: 1, day: $0)).plan)
+        }
         _draft = State(initialValue: draft)
-        _days = State(initialValue: [1, 3, 5].map { .init(day: $0, plan: NativePlanDraft(day: draft.date(week: 1, day: $0)).plan) })
+        _days = State(initialValue: days)
+        _originalDraft = State(initialValue: draft)
+        _originalDays = State(initialValue: days)
+    }
+
+    private var changed: Bool {
+        draft != originalDraft || days != originalDays || weeklyWeight != "0" || weeklyReps != "0"
+            || !deloadWeeks.isEmpty || deloadPercent != "80"
     }
 
     var body: some View {
@@ -737,14 +829,28 @@ private struct NativeCreateProgram: View {
             NativeProgramMetadataFields(draft: $draft, creating: true)
             weeklyDays
             progressionFields
-            if let issue { Text(issue).font(.footnote).foregroundStyle(.red) }
+            if let issue { Text(issue).font(.footnote).foregroundStyle(SpotterPalette.danger) }
             Button(busy ? "正在保存…" : "创建周期草稿") { Task { await submit() } }
                 .buttonStyle(SpotterNativeButtonStyle(primary: true)).disabled(days.isEmpty || busy)
         }
-        .disabled(busy).interactiveDismissDisabled(busy)
+        .scrollContentBackground(.hidden).background(SpotterPalette.background)
+        .disabled(busy).interactiveDismissDisabled(busy || changed)
         .scrollDismissesKeyboard(.interactively)
         .navigationTitle("新建训练周期").navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() }.disabled(busy) } }
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button("取消") { if changed { confirmingLeave = true } else { dismiss() } }.disabled(busy)
+            }
+        }
+        .confirmationDialog("放弃这个周期？", isPresented: $confirmingLeave, titleVisibility: .visible) {
+            Button("放弃", role: .destructive) { dismiss() }
+            Button("继续编辑", role: .cancel) {}
+        } message: { Text("返回后，已填的训练日和动作不会保存。") }
+        .confirmationDialog("替换这一天的内容？", isPresented: Binding(get: { replacing != nil }, set: { if !$0 { replacing = nil } }),
+                            titleVisibility: .visible, presenting: replacing) { item in
+            Button("替换", role: .destructive) { updateDay(item.day, templateID: item.templateID, plan: item.plan) }
+            Button("取消", role: .cancel) {}
+        } message: { item in Text("第 \(item.day) 天已填的训练会被替换，不能撤销。") }
         .sheet(item: $editedDay) { item in
             NavigationStack {
                 if let day = days.first(where: { $0.day == item.day }) {
@@ -784,16 +890,20 @@ private struct NativeCreateProgram: View {
                     if !templates.isEmpty {
                         SpotterMenuPicker("个人模板", selection: Binding(get: { days.first { $0.day == day.day }?.templateID ?? "" }, set: { id in
                             let plan = templates.first { $0.id == id }?.plan ?? NativePlanDraft(day: draft.date(week: 1, day: day.day)).plan
-                            updateDay(day.day, templateID: id.isEmpty ? nil : id, plan: plan)
+                            replaceDay(day.day, templateID: id.isEmpty ? nil : id, plan: plan)
                         }), options: [("", "自定义训练")] + templates.map { ($0.id, $0.title) })
                     }
-                    if !day.plan["title"].string.isEmpty { Text(day.plan["title"].string).font(.footnote).foregroundStyle(SpotterPalette.muted) }
-                    Button("编辑训练", systemImage: "pencil") { editedDay = DayEditor(day: day.day) }.buttonStyle(.spotterPress)
+                    if day.plan["exercises"].array.isEmpty, day.plan["video"].string.isEmpty {
+                        Text("还没填写训练内容").font(.footnote).foregroundStyle(SpotterPalette.danger)
+                    } else if !day.plan["title"].string.isEmpty {
+                        Text(day.plan["title"].string).font(.footnote).foregroundStyle(SpotterPalette.muted)
+                    }
+                    Button("编辑训练", systemImage: "pencil") { editedDay = DayEditor(day: day.day) }.buttonStyle(.spotterTextPress)
                     if index > 0 {
                         Button("复制上一节内容", systemImage: "document.on.document") {
                             guard let current = days.firstIndex(where: { $0.day == day.day }), current > 0 else { return }
-                            updateDay(day.day, templateID: nil, plan: days[current - 1].plan)
-                        }.buttonStyle(.spotterPress)
+                            replaceDay(day.day, templateID: nil, plan: days[current - 1].plan)
+                        }.buttonStyle(.spotterTextPress)
                     }
                 }
             }
@@ -806,17 +916,28 @@ private struct NativeCreateProgram: View {
             LabeledContent("每周次数变化") { TextField("0", text: $weeklyReps).programNumberInput() }
             TextField("减量周，例如 4，8", text: $deloadWeeks).keyboardType(.numbersAndPunctuation)
             LabeledContent("减量周保留重量 %") { TextField("80", text: $deloadPercent).programNumberInput() }
-            Text("\(draft.weeks) 周 × 每周 \(days.count) 节，共 \(draft.weeks * days.count) 节草稿。未知重量保持为 0。")
+            Text("\(draft.weeks) 周 × 每周 \(days.count) 节，共 \(draft.weeks * days.count) 节草稿。没填重量的动作和辅助动作的助力不变。减量周的训练名称会加上「（减量）」。")
                 .font(.footnote).foregroundStyle(SpotterPalette.muted)
         }
     }
 
     private func toggle(_ day: Int) {
-        if let index = days.firstIndex(where: { $0.day == day }) { days.remove(at: index) }
+        if let index = days.firstIndex(where: { $0.day == day }) { parkedDays[day] = days.remove(at: index) }
         else {
-            days.append(.init(day: day, plan: NativePlanDraft(day: draft.date(week: 1, day: day)).plan))
+            let date = draft.date(week: 1, day: day)
+            var restored = parkedDays.removeValue(forKey: day) ?? .init(day: day, plan: NativePlanDraft(day: date).plan)
+            restored.plan = NativeTrainingProgram.privatePlan(restored.plan, date: date)
+            days.append(restored)
             days.sort { $0.day < $1.day }
         }
+    }
+
+    private func replaceDay(_ day: Int, templateID: String?, plan: NativeJSON) {
+        guard let old = days.first(where: { $0.day == day }) else { return }
+        let empty = old.plan["exercises"].array.isEmpty && old.plan["video"].string.isEmpty
+        // 有模板编号说明还是模板的原样副本，没有手填的内容。
+        if empty || old.templateID != nil { updateDay(day, templateID: templateID, plan: plan) }
+        else { replacing = Replacement(day: day, templateID: templateID, plan: plan) }
     }
 
     private func updateDay(_ day: Int, templateID: String?, plan: NativeJSON) {
@@ -846,6 +967,7 @@ private struct NativeCreateProgram: View {
     }
 
     private struct DayEditor: Identifiable { let day: Int; var id: Int { day } }
+    private struct Replacement { let day: Int; let templateID: String?; let plan: NativeJSON }
 }
 
 @MainActor
@@ -872,8 +994,8 @@ private struct NativeProgramCopyWeek: View {
                         if $0 { targets.insert(number) } else { targets.remove(number) }
                     }))
                 }
-            } header: { Text("目标周次") } footer: { Text("复制会替换所选周的草稿内容，目标日期按周次计算。") }
-            if let issue { Text(issue).font(.footnote).foregroundStyle(.red) }
+            } header: { Text("目标周次") } footer: { Text("复制会替换所选周的草稿内容，目标日期按周次计算。目标周已排入日历、但这次没有对应训练日的旧训练会留在日历里，需要到「训练 → 我的计划」删除。") }
+            if let issue { Text(issue).font(.footnote).foregroundStyle(SpotterPalette.danger) }
             Button("确认复制") {
                 do {
                     var next = draft
@@ -883,6 +1005,7 @@ private struct NativeProgramCopyWeek: View {
                 } catch { issue = error.localizedDescription }
             }.buttonStyle(SpotterNativeButtonStyle(primary: true)).disabled(targets.isEmpty)
         }
+        .scrollContentBackground(.hidden).background(SpotterPalette.background)
         .navigationTitle("复制第 \(week) 周").navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } } }
     }
@@ -920,10 +1043,11 @@ private struct NativeProgramAdjust: View {
                     .onChange(of: mode) { weight = $0 == .delta ? "0" : "80" }
                 LabeledContent(mode == .delta ? "重量变化（原单位）" : "保留比例 %") { TextField("0", text: $weight).programNumberInput() }
                 LabeledContent("次数变化") { TextField("0", text: $reps).programNumberInput() }
-            } header: { Text("训练调整") } footer: { Text("未知重量保持为 0。计时动作的次数保持原样。改动重量时会清除原百分比负荷。") }
-            if let issue { Text(issue).font(.footnote).foregroundStyle(.red) }
+            } header: { Text("训练调整") } footer: { Text("没填重量的动作和辅助动作的助力不变。计时动作的次数保持原样。改动重量时会清除原百分比负荷。") }
+            if let issue { Text(issue).font(.footnote).foregroundStyle(SpotterPalette.danger) }
             Button("应用到草稿", action: apply).buttonStyle(SpotterNativeButtonStyle(primary: true))
         }
+        .scrollContentBackground(.hidden).background(SpotterPalette.background)
         .navigationTitle("批量调整周期草稿").navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } } }
     }
@@ -949,9 +1073,13 @@ private struct NativeProgramRulesEditor: View {
     @State private var avoid: String
     @State private var busy = false
     @State private var issue: String?
+    @State private var confirmingLeave = false
+    private let original: NativeProgramRules
+    private var changed: Bool { draft != original || avoid != original.avoid.joined(separator: "\n") }
 
     init(value: NativeProgramRules, save: @escaping (NativeProgramRules) async throws -> Void) {
         self.save = save
+        original = value
         _draft = State(initialValue: value)
         _avoid = State(initialValue: value.avoid.joined(separator: "\n"))
     }
@@ -960,19 +1088,26 @@ private struct NativeProgramRulesEditor: View {
         Form {
             Section {
                 TextField("训练原则", text: $draft.principles, axis: .vertical).lineLimit(3...6)
-                    .onChange(of: draft.principles) { draft.principles = String($0.prefix(4000)) }
+                    .onChange(of: draft.principles) { draft.principles = $0.limited(toUTF16: 4000) }
                 TextField("进阶习惯", text: $draft.progression, axis: .vertical).lineLimit(3...6)
-                    .onChange(of: draft.progression) { draft.progression = String($0.prefix(2000)) }
+                    .onChange(of: draft.progression) { draft.progression = $0.limited(toUTF16: 2000) }
                 TextField("可用器械", text: $draft.equipment, axis: .vertical).lineLimit(3...6)
-                    .onChange(of: draft.equipment) { draft.equipment = String($0.prefix(1000)) }
+                    .onChange(of: draft.equipment) { draft.equipment = $0.limited(toUTF16: 1000) }
                 TextField("需要避开的动作，每行一个", text: $avoid, axis: .vertical).lineLimit(3...8)
             } footer: { Text("偏好仅你可见，授权的 AI Agent 可以读取。") }
-            if let issue { Text(issue).font(.footnote).foregroundStyle(.red) }
+            if let issue { Text(issue).font(.footnote).foregroundStyle(SpotterPalette.danger) }
         }
-        .disabled(busy).interactiveDismissDisabled(busy)
+        .scrollContentBackground(.hidden).background(SpotterPalette.background)
+        .disabled(busy).interactiveDismissDisabled(busy || changed)
+        .confirmationDialog("放弃这次修改？", isPresented: $confirmingLeave, titleVisibility: .visible) {
+            Button("放弃更改", role: .destructive) { dismiss() }
+            Button("继续编辑", role: .cancel) {}
+        } message: { Text("返回后，已填的内容不会保存。") }
         .navigationTitle("我的编排偏好").navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() }.disabled(busy) }
+            ToolbarItem(placement: .cancellationAction) {
+                Button("取消") { if changed { confirmingLeave = true } else { dismiss() } }.disabled(busy)
+            }
             ToolbarItem(placement: .confirmationAction) { Button("保存偏好") { Task { await submit() } }.disabled(busy) }
         }
     }
@@ -982,8 +1117,9 @@ private struct NativeProgramRulesEditor: View {
         busy = true
         defer { busy = false }
         do {
-            draft.avoid = avoid.components(separatedBy: .newlines)
-            try await save(draft.validated())
+            var next = draft
+            next.avoid = avoid.components(separatedBy: .newlines)
+            try await save(next.validated())
             dismiss()
         } catch { issue = error.localizedDescription }
     }
@@ -1023,7 +1159,7 @@ private struct NativeProgramPreviewScreen: View {
                         Label(expanded ? "收起其余训练" : "查看全部 \(preview.items.count) 节训练",
                               systemImage: expanded ? "chevron.up" : "chevron.down")
                     }
-                    .buttonStyle(.spotterPress)
+                    .buttonStyle(.spotterTextPress)
                 }
                 ForEach(expanded ? preview.items : Array(preview.items.prefix(12))) { item in
                     VStack(alignment: .leading, spacing: 4) {
@@ -1033,13 +1169,13 @@ private struct NativeProgramPreviewScreen: View {
                     }
                 }
             }
-            if let issue { Text(issue).font(.footnote).foregroundStyle(.red) }
+            if let issue { Text(issue).font(.footnote).foregroundStyle(SpotterPalette.danger) }
             Section {
                 Button("重新核对排期") { Task { await act { preview = try await refresh() } } }.disabled(busy)
                 Button(preview.writable == 0 ? "无需写入" : "确认写入 \(preview.writable) 节") {
                     Task { await act { try await commit(preview); dismiss() } }
                 }.buttonStyle(SpotterNativeButtonStyle(primary: true)).disabled(busy || preview.writable == 0)
-            } footer: { Text("已进行、已完成及单独改过的训练会保留。日历有新修改时，需重新核对后再确认。") }
+            } footer: { Text("已进行、已完成及单独改过的训练会保留。已从草稿移除或被复制替换的训练不会自动从日历删除，请到「训练 → 我的计划」处理。日历有新修改时，需重新核对后再确认。") }
         }
         .navigationTitle("核对周期排期").navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() }.disabled(busy) } }
@@ -1077,12 +1213,15 @@ private struct NativeProgramImport: View {
                 Section("核对导入") {
                     Text(candidate.title).font(.headline)
                     Text("\(candidate.startDate) 开始 · \(candidate.weeks) 周 · \(candidate.sessions.count) 节训练")
+                    Text("文件中的编排偏好保留在原文件，不覆盖你当前的偏好。")
+                        .font(.footnote).foregroundStyle(SpotterPalette.muted)
                     Button("保存为新周期草稿") { Task { await submit(candidate) }
                     }.buttonStyle(SpotterNativeButtonStyle(primary: true))
                 }
             }
-            if let issue { Text(issue).font(.footnote).foregroundStyle(.red) }
+            if let issue { Text(issue).font(.footnote).foregroundStyle(SpotterPalette.danger) }
         }
+        .scrollContentBackground(.hidden).background(SpotterPalette.background)
         .disabled(busy).interactiveDismissDisabled(busy)
         .navigationTitle("导入周期草稿").navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() }.disabled(busy) } }

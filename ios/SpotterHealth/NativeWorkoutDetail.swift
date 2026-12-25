@@ -74,6 +74,7 @@ struct NativeWorkoutDetailView: View {
                         if session.completedSets > 0 {
                             SpotterDisclosure("肌群分布") {
                                 SecondaryMusclePanel(entries: [current], subjectFigure: store.anatomyVariant(for: current.owner),
+                                                     personalMuscles: store.personalMuscles(for: current.owner),
                                                      participationOnly: true).padding(.top, 8)
                             }.font(.subheadline.weight(.semibold)).padding(14).spotterCard()
                         }
@@ -103,7 +104,8 @@ struct NativeWorkoutDetailView: View {
                 switch action {
                 case .share:
                     NativeWorkoutShareView(entry: current, logs: store.logs, owner: store.owner, displayName: store.viewerName,
-                                           api: store.api, subjectFigure: store.anatomyVariant(for: current.owner))
+                                           api: store.api, subjectFigure: store.anatomyVariant(for: current.owner),
+                                           personalMuscles: store.personalMuscles(for: current.owner))
                 case .edit:
                     NavigationStack { NativeWorkoutLogEditor(entry: current, store: store) }
                         .presentationDragIndicator(.visible)
@@ -138,7 +140,7 @@ struct NativeWorkoutDetailView: View {
             }
                 .buttonStyle(.spotterControl)
             if session.raw["cardio"] == .null && (!session.plan.exercises.isEmpty || !session.plan.video.isEmpty) {
-                Button { templateDraft = NativePlanDraft(copying: session.plan) } label: {
+                Button { templateDraft = NativePlanDraft(copying: session.performedPlan) } label: {
                     Label("另存为模板", systemImage: "bookmark").fixedSize(horizontal: singleLine, vertical: true)
                 }
                     .buttonStyle(.spotterControl)
@@ -167,10 +169,12 @@ struct NativeWorkoutDetailView: View {
             if case .object = current.data["cardio"] {
                 cardioSummary(current.data["cardio"])
             } else {
-                HStack(alignment: .top, spacing: 7) {
+                let layout = textSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 7)) : AnyLayout(HStackLayout(alignment: .top, spacing: 7))
+                layout {
                     summary("分钟", value: current.durationMinutes.formatted())
                     summary("完成组数", value: session.completedSets.formatted())
-                    summary("容量 kg", value: session.volumeKg.formatted(.number.precision(.fractionLength(0...1))))
+                    summary("容量 kg", value: session.volumeKg.formatted(.number.precision(.fractionLength(0...1)).rounded(rule: .toNearestOrAwayFromZero)))
                 }
             }
         }.padding(14).frame(maxWidth: .infinity, alignment: .leading).spotterCard()
@@ -311,32 +315,35 @@ struct NativeWorkoutDetailView: View {
 @MainActor
 private struct NativeWorkoutLogEditor: View {
     @Environment(\.spotterInteractionMotion) private var motion
-    let entry: NativeWorkoutEntry
+    /// 打开时的版本。编辑期间云端有更新时仍按这个版本保存，免得悄悄盖掉别处的修改。
+    @State private var opened: NativeWorkoutEntry
     let store: NativeWorkoutStore
     @Environment(\.dismiss) private var dismiss
     @State private var session: NativeWorkoutSession
     @State private var busy = false
     @State private var problem: String?
+    @State private var confirmsDiscard = false
 
     init(entry: NativeWorkoutEntry, store: NativeWorkoutStore) {
-        self.entry = entry
+        _opened = State(initialValue: entry)
         self.store = store
         _session = State(initialValue: NativeWorkoutSession(raw: entry.data))
     }
 
+    private var changed: Bool { session.raw != opened.data }
     private var hasCardio: Bool { session.raw["cardio"] != .null }
     private var today: Date { Calendar.current.startOfDay(for: Date()) }
 
     var body: some View {
         Form {
             Section("打卡") {
-                TextField("训练名称", text: Binding(get: { session.plan.title }, set: { session.raw["plan"]["title"] = .string(String($0.prefix(100))) }))
+                TextField("训练名称", text: Binding(get: { session.plan.title }, set: { session.raw["plan"]["title"] = .string($0.limited(toUTF16: 100)) }))
                 DatePicker("打卡日期", selection: Binding(get: { min(nativePlanDate(session.raw["date"].string) ?? today, today) },
                     set: { session.raw["date"] = .string(NativeWorkoutSession.day($0)) }), in: ...today, displayedComponents: .date)
                 if hasCardio { cardioFields }
                 else { numberField("时长（分钟）", binding: number(session.raw["minutes"], range: 0...720, integer: true) { session.raw["minutes"] = $0 }, integer: true) }
                 TextField("训练心得", text: Binding(get: { session.raw["note"].string },
-                    set: { session.raw["note"] = .string(String($0.prefix(1500))) }), axis: .vertical)
+                    set: { session.raw["note"] = .string($0.limited(toUTF16: 1500)) }), axis: .vertical)
                     .lineLimit(2...6)
             }
             ForEach(Array(session.plan.exercises.enumerated()), id: \.offset) { index, move in
@@ -346,16 +353,24 @@ private struct NativeWorkoutLogEditor: View {
                     }
                 }
             }
-            if let problem { Section { Text(problem).font(.footnote).foregroundStyle(.red) } }
         }
         .disabled(busy)
+        // 动作展开后表单很长，写在最下面看不到。
+        .alert("修改还没保存", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } }), presenting: problem) { _ in
+            Button("知道了", role: .cancel) {}
+        } message: { Text($0) }
         .scrollContentBackground(.hidden)
         .background(SpotterPalette.background)
         .navigationTitle("编辑训练记录")
         .navigationBarTitleDisplayMode(.inline)
-        .interactiveDismissDisabled(busy)
+        .interactiveDismissDisabled(busy || changed)
+        .confirmationDialog("放弃这次修改？", isPresented: $confirmsDiscard, titleVisibility: .visible) {
+            Button("放弃修改", role: .destructive) { dismiss() }
+        }
         .toolbar {
-            ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() }.disabled(busy) }
+            ToolbarItem(placement: .cancellationAction) {
+                Button("取消") { if changed { confirmsDiscard = true } else { dismiss() } }.disabled(busy)
+            }
             ToolbarItem(placement: .confirmationAction) {
                 Button(busy ? "正在保存" : "保存修改") { Task { await save() } }.fontWeight(.bold).disabled(busy)
             }
@@ -364,23 +379,34 @@ private struct NativeWorkoutLogEditor: View {
 
     private var cardioFields: some View {
         Group {
-            cardioNumber("实际时长（秒）", key: "durationSeconds", range: 1...43_200, integer: true)
+            let elapsed = Int(session.raw["cardio"]["durationSeconds"].number)
+            numberField("实际时长（分钟）", binding: Binding(get: { Double(elapsed / 60) }, set: {
+                setCardioDuration(minutes: $0, seconds: Double(elapsed % 60))
+            }), integer: true)
+            numberField("实际时长（秒）", binding: Binding(get: { Double(elapsed % 60) }, set: {
+                setCardioDuration(minutes: Double(elapsed / 60), seconds: $0)
+            }), integer: true)
             if session.cardioActivity?.tracksDistance != false {
                 cardioNumber("距离（km）", key: "distanceKm", range: 0...500)
                 cardioNumber("速度（km/h）", key: "speedKmh", range: 0...(session.cardioActivity?.maximumSpeedKmh ?? 50))
             }
-            if session.raw["cardio"]["incline"] != .null {
-                let kind = session.raw["cardio"]["incline"]["kind"].string
-                numberField(kind == "percent" ? "坡度（%）" : "跑步机档位", binding: number(session.raw["cardio"]["incline"]["value"],
-                    range: kind == "percent" ? -100...100 : 0...1_000) { session.raw["cardio"]["incline"]["value"] = $0 })
+            if session.cardioActivity == .incline || session.raw["cardio"]["incline"] != .null {
+                NativeCardioInclineField(incline: session.raw["cardio"]["incline"]) { session.raw["cardio"]["incline"] = $0 }
             }
         }
+    }
+
+    /// 分钟和秒两格合成总秒数，训练分钟随之更新，与服务端的取整一致。
+    private func setCardioDuration(minutes: Double, seconds: Double) {
+        guard minutes.isFinite, seconds.isFinite else { return }
+        let total = min(43_200, max(1, min(720, max(0, minutes.rounded())) * 60 + min(59, max(0, seconds.rounded()))))
+        session.raw["cardio"]["durationSeconds"] = .number(total)
+        session.raw["minutes"] = .number(max(1, (total / 60).rounded()))
     }
 
     private func cardioNumber(_ title: String, key: String, range: ClosedRange<Double>, integer: Bool = false) -> some View {
         numberField(title, binding: number(session.raw["cardio"][key], range: range, integer: integer) {
             session.raw["cardio"][key] = $0
-            if key == "durationSeconds" { session.raw["minutes"] = .number(max(1, ($0.number / 60).rounded())) }
         }, integer: integer)
     }
 
@@ -389,7 +415,7 @@ private struct NativeWorkoutLogEditor: View {
             TextField("动作名称", text: Binding(get: { move["name"].string }, set: { value in
                 var moves = session.plan.exercises
                 guard moves.indices.contains(index) else { return }
-                moves[index]["name"] = .string(String(value.prefix(100)))
+                moves[index]["name"] = .string(value.limited(toUTF16: 100))
                 session.raw["plan"]["exercises"] = .array(moves)
             }))
             let rows = session.rows[index]
@@ -400,9 +426,9 @@ private struct NativeWorkoutLogEditor: View {
                         session.setLine(move: index, row: position, key: "done", value: .bool($0))
                     }))
                     Button(role: .destructive) {
-                        withAnimation(motion) { removeSet(move: index, row: position) }
-                    } label: { Image(systemName: "trash").padding(6) }
-                        .buttonStyle(.spotterPress).foregroundStyle(.red).accessibilityLabel("移除第 \(position + 1) 组")
+                        afterTyping { withAnimation(motion) { removeSet(move: index, row: position) } }
+                    } label: { Image(systemName: "trash").frame(width: 44, height: 44).contentShape(Rectangle()) }
+                        .buttonStyle(.spotterPress).foregroundStyle(SpotterPalette.danger).accessibilityLabel("移除第 \(position + 1) 组")
                 }
                 let isSplit = row["right"] != .null
                 let mass = move["unit"].string
@@ -468,7 +494,8 @@ private struct NativeWorkoutLogEditor: View {
             Text(title).font(.subheadline)
             Spacer()
             TextField(title, value: binding, format: .number.grouping(.never).precision(.fractionLength(0...(integer ? 0 : 2))))
-                .multilineTextAlignment(.trailing).keyboardType(integer ? .numberPad : .numbersAndPunctuation)
+                // 只给出本机地区的小数点。另一种小数点会让「62.5」读成 62。
+                .multilineTextAlignment(.trailing).keyboardType(integer ? .numberPad : .decimalPad)
                 .frame(minWidth: 60, maxWidth: 110)
         }
     }
@@ -484,12 +511,14 @@ private struct NativeWorkoutLogEditor: View {
         busy = true; problem = nil
         defer { busy = false }
         session.raw["plan"]["title"] = .string(title)
-        do { _ = try await store.editRecord(entry, data: session.raw); dismiss() }
+        do { _ = try await store.editRecord(opened, data: session.raw); dismiss() }
         catch { problem = error.localizedDescription }
     }
 }
 
-struct NativePlanDraft: Identifiable {
+struct NativePlanDraft: Identifiable, Codable {
+    /// App 在编辑途中被系统结束，这是从本机恢复的内容。
+    var recovered = false
     var id: String
     var revision: String?
     var plan: NativeJSON
@@ -528,5 +557,8 @@ struct NativePlanDraft: Identifiable {
 func nativePlanDate(_ day: String) -> Date? {
     let formatter = DateFormatter(); formatter.calendar = Calendar(identifier: .gregorian); formatter.timeZone = .current
     formatter.locale = Locale(identifier: "en_US_POSIX"); formatter.dateFormat = "yyyy-MM-dd"
-    return formatter.date(from: day)
+    if let date = formatter.date(from: day) { return date }
+    // 有的地区夏令时从零点开始，那天没有 00:00，取当天最早的时刻。
+    formatter.isLenient = true
+    return formatter.date(from: day).flatMap { formatter.string(from: $0) == day ? $0 : nil }
 }

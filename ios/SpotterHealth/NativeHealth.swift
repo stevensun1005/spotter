@@ -143,11 +143,10 @@ final class NativeAutomaticHeartSync {
         let completed = Set(preferences.processed)
         attempts = attempts.filter { now.timeIntervalSince($0.value) < 7 * 24 * 60 * 60 }
         let windows = entries.compactMap { entry -> WorkoutWindow? in
-            let from = Int(entry.data["started"].number)
-            let to = Int(entry.data["ended"].number)
-            let window = WorkoutWindow(id: entry.id, from: from, to: to)
+            guard entry.data["ended"].number > entry.data["started"].number, let interval = entry.heartWindow else { return nil }
+            let window = WorkoutWindow(id: entry.id, from: Int(interval.from), to: Int(interval.to))
             guard entry.owner == owner, entry.kind == "log", !completed.contains(entry.id),
-                  to > from, to >= limit, window.canRead else { return nil }
+                  window.to >= limit, window.canRead else { return nil }
             let last = attempts[preferences.base + entry.id] ?? .distantPast
             return force || now.timeIntervalSince(last) >= 15 * 60 ? window : nil
         }
@@ -183,6 +182,11 @@ final class NativeAutomaticHeartSync {
                     return
                 }
                 guard let readings = try await reader.read(window) else {
+                    waiting += 1
+                    continue
+                }
+                // 手表分批把心率传到 iPhone。曲线还没到训练结束时先不保存，稍后再读，超过 6 小时按已有的保存。
+                guard window.to - readings.to <= 3 * 60 * 1_000 || now.timeIntervalSince(window.end) >= 6 * 60 * 60 else {
                     waiting += 1
                     continue
                 }
@@ -227,7 +231,7 @@ struct NativeHeartView: View {
     @State private var confirmsReplacement = false
 
     private var window: WorkoutWindow? {
-        guard entry.owner == owner, entry.kind == "log", let interval = entry.workoutWindow else { return nil }
+        guard entry.owner == owner, entry.kind == "log", let interval = entry.heartWindow else { return nil }
         let value = WorkoutWindow(id: entry.id, from: Int(interval.from), to: Int(interval.to))
         return value.canRead ? value : nil
     }
@@ -280,6 +284,8 @@ struct NativeHeartView: View {
         .accessibilityElement(children: .combine)
     }
 
+    private static let cloudReadFailure = "无法读取云端心率。轻点同步按钮重试。"
+
     private var heartCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
@@ -303,12 +309,15 @@ struct NativeHeartView: View {
         .padding(spotterCardPadding)
         .spotterCard()
         .task(id: entry.id) {
-            defer { loading = false }
-            do { try await loadCloud() }
-            catch is CancellationError { }
-            catch { message = "无法读取云端心率。轻点同步按钮重试。" }
+            // 滑出屏幕会取消这次读取，滑回来时会重新读。
+            defer { if !Task.isCancelled { loading = false } }
+            do {
+                try await loadCloud()
+                if message == Self.cloudReadFailure { message = nil }
+            } catch {
+                if !Task.isCancelled, stored == nil { message = Self.cloudReadFailure }
+            }
         }
-        .onDisappear { operation?.cancel() }
         .confirmationDialog("替换这次训练已保存的心率？", isPresented: $confirmsReplacement, titleVisibility: .visible) {
             Button("确认替换", role: .destructive) {
                 if let window { perform { try await loadHealth(window) } }
@@ -365,9 +374,9 @@ struct NativeHeartView: View {
                 Chart(data.samples, id: \.at) { point in
                     let time = Date(timeIntervalSince1970: Double(point.at) / 1_000)
                     if data.samples.count == 1 {
-                        PointMark(x: .value("时间", time), y: .value("心率", point.bpm)).foregroundStyle(.red)
+                        PointMark(x: .value("时间", time), y: .value("心率", point.bpm)).foregroundStyle(SpotterPalette.danger)
                     } else {
-                        LineMark(x: .value("时间", time), y: .value("心率", point.bpm)).foregroundStyle(.red)
+                        LineMark(x: .value("时间", time), y: .value("心率", point.bpm)).foregroundStyle(SpotterPalette.danger)
                     }
                 }
                 .frame(height: 120)
@@ -381,6 +390,9 @@ struct NativeHeartView: View {
             Text(value.map { "\($0)" } ?? "–").font(.title3.bold()).monospacedDigit()
             Text(title).font(.caption).foregroundStyle(.secondary)
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title + "心率")
+        .accessibilityValue(value.map { "每分钟 \($0) 次" } ?? "无记录")
     }
 
     private func perform(_ action: @escaping @MainActor () async throws -> Void) {
@@ -842,7 +854,18 @@ struct NativeHealthSummary: View {
         do {
             let cloud = try await api.spotterRead("/api/library?section=body", as: CloudBody.self)
             var existing = Set(cloud.rows.compactMap(\.id).map { $0.lowercased() })
-            for sample in samples {
+            // 体重和体脂率走每次 100 条的批量接口，近一年的记录不必逐条上传。
+            let batched = samples.filter { ($0.metric == .bodyMass || $0.metric == .bodyFat) && !existing.contains($0.id) }
+            for start in stride(from: 0, to: batched.count, by: 100) {
+                try Task.checkCancellation()
+                let chunk = Array(batched[start..<min(start + 100, batched.count)])
+                let receipt = try await NativeAppleBodyHistoryImport.save(chunk, api: api, owner: owner)
+                saved += receipt.saved
+                skipped += receipt.skipped
+                message = "已同步 \(saved) / \(samples.count) 条…"
+            }
+            let sent = Set(batched.map(\.id))
+            for sample in samples where !sent.contains(sample.id) {
                 try Task.checkCancellation()
                 guard !existing.contains(sample.id) else { skipped += 1; continue }
                 let entry: [String: Any]

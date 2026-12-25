@@ -26,6 +26,14 @@ struct SpotterTrainingActivityAttributes: ActivityAttributes {
             return heartExpiresAt
         }
 
+        /// 心率过期或休息结束时需要重画，取较早的一个。
+        var refreshDate: Date? { [staleHeartDate, restDeadline].compactMap { $0 }.min() }
+
+        /// 休息已经结束后返回 nil，锁屏不再停在 0:00。
+        func visibleRest(at now: Date = .now) -> Date? {
+            restDeadline.flatMap { $0 > now ? $0 : nil }
+        }
+
         func visibleHeart(at now: Date = .now) -> Int? {
             guard let expiry = staleHeartDate, expiry > now else { return nil }
             return heartBPM

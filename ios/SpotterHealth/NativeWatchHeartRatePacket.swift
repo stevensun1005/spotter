@@ -55,7 +55,7 @@ struct NativeWatchWorkoutSnapshot: Codable, Equatable, Sendable {
         let name: String
         let unit: String
         let isTimed: Bool
-        let sets: [Set]
+        var sets: [Set]
         var block: String? = nil
         var tempo: String? = nil
         var allowsSeparateSides: Bool? = nil
@@ -75,9 +75,18 @@ struct NativeWatchWorkoutSnapshot: Codable, Equatable, Sendable {
     let restElapsedDeadlineMilliseconds: Int?
     let restLabel: String?
     let next: Position?
-    let exercises: [Exercise]
+    var exercises: [Exercise]
     var activeSetTimer: TimedSet? = nil
     var timeBasedFinish: Bool? = nil
+
+    /// 去掉只供参考的「上次」，用来比较训练进度有没有变。
+    var withoutPrevious: Self {
+        var copy = self
+        for move in copy.exercises.indices {
+            for row in copy.exercises[move].sets.indices { copy.exercises[move].sets[row].previous = nil }
+        }
+        return copy
+    }
 
     func setRemainingSeconds(at now: Date = .now) -> Int? {
         activeSetTimer.map { max(0, $0.elapsedDeadlineMilliseconds - elapsed(at: now) + 999) / 1_000 }
@@ -125,8 +134,9 @@ struct NativeWatchWorkoutSnapshot: Codable, Equatable, Sendable {
 
     func allows(_ command: NativeWatchWorkoutCommand) -> Bool {
         switch command.action {
-        case .completeSet:
-            guard let position = command.position, next == position,
+        case .completeSet, .editSet:
+            guard command.action == .completeSet || activeSetTimer == nil,
+                  let position = command.position, next == position,
                   exercises.indices.contains(position.move), exercises[position.move].sets.indices.contains(position.row) else { return false }
             let move = exercises[position.move]
             let set = move.sets[position.row]
@@ -193,7 +203,7 @@ struct NativeWatchWorkoutStatePacket: Codable, Sendable {
 
 struct NativeWatchWorkoutCommand: Codable, Sendable {
     enum Action: String, Codable, Sendable {
-        case completeSet, setRunning, skipRest, adjustRest, refresh, startSetTimer, cancelSetTimer, finishWorkout
+        case completeSet, editSet, setRunning, skipRest, adjustRest, refresh, startSetTimer, cancelSetTimer, finishWorkout
     }
 
     private var version = 1
@@ -243,7 +253,7 @@ struct NativeWatchWorkoutCommand: Codable, Sendable {
         guard version == 1, kind == "workoutAction", revision >= 0 else { return false }
         let hasValues = weight != nil || reps != nil || seconds != nil || rightWeight != nil || rightReps != nil
         switch action {
-        case .completeSet:
+        case .completeSet, .editSet:
             return position?.isValid == true && running == nil && adjustment == nil &&
                 (weight.map { (0...2_000).contains($0) } ?? true) && (reps.map { (0...999).contains($0) } ?? true) &&
                 (seconds.map { (0...18_000).contains($0) } ?? true) &&

@@ -1,6 +1,30 @@
 import SwiftUI
 import UIKit
 
+/// 训练页面的字号按固定排版设计。系统文字调大时跟着放大，最多到 `limit` 倍，组次表格不会挤乱；不会比原来小。
+private struct SpotterScaledText: ViewModifier {
+    let size: CGFloat
+    let weight: Font.Weight
+    let limit: CGFloat
+    @ScaledMetric(relativeTo: .body) var scale: CGFloat = 1
+
+    func body(content: Content) -> some View {
+        content.font(.system(size: size * min(max(scale, 1), limit), weight: weight))
+    }
+}
+
+/// 旁白读出一句结果或提示。没开旁白时什么也不做。
+@MainActor func spotterAnnounce(_ text: String) {
+    guard !text.isEmpty else { return }
+    UIAccessibility.post(notification: .announcement, argument: text)
+}
+
+extension View {
+    func spotterText(_ size: CGFloat, _ weight: Font.Weight = .regular, limit: CGFloat = 1.35) -> some View {
+        modifier(SpotterScaledText(size: size, weight: weight, limit: limit))
+    }
+}
+
 struct SpotterControlButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
     @Environment(\.spotterAccent) private var accent
@@ -12,7 +36,7 @@ struct SpotterControlButtonStyle: ButtonStyle {
         let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
         let label = configuration.label
             .font(.subheadline.weight(.semibold))
-            .foregroundStyle(configuration.role == .destructive ? Color.red : (primary ? SpotterPalette.deep : SpotterPalette.ink))
+            .foregroundStyle(configuration.role == .destructive ? SpotterPalette.danger : (primary ? SpotterPalette.deep : SpotterPalette.ink))
             .padding(.horizontal, 11)
             .frame(minWidth: 44, minHeight: 44)
             .contentShape(shape)
@@ -135,7 +159,7 @@ struct SpotterWeekDateStrip: View {
                     Text(calendar.component(.day, from: day.date), format: .number)
                         .font(.subheadline.weight(selected || today ? .bold : .semibold).monospacedDigit())
                         .lineLimit(1)
-                        .minimumScaleFactor(0.55)
+                        .minimumScaleFactor(0.4)
                         .foregroundStyle(SpotterPalette.ink)
                         .frame(width: max(1, diameter - (day.secondaryProgress == nil ? 8 : 13 - 4 * progress)))
                 }
@@ -456,6 +480,14 @@ private struct SpotterUIKitSegments<Option: Hashable>: UIViewRepresentable {
                 control.setTitle(title, forSegmentAt: index)
             }
         }
+        // 系统分段控件的字号不会随文字大小变化。最多放到 xxLarge，五个中文标题在窄屏上仍放得下。
+        let size = UIContentSizeCategory(min(context.environment.dynamicTypeSize, .xxLarge))
+        if context.coordinator.textSize != size {
+            context.coordinator.textSize = size
+            let font = UIFont.preferredFont(forTextStyle: .footnote, compatibleWith: UITraitCollection(preferredContentSizeCategory: size))
+            control.setTitleTextAttributes([.font: font], for: .normal)
+            control.setTitleTextAttributes([.font: UIFont.systemFont(ofSize: font.pointSize, weight: .semibold)], for: .selected)
+        }
         let selected = options.firstIndex(of: value) ?? UISegmentedControl.noSegment
         if control.selectedSegmentIndex != selected { control.selectedSegmentIndex = selected }
     }
@@ -466,6 +498,7 @@ private struct SpotterUIKitSegments<Option: Hashable>: UIViewRepresentable {
 
     final class Coordinator: NSObject {
         var select: (Int) -> Void = { _ in }
+        var textSize: UIContentSizeCategory?
 
         @objc func selectionChanged(_ control: UISegmentedControl) {
             select(control.selectedSegmentIndex)
@@ -541,6 +574,13 @@ extension SpotterMenuPicker where Label == SpotterPickerLabel {
             SpotterPickerLabel(title: title, value: options.first { $0.0 == selection.wrappedValue }?.1 ?? "未选择")
         }
     }
+}
+
+/// 先收起键盘，让正在输入的格子写回自己那一行，下一拍再增删行。否则焦点留在原来的行号上，数字会写进后面那一行。
+@MainActor
+func afterTyping(_ change: @escaping @MainActor () -> Void) {
+    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    DispatchQueue.main.async { change() }
 }
 
 struct SpotterDisclosure<Content: View, Label: View>: View {

@@ -12,6 +12,8 @@ struct NativeProgramSmoke {
                          "loadPercent": .object(["percent": .number(80), "reference": .number(125), "unit": .string("kg")])]),
                 .object(["name": .string("平板支撑"), "sets": .number(2), "reps": .number(0), "seconds": .number(45),
                          "weight": .number(0), "unit": .string("lb"), "sourceSlot": .string("W-warmup")]),
+                .object(["name": .string("辅助引体向上"), "sets": .number(3), "reps": .number(8), "seconds": .number(0),
+                         "weight": .number(30), "unit": .string("kg")]),
             ]),
         ])
         let phase = NativeTrainingProgram.Phase(name: "基础阶段", fromWeek: 1, toWeek: 3, color: .mint)
@@ -29,6 +31,8 @@ struct NativeProgramSmoke {
         precondition(second.plan["exercises"].array[0]["weight"].number == 102.5)
         precondition(third.plan["exercises"].array[0]["weight"].number == 84)
         precondition(third.plan["exercises"].array[0]["repsMax"].number == 11)
+        precondition([first, second, third].allSatisfy { $0.plan["exercises"].array[2]["weight"].number == 30 }, "Help from a machine is not a load")
+        precondition(third.plan["title"].string.hasSuffix("（减量）") && !second.plan["title"].string.contains("减量"))
         precondition(third.plan["exercises"].array[1]["weight"].number == 0)
         precondition(third.plan["exercises"].array[1]["seconds"].number == 45)
         precondition(third.plan["exercises"].array[1]["reps"].number == 0)
@@ -45,13 +49,21 @@ struct NativeProgramSmoke {
         let adjusted = program.sessions(in: 2)[0].plan["exercises"].array
         precondition(adjusted[0]["weight"].number == 85 && adjusted[0]["loadPercent"] == .null)
         precondition(adjusted[0]["reps"].number == 3 && adjusted[0]["repsMax"].number == 5)
-        precondition(adjusted[1] == first.plan["exercises"].array[1])
+        precondition(adjusted[1] == first.plan["exercises"].array[1] && adjusted[2]["weight"].number == 30)
         let beforeInvalidAdjustment = program
         do {
             try program.adjust(from: 1, through: 3, mode: .delta, weight: -200, reps: 0)
             preconditionFailure("Invalid adjustment succeeded")
         } catch is NativePlanImport.Problem {
             precondition(program == beforeInvalidAdjustment)
+        }
+
+        do {
+            try program.build(days: [.init(day: 2, plan: .object(["title": .string("")]))],
+                              progression: .init(weightPerWeek: 0, repsPerWeek: 0, deloadWeeks: [], deloadPercent: 80))
+            preconditionFailure("An unfilled training day was accepted")
+        } catch let problem as NativePlanImport.Problem {
+            precondition(problem.localizedDescription.contains("第 2 天"), "The message names the unfilled day")
         }
 
         let rules = try NativeProgramRules(principles: " 优先用动作库 ", avoid: ["  ", " 俯卧撑 "]).validated()
@@ -62,6 +74,25 @@ struct NativeProgramSmoke {
         precondition(imported.sessions.allSatisfy { $0.phaseId == imported.phases[0].id && $0.plan["programId"].string == imported.id })
         precondition(Set(imported.sessions.map(\.id)).isDisjoint(with: program.sessions.map(\.id)))
         precondition(imported.sessions.map { $0.plan["date"] } == program.sessions.map { $0.plan["date"] })
+        // AI 改过的周期常带 null 和空字符串，服务器不收。
+        var blank = program
+        for index in blank.sessions.indices {
+            var plan = blank.sessions[index].plan.object
+            plan["exercises"] = .array(blank.sessions[index].plan["exercises"].array.map { move in
+                var fields = move.object
+                for key in ["repsMax", "targetRpe", "loadPercent"] { fields[key] = .null }
+                for key in ["cue", "block", "tempo", "station", "catalogueId"] { fields[key] = .string("") }
+                return .object(fields)
+            })
+            blank.sessions[index].plan = .object(plan)
+        }
+        let tidied = try NativeTrainingProgram.importDraft(String(decoding: JSONEncoder().encode(blank), as: UTF8.self))
+        precondition(tidied.sessions.allSatisfy { $0.plan["exercises"].array.allSatisfy { move in
+            !move.object.isEmpty && ["repsMax", "targetRpe", "loadPercent", "cue", "block", "tempo", "station", "catalogueId"].allSatisfy { move.object[$0] == nil }
+        } }, "Blank optional fields are removed from an imported cycle")
+        let saveable = try imported.copied()
+        precondition(saveable.id != imported.id && saveable.title == imported.title + "（副本）" && saveable.sessions.count == imported.sessions.count &&
+            saveable.sessions.allSatisfy { $0.phaseId == saveable.phases[0].id && $0.plan["programId"].string == saveable.id }, "A copy has its own IDs")
         let validLeap = NativeTrainingProgram.date("2028-02-29")
         precondition(validLeap != nil && NativeTrainingProgram.date("2027-02-29") == nil)
         print("PASS native program draft, stable copy IDs, weekly progression, protected load rules, and Cloudflare JSON")

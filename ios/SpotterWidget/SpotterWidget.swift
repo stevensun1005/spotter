@@ -257,10 +257,7 @@ private struct SpotterHomeCard: View {
         return weekly
     }
 
-    private var nextWorkout: SpotterWidgetSnapshot.Workout? {
-        guard let workout = entry.snapshot?.nextWorkout, workout.day >= entry.day else { return nil }
-        return workout
-    }
+    private var nextWorkout: SpotterWidgetSnapshot.Workout? { entry.snapshot?.workout(from: entry.day) }
 
     private var openURL: URL {
         if supportsActions, card == .todayWorkout {
@@ -310,7 +307,7 @@ private struct SpotterHomeCard: View {
                 }
             } else {
                 emptyState(
-                    entry.snapshot?.day == entry.day ? "还没有可显示的搭子" : "等待同步搭子打卡",
+                    entry.snapshot?.day == entry.day && entry.snapshot?.weekly != nil && entry.snapshot?.trainingPending != true ? "还没有可显示的搭子" : "等待同步搭子打卡",
                     detail: "打开 App 查看搭子"
                 )
             }
@@ -446,7 +443,8 @@ private struct SpotterHomeCard: View {
             workoutCard(title: "今日已完成", status: "已打卡", subtitle: "\(snapshot.todayCompleted) 堂训练",
                         action: "打开训练", icon: "checkmark")
         } else {
-            workoutCard(title: entry.snapshot == nil ? "打开训练" : "今天暂无安排", status: nil, subtitle: "",
+            let current = entry.snapshot?.day == entry.day
+            workoutCard(title: current ? "今天暂无安排" : "打开训练", status: nil, subtitle: current ? "" : "同步今天的安排",
                         action: "选择训练", icon: "arrow.up.right")
         }
     }
@@ -760,6 +758,8 @@ private struct SpotterHomeCard: View {
     }
 
     private func nutrient(_ label: String, amount: Double, target: Double?, color: Color) -> some View {
+        // 没有设目标的营养素传来的是 0，只显示已吃的量。
+        let target = target.flatMap { $0 > 0 ? $0 : nil }
         let unitValue = target.map { "\(number(amount)) / \(number($0)) g" } ?? "\(number(amount)) g"
         return VStack(spacing: 2) {
             HStack(spacing: 5) {
@@ -1105,7 +1105,7 @@ private struct SpotterHomeCard: View {
     }
 
     private func number(_ value: Double, decimals: Int = 1) -> String {
-        value.formatted(.number.precision(.fractionLength(0...decimals)))
+        value.formatted(.number.precision(.fractionLength(0...decimals)).rounded(rule: .toNearestOrAwayFromZero))
     }
 
     private func fraction(_ amount: Double, target: Double?) -> Double? {

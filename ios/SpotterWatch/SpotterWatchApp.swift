@@ -131,13 +131,17 @@ private final class SpotterWatchWorkout: NSObject, ObservableObject {
 
     var upcomingOption: NativeWatchLaunchOption? {
         let today = NativeWorkoutSession.day()
-        return availableOptions.first { !$0.isResume && $0.day > today }
+        return availableOptions.first {
+            !$0.isResume && ($0.day > today || ($0.day == today && $0.phoneOnly == true))
+        }
     }
 
     var launchOptions: [NativeWatchLaunchOption] {
         let today = NativeWorkoutSession.day()
         return availableOptions.filter {
-            $0.day == today && (companionReachable || (!$0.isResume && $0.plan != nil))
+            // 没结束的训练可能是昨天开始的，不按日期过滤。
+            $0.phoneOnly != true && ($0.isResume || $0.day == today) &&
+                (companionReachable || (!$0.isResume && $0.plan != nil))
         }
     }
 
@@ -165,6 +169,11 @@ private final class SpotterWatchWorkout: NSObject, ObservableObject {
             launchNearby(option, binding: binding, using: connectivity)
             return
         }
+        startOnWatch(option, binding: binding)
+    }
+
+    private func startOnWatch(_ option: NativeWatchLaunchOption, binding: String) {
+        guard localDraft == nil, session == nil else { return }
         guard let draft = NativeWatchOfflineWorkout(option: option, binding: binding) else {
             actionNotice = "这堂训练需要在 iPhone 上开始。"
             return
@@ -189,7 +198,21 @@ private final class SpotterWatchWorkout: NSObject, ObservableObject {
         }
         connectivity.sendMessage([NativeWatchNearbyLaunch.key: data]) { [weak self] reply in
             guard reply["started"] as? Bool != true else { return }
-            Task { @MainActor in self?.nearbyLaunchFailed(marker, notice: "请打开 iPhone 上的训练搭子后重试。") }
+            let phoneReady = reply["ready"] as? Bool ?? true
+            Task { @MainActor in
+                guard let self else { return }
+                // iPhone 在附近但 App 没有载入账号（例如锁屏放在口袋里）：计划已在表上，直接在表上开始。
+                guard !phoneReady, !option.isResume, option.plan != nil, self.pendingActionID == marker else {
+                    let unfinished = self.local.catalog?.options.contains { $0.isResume && $0.id != option.id } == true
+                    self.nearbyLaunchFailed(marker, notice: phoneReady && unfinished
+                        ? "iPhone 上还有一场没结束的训练，请先在 iPhone 继续或结束它。"
+                        : "请打开 iPhone 上的训练搭子后重试。")
+                    return
+                }
+                self.phase = .idle
+                self.resolveAction(marker, notice: nil)
+                self.startOnWatch(option, binding: binding)
+            }
         } errorHandler: { [weak self] _ in
             Task { @MainActor in self?.nearbyLaunchFailed(marker, notice: "暂时无法连接 iPhone，请稍后重试。") }
         }
@@ -229,21 +252,17 @@ private final class SpotterWatchWorkout: NSObject, ObservableObject {
             return
         }
         let today = NativeWorkoutSession.day()
-        let formatter = DateFormatter()
-        formatter.calendar = Calendar(identifier: .gregorian)
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd"
         let upcoming = availableOptions.first { !$0.isResume && $0.day >= today }
-        let next: SpotterWatchWidgetSnapshot.Next? = upcoming.flatMap { plan in
-            formatter.date(from: plan.day).map { .init(title: plan.title, scheduledDate: $0) }
-        }
+        let next = upcoming.map { SpotterWatchWidgetSnapshot.Next(title: $0.title, day: $0.day) }
+        let later = availableOptions.first { !$0.isResume && $0.day > (upcoming?.day ?? today) }
+            .map { SpotterWatchWidgetSnapshot.Next(title: $0.title, day: $0.day) }
         let current: SpotterWatchWidgetSnapshot.Active? = workoutState.map {
             let sets = $0.snapshot.exercises.flatMap(\.sets)
             return .init(completedSets: sets.filter(\.done).count, totalSets: sets.count,
                          isRunning: $0.snapshot.runningSinceMilliseconds != nil)
         }
-        guard watchWidgetSnapshot?.active != current || watchWidgetSnapshot?.next != next || watchWidgetSnapshot == nil || (current != nil && (watchWidgetSnapshot?.activeExpiration ?? .distantPast) <= .now) else { return }
-        let snapshot = SpotterWatchWidgetSnapshot(active: current, next: next)
+        guard watchWidgetSnapshot?.active != current || watchWidgetSnapshot?.next != next || watchWidgetSnapshot?.later != later || watchWidgetSnapshot == nil || (current != nil && (watchWidgetSnapshot?.activeExpiration ?? .distantPast) <= .now) else { return }
+        let snapshot = SpotterWatchWidgetSnapshot(active: current, next: next, later: later)
         watchWidgetSnapshot = snapshot
         SpotterWatchWidgetStore.write(snapshot)
     }
@@ -432,13 +451,15 @@ private final class SpotterWatchWorkout: NSObject, ObservableObject {
         let archiveEnd = local.checkins.first(where: { $0.id == id }).map {
             Date(timeIntervalSince1970: $0.finished["ended"].number / 1_000)
         } ?? end
+        let clock = local.checkins.first { $0.id == id }?.finished["clock"]["elapsed"].number
+        let trimmed = Self.collectedTooLong(builder, after: archiveEnd, clockMilliseconds: clock)
         let end = min(archiveEnd, end)
         Task {
             do {
                 try await builder.endCollection(at: end)
                 guard session === current else { return }
                 let summary = healthSummary(from: builder, start: start, end: end)
-                if let index = local.checkins.firstIndex(where: { $0.id == id }), summary.isValid {
+                if !trimmed, let index = local.checkins.firstIndex(where: { $0.id == id }), summary.isValid {
                     var updated = local
                     updated.checkins[index].summary = summary
                     _ = saveLocal(updated)
@@ -458,6 +479,13 @@ private final class SpotterWatchWorkout: NSObject, ObservableObject {
         flushWatchCheckins(using: .default)
     }
 
+    /// 忘了结束、按更早的时间保存时，表上累计的热量和心率包含之后的几个小时，不能算进这次训练。
+    /// 隔了三小时以上接着练也一样：计时去掉了中间这段，表上累计的没有。
+    private static func collectedTooLong(_ builder: HKWorkoutBuilder, after end: Date, clockMilliseconds: Double?) -> Bool {
+        if Date.now.timeIntervalSince(end) > 1_800 { return true }
+        return clockMilliseconds.map { builder.elapsedTime(at: end) - $0 / 1_000 > 7_200 } ?? false
+    }
+
     private func healthSummary(from builder: HKLiveWorkoutBuilder, start: Date, end: Date) -> NativeWorkoutHealthSummary {
         let kcal = HKUnit.kilocalorie()
         let bpm = HKUnit.count().unitDivided(by: .minute())
@@ -468,6 +496,12 @@ private final class SpotterWatchWorkout: NSObject, ObservableObject {
     }
 
     func receive(_ configuration: HKWorkoutConfiguration) async {
+        if let current = session, localDraft == nil, !phoneConnected, !isReportingSummary {
+            // 断线期间在 iPhone 点「重试」：沿用手表上仍在进行的训练，重新连上 iPhone。
+            clearMirroredState()
+            try? await current.startMirroringToCompanionDevice()
+            return
+        }
         guard session == nil, localDraft == nil, phase != .checking else { return }
         pendingConfiguration = configuration
         clearMirroredState()
@@ -492,7 +526,10 @@ private final class SpotterWatchWorkout: NSObject, ObservableObject {
         do {
             try await store.requestAuthorization(toShare: [workoutType], read: workoutReadTypes)
             guard store.authorizationStatus(for: workoutType) == .sharingAuthorized else {
-                phase = .permissionRequired
+                // 拒绝过一次后系统不再弹授权。停在授权页会把所有开练按钮一起锁住。
+                pendingConfiguration = nil
+                phase = .failed
+                actionNotice = "请在 iPhone「健康」App 的共享设置里允许训练搭子写入体能训练，再重试。"
                 return
             }
             await startPendingWorkout()
@@ -609,12 +646,14 @@ private final class SpotterWatchWorkout: NSObject, ObservableObject {
         pendingFinish = nil
         let end = min(pending.end, date)
         guard end > start else { finish(current, as: .ended); return }
+        let clock = workoutState.map { Double($0.snapshot.elapsed(at: end)) }
+        let trimmed = Self.collectedTooLong(builder, after: end, clockMilliseconds: clock)
         Task {
             do {
                 try await builder.endCollection(at: end)
                 guard session === current else { return }
                 let summary = healthSummary(from: builder, start: start, end: end)
-                if let data = NativeWatchWorkoutSummaryPacket(token: pending.token, data: summary).encoded() {
+                if !trimmed, let data = NativeWatchWorkoutSummaryPacket(token: pending.token, data: summary).encoded() {
                     // Background delivery carries the same one-time token and survives the mirrored session ending.
                     if WCSession.isSupported() {
                         queuedSummaries.append(data)
@@ -761,11 +800,15 @@ private final class SpotterWatchWorkout: NSObject, ObservableObject {
             refreshWorkoutState()
         } else {
             disconnectTask = Task { [weak self] in
-                // Allow HealthKit to reestablish mirroring after a brief disconnect.
-                for _ in 0..<5 {
+                // 手机留在柜子里几分钟很常见。保留训练和心率约 10 分钟，每半分钟尝试重新连上 iPhone。
+                for attempt in 1...60 {
                     do { try await Task.sleep(for: .seconds(10)) }
                     catch { return }
                     guard let self, session === current, !phoneConnected else { return }
+                    if attempt.isMultiple(of: 3) {
+                        try? await current.startMirroringToCompanionDevice()
+                        guard session === current, !phoneConnected else { return }
+                    }
                     let status = phase == .paused ? "paused" : "running"
                     send(Message(version: 1, kind: "status", status: status), via: current)
                 }
@@ -976,6 +1019,7 @@ private struct SpotterWatchTrainingView: View {
     @AppStorage("watch.crownInput") private var crownInput = true
     @State private var page = Page.focus
     @State private var showsSettings = false
+    @State private var confirmsDisconnect = false
     @State private var confirmation: Confirmation?
     @State private var editing: WatchSetTarget?
     @State private var pendingEdit: SetEdit?
@@ -1021,8 +1065,12 @@ private struct SpotterWatchTrainingView: View {
         .foregroundStyle(WatchTrainingColors.text)
         .sheet(isPresented: $showsSettings) { settings }
         .sheet(item: $editing) { target in
-            WatchSetEntry(target: target, values: values(for: target), crownInput: crownInput) { values in
-                pendingEdit = SetEdit(token: target.token, position: target.position, original: .init(target.set), values: values)
+            WatchSetEntry(target: target, values: values(for: target), crownInput: crownInput) { edited in
+                pendingEdit = SetEdit(token: target.token, position: target.position, original: .init(target.set), values: edited)
+                // 马上写进这一组，在 iPhone 上打勾时也用改过的数值。没送到时留在表上，完成这组时再带上。
+                if edited != WatchSetValues(target.set), workout.workoutState?.snapshot.activeSetTimer == nil {
+                    submit(.editSet, target, edited: edited)
+                }
             }
         }
         .confirmationDialog(confirmation?.title ?? "", isPresented: showsConfirmation,
@@ -1047,6 +1095,13 @@ private struct SpotterWatchTrainingView: View {
             page = .focus
             pendingEdit = nil
             editing = nil
+        }
+        .onChange(of: workout.workoutState?.revision) { _, _ in
+            // 这一组的数值已经变过（改动已写入，或在 iPhone 上改过），之后以训练里的数值为准。
+            guard let edit = pendingEdit, let snapshot = workout.workoutState?.snapshot else { return }
+            let set = snapshot.exercises.first { $0.index == edit.position.move }?.sets.first { $0.index == edit.position.row }
+            guard set.map({ WatchSetValues($0) }) != edit.original else { return }
+            pendingEdit = nil
         }
         .onOpenURL(perform: openTrainingURL)
         .task(id: restCue) { await remindAtEnd(restCue, haptic: .notification) { restCue == $0 } }
@@ -1073,13 +1128,21 @@ private struct SpotterWatchTrainingView: View {
         HStack(spacing: 0) {
             if let snapshot = workout.workoutState?.snapshot {
                 TimelineView(.periodic(from: .now, by: 1)) { timeline in
-                    HStack(spacing: 5) {
-                        let elapsed = watchDuration(snapshot.elapsed(at: timeline.date) / 1_000)
-                        Text(elapsed)
-                            .font(.system(.footnote, design: .rounded, weight: .bold).monospacedDigit())
-                            .lineLimit(1).minimumScaleFactor(0.65)
-                            .accessibilityLabel("训练计时 \(elapsed)")
-                        heartRate(at: timeline.date)
+                    let elapsed = watchDuration(snapshot.elapsed(at: timeline.date) / 1_000)
+                    let clock = Text(elapsed)
+                        .font(.system(.footnote, design: .rounded, weight: .bold).monospacedDigit())
+                        .lineLimit(1).minimumScaleFactor(0.65)
+                        .accessibilityLabel("训练计时 \(elapsed)")
+                    // 小表盘上练过一小时后放不下一行，改成上下两行。
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 5) {
+                            clock
+                            heartRate(at: timeline.date)
+                        }
+                        VStack(alignment: .leading, spacing: 0) {
+                            clock
+                            heartRate(at: timeline.date)
+                        }
                     }
                 }
                 Spacer(minLength: 0)
@@ -1185,7 +1248,8 @@ private struct SpotterWatchTrainingView: View {
                 .foregroundStyle(WatchTrainingColors.lime)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
-                Text("下一练 · \(scheduledDay(option.day))")
+                Text(option.phoneOnly == true && option.day == NativeWorkoutSession.day()
+                     ? "今天 · 在 iPhone 上跟练" : "下一练 · \(scheduledDay(option.day))")
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(WatchTrainingColors.secondary)
                 Text(option.title)
@@ -1481,9 +1545,13 @@ private struct SpotterWatchTrainingView: View {
     }
 
     private func complete(_ target: WatchSetTarget, usingTimer: Bool) {
+        submit(.completeSet, target, edited: values(for: target), usingTimer: usingTimer)
+    }
+
+    private func submit(_ action: NativeWatchWorkoutCommand.Action, _ target: WatchSetTarget,
+                        edited: WatchSetValues, usingTimer: Bool = false) {
         let original = WatchSetValues(target.set)
-        let edited = values(for: target)
-        workout.control(.completeSet, position: target.position,
+        workout.control(action, position: target.position,
                         weight: edited.weight == original.weight ? nil : edited.weight,
                         reps: edited.reps == original.reps ? nil : Int(edited.reps.rounded()),
                         seconds: usingTimer || edited.seconds == original.seconds ? nil : Int(edited.seconds.rounded()),
@@ -1602,17 +1670,21 @@ private struct SpotterWatchTrainingView: View {
                 Text(crownInput ? "点选数值后旋转表冠。" : "使用加减按钮调整重量、次数或时长。")
                     .font(.caption2).foregroundStyle(WatchTrainingColors.secondary)
                 if workout.canStop && !workout.isTrainingOnWatch {
-                    Button("断开手表") {
-                        workout.stop()
-                        showsSettings = false
-                    }
-                    .buttonStyle(WatchTrainingButton())
+                    Button("断开手表") { confirmsDisconnect = true }
+                        .buttonStyle(WatchTrainingButton())
                 }
                 Button("完成") { showsSettings = false }
                     .buttonStyle(WatchTrainingButton(primary: true))
             }
             .padding(9)
         }
+        .confirmationDialog("断开这块手表？", isPresented: $confirmsDisconnect, titleVisibility: .visible) {
+            Button("断开手表", role: .destructive) {
+                workout.stop()
+                showsSettings = false
+            }
+            Button("取消", role: .cancel) {}
+        } message: { Text("手表会停止记录心率和热量，iPhone 上的训练会继续。") }
         .background(WatchTrainingColors.background.ignoresSafeArea())
         .foregroundStyle(WatchTrainingColors.text)
     }
@@ -1715,6 +1787,10 @@ private struct WatchSetEntry: View {
         let bounds = 0...maximum
         if crownInput {
             valueLabel(title, text: text, selected: focused == field)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(title)
+                .accessibilityValue(text)
+                .accessibilityAddTraits(focused == field ? .isSelected : [])
                 .contentShape(Rectangle())
                 .onTapGesture { focused = field }
                 .focusable()
@@ -1743,6 +1819,7 @@ private struct WatchSetEntry: View {
         .frame(minHeight: 42)
         .padding(.horizontal, 7)
         .background(selected ? WatchTrainingColors.raised : WatchTrainingColors.surface, in: RoundedRectangle(cornerRadius: 10))
+        .overlay { if selected { RoundedRectangle(cornerRadius: 10).strokeBorder(WatchTrainingColors.lime, lineWidth: 1.5) } }
         .accessibilityElement(children: .combine)
     }
 }

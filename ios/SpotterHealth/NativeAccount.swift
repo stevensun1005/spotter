@@ -42,7 +42,8 @@ struct NativeProviderStatus: Equatable, Sendable {
 
 enum NativeAPIError: LocalizedError {
     case invalidRequest, invalidResponse, accountChanged, keychain, cancelled
-    case server(status: Int, message: String)
+    /// `body` 是服务器返回的原文，供需要读附加字段的调用方使用。
+    case server(status: Int, message: String, body: Data? = nil)
 
     var errorDescription: String? {
         switch self {
@@ -51,12 +52,17 @@ enum NativeAPIError: LocalizedError {
         case .accountChanged: return "当前登录已变更，请重试。"
         case .keychain: return "暂时无法访问安全的账号存储。请解锁手机后重试。"
         case .cancelled: return nil
-        case .server(_, let message): return message
+        case .server(_, let message, _): return message
         }
     }
 
     var statusCode: Int? {
-        if case .server(let status, _) = self { return status }
+        if case .server(let status, _, _) = self { return status }
+        return nil
+    }
+
+    var responseBody: Data? {
+        if case .server(_, _, let body) = self { return body }
         return nil
     }
 }
@@ -171,6 +177,8 @@ actor NativeAPI {
         settings.httpCookieStorage = nil
         settings.urlCredentialStorage = nil
         settings.urlCache = nil
+        // 每个请求自己设时限，这里只要不比最长的那个更短。
+        settings.timeoutIntervalForRequest = 70
         self.session = URLSession(configuration: settings, delegate: NativeNoRedirect(), delegateQueue: nil)
     }
 
@@ -218,6 +226,13 @@ actor NativeAPI {
         guard !didReadVault else { return }
         credential = try vault.load()
         didReadVault = true
+    }
+
+    /// 上次的登录还没核对过、登录页又开始新的登录时，先从内存放下。钥匙串里的保留，取消后「重新连接」仍能读回来。
+    fileprivate func setAsideUnverifiedSession() {
+        guard let credential, credential.cachedProfile() == nil else { return }
+        replaceCredential(nil)
+        didReadVault = false
     }
 
     fileprivate func finishLogin(_ path: String, body: Data, requireOAuthStatus: Bool) async throws -> NativeProfile {
@@ -286,7 +301,8 @@ actor NativeAPI {
         }
         guard (200..<300).contains(status) else {
             let message = (try? JSONDecoder().decode(Problem.self, from: result.data))?.error
-            throw NativeAPIError.server(status: status, message: message.map { String($0.prefix(300)) } ?? "服务器暂时无法处理此请求。")
+            throw NativeAPIError.server(status: status, message: message.map { String($0.prefix(300)) } ?? "服务器暂时无法处理此请求。",
+                                        body: result.data)
         }
         return result
     }
@@ -304,7 +320,15 @@ actor NativeAPI {
         let destination = configuration.betaSocialAPI(for: parts.percentEncodedPath, enabled: betaSocialEnabled) ?? configuration
         let route = parts.percentEncodedPath + (parts.percentEncodedQuery.map { "?" + $0 } ?? "")
         guard let url = URL(string: destination.origin + route), destination.contains(url) else { throw NativeAPIError.invalidRequest }
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 35)
+        let timeout: TimeInterval
+        switch (parts.path, method) {
+        // 起草计划时服务器最多用 55 秒，识别照片最多 35 秒，中途没有任何返回。
+        case ("/api/ai-coach", "POST"), ("/api/food-photo", "POST"): timeout = 65
+        // 这台手机已经退出，通知服务器只是补充，不让登录页一直等。
+        case ("/api/auth/sign-out", _): timeout = 8
+        default: timeout = 35
+        }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
         request.httpMethod = method
         request.httpShouldHandleCookies = false
         request.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -350,6 +374,11 @@ final class NativeAccount: NSObject, ObservableObject, ASWebAuthenticationPresen
     /// The saved session could not be read, usually because iOS woke the app while the phone was locked.
     @Published private(set) var isSessionLocked = false
     @Published private(set) var errorMessage: String?
+    /// 登录页的普通说明，例如账号已删除。
+    @Published private(set) var notice: String?
+    @Published private(set) var isSigningOut = false
+    /// 打开 App 时没连上服务器。回到前台或点「重新连接」时再试。
+    @Published private(set) var needsReconnect = false
 
     private var provisionedHandleOwner: String?
     private var browser: ASWebAuthenticationSession?
@@ -358,11 +387,13 @@ final class NativeAccount: NSObject, ObservableObject, ASWebAuthenticationPresen
 
     init(api: NativeAPI = NativeAPI()) { self.api = api; super.init() }
 
-    func restore() async {
+    /// `quietly` 不切到启动画面，登录页里已填的内容保留。
+    func restore(quietly: Bool = false) async {
         guard !isBusy else { return }
-        isRestoring = profile == nil
+        isRestoring = profile == nil && !quietly
         defer { isRestoring = false }
         await perform {
+            needsReconnect = true
             await api.observeExpiry { [weak self] in
                 self?.clearProfile()
                 self?.errorMessage = "登录已过期，请重新登录。"
@@ -393,17 +424,21 @@ final class NativeAccount: NSObject, ObservableObject, ASWebAuthenticationPresen
             }
             if profile == nil { providerStatus.clearLinks() }
             try await refreshProviderStatus()
+            needsReconnect = false
         }
     }
 
     func signIn(email: String, accessCode: String, allowAI: Bool = false) async {
         await perform {
+            await api.setAsideUnverifiedSession()
             let entry = AccessCodeSignIn(email: email.trimmingCharacters(in: .whitespacesAndNewlines),
                                          accessCode: accessCode.trimmingCharacters(in: .whitespacesAndNewlines))
             let signedIn = try await api.finishLogin("/api/auth/sign-in", body: JSONEncoder().encode(entry), requireOAuthStatus: false)
             if allowAI { NativeCoachConsent.allow(owner: signedIn.id) }
             profile = signedIn
+            notice = nil
             try await refreshProviderStatus()
+            needsReconnect = false
         }
     }
 
@@ -412,8 +447,23 @@ final class NativeAccount: NSObject, ObservableObject, ASWebAuthenticationPresen
     func linkApple() async { await oauth(.apple, mode: .link) }
     func linkGoogle() async { await oauth(.google, mode: .link) }
 
+    /// 账号在服务器上已经删掉。马上清掉本机登录，再把结果留在登录页，否则下一次请求会显示「登录已过期」。
+    func finishDeletion(_ message: String) async {
+        do {
+            _ = try await api.signOut { [weak self] in self?.showDeleted(message) }
+        } catch { showDeleted(message) }
+    }
+
+    private func showDeleted(_ message: String) {
+        clearProfile()
+        errorMessage = nil
+        notice = message
+    }
+
     func signOut() async {
         await perform {
+            isSigningOut = true
+            defer { isSigningOut = false }
             let revoked = try await api.signOut { [weak self] in self?.clearProfile() }
             if !revoked { errorMessage = "已在此手机退出，暂时无法通知服务器。" }
         }
@@ -475,6 +525,7 @@ final class NativeAccount: NSObject, ObservableObject, ASWebAuthenticationPresen
             let owner = profile?.id
             guard (mode == .link) == (owner != nil) else { throw NativeAPIError.accountChanged }
             guard let window = Self.activeWindow() else { throw NativeAPIError.invalidResponse }
+            if mode == .login { await api.setAsideUnverifiedSession() }
             let verifier = try Self.newVerifier()
             let challenge = Self.base64URL(Data(SHA256.hash(data: Data(verifier.utf8))))
             let body = try JSONEncoder().encode(FlowStart(mode: mode.rawValue, challenge: challenge,
@@ -510,9 +561,11 @@ final class NativeAccount: NSObject, ObservableObject, ASWebAuthenticationPresen
                 let signedIn = try await api.finishLogin(endpoint, body: result, requireOAuthStatus: true)
                 if allowAI { NativeCoachConsent.allow(owner: signedIn.id) }
                 profile = signedIn
+                notice = nil
             case .link: try await api.finishLink(endpoint, body: result)
             }
             try await refreshProviderStatus()
+            needsReconnect = false
         }
     }
 
@@ -589,7 +642,7 @@ final class NativeAccount: NSObject, ObservableObject, ASWebAuthenticationPresen
     private static func oauthError(_ reason: String) -> NativeAPIError {
         switch reason {
         case "use-access-code": return .server(status: 409, message: "这个邮箱已有训练搭子账号。请先用现有方式登录，再到账号设置绑定。")
-        case "link-conflict": return .server(status: 409, message: "这个登录方式已绑定到另一个训练搭子账号。")
+        case "link-conflict": return .server(status: 409, message: "这个登录方式已属于另一个训练搭子账号。想看那个账号里的记录，可以先退出，再用这个方式登录。两个账号的记录不会合并。")
         case "link-already-bound": return .server(status: 409, message: "当前账号已经绑定此登录方式。")
         case "oauth-expired", "link-expired": return .server(status: 400, message: "此次账号操作已过期，请重新发起。")
         default: return .server(status: 400, message: "登录或绑定未完成，请重试。")

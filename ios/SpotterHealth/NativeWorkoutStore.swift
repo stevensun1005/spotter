@@ -41,7 +41,7 @@ struct NativeWorkoutSyncLabel: View {
     var body: some View {
         Label(status.title, systemImage: status.icon)
             .font(.caption.weight(.semibold))
-            .foregroundStyle(status.needsAttention ? Color.red : SpotterPalette.muted)
+            .foregroundStyle(status.needsAttention ? SpotterPalette.danger : SpotterPalette.muted)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(status.title)
             .accessibilityIdentifier("workout-sync-status")
@@ -68,6 +68,7 @@ final class NativeWorkoutStore: ObservableObject {
     @Published private(set) var pendingCheckins: [NativeWorkoutEntry] = [] {
         didSet { rebuildLogs(); widgetRevision &+= 1 }
     }
+    /// 正在保存计划或动作资料。只锁计划和草稿的操作，进行中的训练照常记录。
     @Published private(set) var isBusy = false
     @Published private(set) var isLoading = false
     @Published var errorMessage: String?
@@ -82,6 +83,7 @@ final class NativeWorkoutStore: ObservableObject {
     @Published private(set) var proteinProducts: [NativeJSON] = []
     @Published private(set) var defaultProteinProductID: String?
     @Published private(set) var tracksWorkoutProtein = false
+    @Published private(set) var libraryLoaded = false
     @Published private(set) var libraryRows: [NativeJSON] = [] {
         didSet { catalogueProfiles = libraryRows.filter { $0["kind"].string == "exercise" }.map { $0["item"] } }
     }
@@ -93,9 +95,15 @@ final class NativeWorkoutStore: ObservableObject {
             }
         }
     }
+    /// 教练发来、还没答复的计划份数。
+    @Published private(set) var waitingCoachPlans = 0
     @Published private(set) var viewerName = "我"
     @Published private var viewerAnatomyVariant: NativeAnatomyVariant?
-    @Published private(set) var recentHistoryStart: String?
+    /// 训练概览读到过（联网或本机快照）。没读到时，空列表不代表没有内容。
+    var hasReadOverview: Bool { recentHistoryStart != nil }
+    @Published private(set) var recentHistoryStart: String? {
+        didSet { if oldValue != recentHistoryStart { scheduleIndexCache = nil } }
+    }
     @Published private var completedPlanIds: Set<String> = [] {
         didSet { scheduleIndexCache = nil; widgetRevision &+= 1 }
     }
@@ -111,6 +119,10 @@ final class NativeWorkoutStore: ObservableObject {
     private static let snapshotQueue = DispatchQueue(label: "app.spotter.health.workout-snapshot", qos: .utility)
     private var draftTask: Task<Void, Never>?
     private var draftAgain = false
+    /// 这份草稿上次读到或保存的云端版本。服务端不返回版本时没有它，保存会直接替换云端草稿。
+    private var draftBase: DraftBase?
+    /// 已发出但没收到结果的草稿。云端留着它时只是需要再存一次，不算另一台设备的改动。
+    private var unconfirmedDraft: NativeWorkoutEntry?
     private var pendingRemovalAfterUpload = false
     private var syncRetryTask: Task<Void, Never>?
     private var syncRetryAttempt = 0
@@ -121,7 +133,11 @@ final class NativeWorkoutStore: ObservableObject {
     private var localCompletedPlanIds: Set<String> = []
     private var lastSetCompletion: LastSetCompletion?
     private var receivedWatchCheckins: [UUID] = []
+    private var logsRevision = 0
     private var watchHistory: (revision: Int, history: NativeExerciseHistory)?
+    private var watchHistoryBuild: Task<Void, Never>?
+    /// 手表的「上次」数据算好后加一，界面据此再发一次给手表。
+    @Published private(set) var watchHistoryRevision = 0
 
     private(set) var plans: [NativeWorkoutEntry] = []
     private(set) var nutritionScheduleMinutes: [String: Int] = [:]
@@ -132,6 +148,7 @@ final class NativeWorkoutStore: ObservableObject {
     private var plannedExerciseNames: [String] = []
     private var sharedLogsByOwner: [String: [NativeWorkoutEntry]] = [:]
     private var scheduleIndexCache: NativeWorkoutScheduleIndex?
+    private var scheduleIndexCacheDay = ""
     private var savedDrafts: [NativeWorkoutEntry] = []
     private var savedLogs: [NativeWorkoutEntry] = []
     private(set) var widgetOverviewDay: String?
@@ -143,7 +160,10 @@ final class NativeWorkoutStore: ObservableObject {
     private var widgetNutritionInFlight = false
     private var reloadWidgetNutrition = false
     private var widgetNutritionUpdatedAt: Date?
-    var drafts: [NativeWorkoutEntry] { savedDrafts.filter { $0.id != active?.id } }
+    /// 已经结束、还在等上传的训练不再作为草稿出现，否则删除或继续它会丢掉这次打卡。
+    var drafts: [NativeWorkoutEntry] {
+        savedDrafts.filter { draft in draft.id != active?.id && !pendingCheckins.contains { $0.id == draft.id } }
+    }
     var latestSetCompletionID: UUID? { lastSetCompletion?.eventID }
 
     var undoableSet: NativeWorkoutSession.SetPosition? {
@@ -191,14 +211,19 @@ final class NativeWorkoutStore: ObservableObject {
     }
 
     var scheduleIndex: NativeWorkoutScheduleIndex {
-        if let scheduleIndexCache { return scheduleIndexCache }
+        let today = NativeWorkoutSession.day()
+        if let scheduleIndexCache, scheduleIndexCacheDay == today { return scheduleIndexCache }
         let shared = partnerLogs
         let completedRecords = (logs + shared).sorted(by: newestRecord)
         let completions = Dictionary(grouping: completedRecords.compactMap { record in
-            record.planKey.map { (key: $0, record: record) }
+            finishedPlanKey(record).map { (key: $0, record: record) }
         }, by: { $0.key }).mapValues { $0.map { $0.record } }
         let pendingPlans = plans.filter {
-            completions[$0.key] == nil && ($0.owner != owner || !hasCompletedPlan(id: $0.id))
+            if $0.owner == owner { return completions[$0.key] == nil && !hasCompletedPlan(id: $0.id) }
+            // 搭子共享的计划由我自己的打卡算完成。搭子先练完时，当天还可以一起练或补练，过了那天才收起。
+            if completions[$0.key]?.contains(where: { $0.owner == owner }) == true { return false }
+            // 搭子的打卡只读到近期。更早的计划分不清练没练完，不当作待训练。
+            return $0.day >= today || completions[$0.key] == nil && $0.day >= (recentHistoryStart ?? "")
         }.sorted { $0.day < $1.day }
         let records = logs + shared.filter { $0.planKey.flatMap { plansByKey[$0] } != nil }
         let index = NativeWorkoutScheduleIndex(
@@ -210,13 +235,26 @@ final class NativeWorkoutStore: ObservableObject {
             completedRecords: completedRecords
         )
         scheduleIndexCache = index
+        scheduleIndexCacheDay = today
         return index
+    }
+
+    /// 这次打卡完成的是哪一项计划。练了搭子共享的计划，打卡记在我名下，计划在搭子名下。
+    private func finishedPlanKey(_ record: NativeWorkoutEntry) -> NativeWorkoutEntry.Key? {
+        guard let key = record.planKey, record.owner == owner, plansByKey[key] == nil else { return record.planKey }
+        let shared = NativeWorkoutEntry.Key(owner: partnerID, id: key.id)
+        return plansByKey[shared] == nil ? key : shared
     }
 
     func anatomyVariant(for personID: String) -> NativeAnatomyVariant? {
         if personID == owner { return viewerAnatomyVariant }
         guard !partnerID.isEmpty, personID == partnerID, room["partnerTrainingShared"] != .bool(false) else { return nil }
         return NativeAnatomyVariant(rawValue: room["partner"]["anatomyVariant"].string)
+    }
+
+    /// 搭子在自己账号里设的肌群读不到，统计搭子时用动作库的标注。
+    func personalMuscles(for personID: String) -> [String: [String: Int]] {
+        personID == owner ? SecondaryMusclePanel.personalMuscles(catalogueProfiles) : [:]
     }
 
     func useSavedAnatomyVariant(_ variant: NativeAnatomyVariant?) {
@@ -257,6 +295,7 @@ final class NativeWorkoutStore: ObservableObject {
 
     private func rebuildLogs() {
         scheduleIndexCache = nil
+        logsRevision &+= 1
         let pendingIds = Set(pendingCheckins.map(\.id))
         logs = (pendingCheckins + savedLogs.filter { !pendingIds.contains($0.id) })
             .map { record in
@@ -286,6 +325,7 @@ final class NativeWorkoutStore: ObservableObject {
             if let completion = saved.lastSetCompletion, completion.workoutID == active?.id { lastSetCompletion = completion }
             setCountdown = saved.setCountdown
             draftNeedsSync = active != nil && (saved.draftNeedsSync ?? true)
+            draftBase = saved.draftBase.flatMap { $0.workoutID == active?.id ? $0 : nil }
             pendingCheckins = saved.pending.filter { $0.owner == owner && $0.kind == "log" }
             let queued = Set(pendingCheckins.map(\.id))
             rejectedCheckins = (saved.rejected ?? [:]).filter { queued.contains($0.key) }
@@ -298,6 +338,9 @@ final class NativeWorkoutStore: ObservableObject {
             recentHistoryStart = snapshot.historyFrom
             widgetHistory = snapshot.widgetHistory
             viewerAnatomyVariant = snapshot.viewerAnatomyVariant
+            // init 里赋值不会触发 didSet，动作资料要一起放回。
+            libraryRows = snapshot.library ?? []
+            catalogueProfiles = libraryRows.filter { $0["kind"].string == "exercise" }.map { $0["item"] }
             entries = snapshot.entries.filter { $0.owner == owner }
             rebuildEntries()
         } else { rebuildLogs() }
@@ -347,7 +390,10 @@ final class NativeWorkoutStore: ObservableObject {
         let setCountdown: NativeWorkoutSession.SetCountdown?
         var receivedWatchCheckins: [UUID]? = nil
         var rejected: [String: String]? = nil
+        var draftBase: DraftBase? = nil
     }
+
+    private struct DraftBase: Codable { let workoutID: String; let updated: String }
 
     private struct Snapshot: Codable {
         let origin: String
@@ -357,6 +403,8 @@ final class NativeWorkoutStore: ObservableObject {
         let historyFrom: String?
         let widgetHistory: WidgetHistory?
         let viewerAnatomyVariant: NativeAnatomyVariant?
+        /// 个人模板和动作资料，没有信号时也能从模板开练。
+        var library: [NativeJSON]? = nil
     }
 
     private struct WidgetHistory: Codable {
@@ -382,7 +430,8 @@ final class NativeWorkoutStore: ObservableObject {
             let recovery = Recovery(origin: origin, owner: owner, active: active, pending: pendingCheckins,
                                     discarded: discardedDrafts, draftNeedsSync: draftNeedsSync, lastSetCompletion: completion,
                                     setCountdown: activeSetCountdown, receivedWatchCheckins: receivedWatchCheckins,
-                                    rejected: rejectedCheckins.isEmpty ? nil : rejectedCheckins)
+                                    rejected: rejectedCheckins.isEmpty ? nil : rejectedCheckins,
+                                    draftBase: draftBase.flatMap { $0.workoutID == active?.id ? $0 : nil })
             try Self.writeLocal(recovery, to: cacheURL)
             return true
         } catch { errorMessage = "本机恢复记录未保存，请保持 App 打开并联网保存。"; return false }
@@ -395,7 +444,8 @@ final class NativeWorkoutStore: ObservableObject {
         let history = own.filter { $0.kind == "log" }.sorted { $0.updated > $1.updated }.prefix(120)
         let snapshot = Snapshot(origin: origin, owner: owner, entries: scheduled + history,
                                 completedPlanIds: completedPlanIds.sorted(), historyFrom: recentHistoryStart,
-                                widgetHistory: widgetHistory, viewerAnatomyVariant: viewerAnatomyVariant)
+                                widgetHistory: widgetHistory, viewerAnatomyVariant: viewerAnatomyVariant,
+                                library: libraryRows.filter { ["template", "exercise"].contains($0["kind"].string) })
         Self.snapshotQueue.async { try? Self.writeLocal(snapshot, to: snapshotURL) }
     }
 
@@ -418,7 +468,7 @@ final class NativeWorkoutStore: ObservableObject {
             let value = try await api.spotterRead("/api/workout?scope=overview", as: NativeWorkoutState.self)
             guard revision == localRevision, edit == entryRevision else { return }
             guard value.me.id == owner else {
-                entries = []; room = .null; viewerAnatomyVariant = nil
+                entries = []; room = .null; viewerAnatomyVariant = nil; waitingCoachPlans = 0
                 throw NativeWorkoutProblem.accountChanged
             }
             let anatomyVariant = value.me.anatomyVariant.flatMap(NativeAnatomyVariant.init(rawValue:))
@@ -450,6 +500,8 @@ final class NativeWorkoutStore: ObservableObject {
                 room = currentRoom
                 widgetRevision &+= 1
             }
+            let coachPlans = max(0, value.coachPlans ?? 0)
+            if waitingCoachPlans != coachPlans { waitingCoachPlans = coachPlans }
             if viewerName == loadedViewerName, let name = value.me.name { useConfirmedViewerName(name) }
             if let active, value.entries.contains(where: { $0.owner == owner && $0.kind == "log" && $0.id == active.id }) {
                 self.active = nil
@@ -457,6 +509,7 @@ final class NativeWorkoutStore: ObservableObject {
                 draftNeedsSync = false
                 persist()
             }
+            adoptNewerDraft(from: value.entries)
             if status != "云端已连接" { status = "云端已连接" }
             if errorMessage != nil { errorMessage = nil }
             await flushLocalChanges()
@@ -599,10 +652,16 @@ final class NativeWorkoutStore: ObservableObject {
         await loadHistory(from: from, through: through)
     }
 
+    func loadOlderHistory(weekOf date: Date) async {
+        let week = SpotterWeekDateStrip.dates(containing: date)
+        guard let first = week.first, let last = week.last else { return }
+        await loadOlderHistoryIfNeeded(from: spotterDay(first), through: spotterDay(last))
+    }
+
     func loadEarlierHistory(before: String) async -> String? {
         guard let first = nativePlanDate(before),
               let end = Calendar.current.date(byAdding: .day, value: -1, to: first),
-              let begin = Calendar.current.date(byAdding: .day, value: -30, to: end) else { return nil }
+              let begin = Calendar.current.date(byAdding: .day, value: -89, to: end) else { return nil }
         let next = NativeWorkoutSession.day(begin)
         return await loadHistoryPage(from: next, through: NativeWorkoutSession.day(end)) ? next : nil
     }
@@ -643,19 +702,24 @@ final class NativeWorkoutStore: ObservableObject {
         if viewerName != name { viewerName = name }
     }
 
-    func loadProteinPreferences() async {
+    /// 读取个人模板、动作资料和蛋白粉设置。读到最新内容时返回 true。
+    @discardableResult
+    /// 从别的页面顺带读取时，失败不清掉正在使用的蛋白粉设置。
+    func loadProteinPreferences(clearsOnFailure: Bool = true) async -> Bool {
         let revision = localRevision
         let edit = entryRevision
         do {
             let data = try await api.request("/api/library", method: "GET", json: nil, for: owner)
-            guard revision == localRevision, edit == entryRevision else { return }
+            guard revision == localRevision, edit == entryRevision else { return false }
             let library = try JSONDecoder().decode(NativeJSON.self, from: data)
             let rows = library["rows"].array
             if libraryRows != rows {
                 let schedule = libraryRows.first { $0["kind"].string == "schedule" }
                 libraryRows = rows
                 if schedule != rows.first(where: { $0["kind"].string == "schedule" }) { widgetRevision &+= 1 }
+                saveSnapshot()
             }
+            if !libraryLoaded { libraryLoaded = true }
             let products = rows.first { $0["kind"].string == "protein-warehouse" }?["products"].array ?? []
             if proteinProducts != products { proteinProducts = products }
             let preference = rows.first { $0["kind"].string == "protein-preference" }
@@ -663,11 +727,13 @@ final class NativeWorkoutStore: ObservableObject {
             if defaultProteinProductID != productID { defaultProteinProductID = productID }
             let tracks = preference.map { $0["enabled"] != .bool(false) } ?? !products.isEmpty
             if tracksWorkoutProtein != tracks { tracksWorkoutProtein = tracks }
+            return true
         } catch { /* Training can continue; no guessed or stale recipe is selected after an unreadable warehouse. */
-            guard revision == localRevision, edit == entryRevision else { return }
+            guard clearsOnFailure, revision == localRevision, edit == entryRevision else { return false }
             proteinProducts = []
             defaultProteinProductID = nil
             tracksWorkoutProtein = false
+            return false
         }
     }
 
@@ -696,6 +762,7 @@ final class NativeWorkoutStore: ObservableObject {
 
     func clearLocalData() {
         localRevision &+= 1
+        NativePlanDraftRecovery.clear(self)
         widgetOverviewDay = nil
         widgetHistory = nil
         widgetNutrition = nil
@@ -715,10 +782,15 @@ final class NativeWorkoutStore: ObservableObject {
         recentHistoryStart = nil
         lastSetCompletion = nil
         setCountdown = nil
+        draftBase = nil
+        unconfirmedDraft = nil
         receivedWatchCheckins = []
+        watchHistoryBuild?.cancel()
+        watchHistoryBuild = nil
         watchHistory = nil
-        active = nil; pendingCheckins = []; rejectedCheckins = [:]; entries = []; room = .null
+        active = nil; pendingCheckins = []; rejectedCheckins = [:]; entries = []; room = .null; waitingCoachPlans = 0
         libraryRows = []
+        libraryLoaded = false
         viewerAnatomyVariant = nil
         proteinProducts = []; defaultProteinProductID = nil; tracksWorkoutProtein = false
         if let cacheURL { try? FileManager.default.removeItem(at: cacheURL) }
@@ -742,7 +814,7 @@ final class NativeWorkoutStore: ObservableObject {
 
     private func removeDraft(_ entry: NativeWorkoutEntry, replacingWith replacement: NativeWorkoutEntry?) -> Bool {
         guard entry.owner == owner, entry.kind == "draft", UUID(uuidString: entry.id) != nil,
-              !isBusy, entry.key != active?.key || active?.session?.isRunning == false,
+              entry.key != active?.key || active?.session?.isRunning == false,
               active?.key == entry.key || drafts.contains(where: { $0.key == entry.key }) else { return false }
         let current = active
         let previousDirty = draftNeedsSync
@@ -808,7 +880,8 @@ final class NativeWorkoutStore: ObservableObject {
     }
 
     func resume(_ entry: NativeWorkoutEntry) {
-        guard active == nil, entry.owner == owner, entry.kind == "draft", let session = entry.session else { return }
+        guard active == nil, entry.owner == owner, entry.kind == "draft",
+              !pendingCheckins.contains(where: { $0.id == entry.id }), let session = entry.session else { return }
         var restored = session
         // A draft opened from another device keeps saved elapsed time until explicitly resumed here.
         if restored.isRunning { restored.pause(at: Int64(restored.raw["clock"]["runningSince"].number)) }
@@ -816,16 +889,19 @@ final class NativeWorkoutStore: ObservableObject {
         lastSetCompletion = nil
         active = entry
         active?.data = restored.raw
+        draftBase = .init(workoutID: entry.id, updated: entry.updated)
         errorMessage = nil
         changed()
     }
 
     func mutate(_ change: (inout NativeWorkoutSession) -> Void) {
-        guard var current = active, !isBusy, var session = current.session else { return }
+        guard var current = active, var session = current.session else { return }
         change(&session)
         guard current.data != session.raw else { return }
+        // 计时停着时只改心得、蛋白粉或设置，不算训练操作。这样第二天补记以后，仍能按前一天的时间结束。
+        let trained = current.session?.isRunning == true || session.isRunning || session.raw["rows"] != current.data["rows"]
         current.data = session.raw
-        current.updated = Date.now.formatted(.iso8601)
+        if trained { current.updated = Date.now.formatted(.iso8601) }
         active = current
         if setCountdown != nil, activeSetCountdown == nil { setCountdown = nil }
         changed()
@@ -833,7 +909,7 @@ final class NativeWorkoutStore: ObservableObject {
 
     @discardableResult
     func editExercises(workoutID: String, _ transform: (inout NativeWorkoutSession) -> NativeWorkoutSession.ExerciseEdit?) -> NativeWorkoutSession.ExerciseEdit? {
-        guard var entry = active, entry.id == workoutID, !isBusy, var session = entry.session,
+        guard var entry = active, entry.id == workoutID, var session = entry.session,
               let result = transform(&session), session.raw != entry.data else { return nil }
         let countdown = activeSetCountdown?.remapped(by: result)
         setCountdown = countdown.flatMap { $0.matches(session) ? $0 : nil }
@@ -852,7 +928,7 @@ final class NativeWorkoutStore: ObservableObject {
     }
 
     func startSetCountdown(at position: NativeWorkoutSession.SetPosition) {
-        guard !isBusy, activeSetCountdown == nil, let active, let session = active.session,
+        guard activeSetCountdown == nil, let active, let session = active.session,
               let target = session.countdownTarget(at: position) else { return }
         let now = NativeWorkoutSession.nowMilliseconds
         setCountdown = .init(workoutID: active.id, position: position,
@@ -865,7 +941,7 @@ final class NativeWorkoutStore: ObservableObject {
     }
 
     func cancelSetCountdown(at position: NativeWorkoutSession.SetPosition) {
-        guard !isBusy, activeSetCountdown?.position == position else { return }
+        guard activeSetCountdown?.position == position else { return }
         setCountdown = nil
         persist()
     }
@@ -881,6 +957,16 @@ final class NativeWorkoutStore: ObservableObject {
         mutate { $0.setLine(move: move, row: row, key: key, value: .number(bounded)) }
     }
 
+    /// 清掉误填的 RPE。这一组回到未填状态。
+    func clearEffort(move: Int, row: Int) {
+        mutate { session in
+            guard session.rows.indices.contains(move), session.rows[move].indices.contains(row) else { return }
+            var line = session.rows[move][row].object
+            guard line.removeValue(forKey: "rpe") != nil else { return }
+            var rows = session.rows; rows[move][row] = .object(line); session.raw["rows"] = .array(rows.map(NativeJSON.array))
+        }
+    }
+
     @discardableResult
     func toggleDone(move: Int, row: Int) -> Bool {
         guard let id = active?.id else { return false }
@@ -888,6 +974,9 @@ final class NativeWorkoutStore: ObservableObject {
         let previousPosition = undoableSet
         let countdown = activeSetCountdown.flatMap { $0.position == position ? $0 : nil }
         let now = NativeWorkoutSession.nowMilliseconds
+        // 开练后没做就放下三小时以上：计时已经停了，做完第一组时重新走。
+        let restarts = active?.session?.isRunning == false && active?.session?.completedSets == 0
+            && active?.idleSince(now: now, needsSet: false) != nil
         var completed = false
         mutate { session in
             guard let line = session.line(at: position) else { return }
@@ -900,6 +989,7 @@ final class NativeWorkoutStore: ObservableObject {
                     if previousPosition == nil { session.clearRest() }
                 }
             } else {
+                if restarts { session.resume(at: now) }
                 let measured = countdown?.recordedSeconds(at: session.elapsedMilliseconds(at: now))
                 if let action = session.completeSet(at: position, after: previousPosition, measuredSeconds: measured, now: now) {
                     lastSetCompletion = LastSetCompletion(workoutID: id, completion: action, eventID: UUID())
@@ -943,19 +1033,20 @@ final class NativeWorkoutStore: ObservableObject {
     func convertUnit(move: Int) {
         guard let session = active?.session, session.plan.exercises.indices.contains(move) else { return }
         let unit = session.plan.exercises[move]["unit"].string
-        let factor = unit == "kg" ? 1 / 0.45359237 : 0.45359237
-        guard session.rows[move].allSatisfy({ max($0["weight"].number, $0["right"]["weight"].number) * factor <= 2000 }), session.plan.exercises[move]["weight"].number * factor <= 2000 else {
+        let next = unit == "kg" ? "lb" : "kg"
+        let converted = { (value: NativeJSON) in NativeExerciseHistory.convert(value.number, from: unit, to: next) }
+        guard session.rows[move].allSatisfy({ max(converted($0["weight"]), converted($0["right"]["weight"])) <= 2000 }), converted(session.plan.exercises[move]["weight"]) <= 2000 else {
             errorMessage = "换算后超过单组可记录的最大重量。"; return
         }
         mutate { session in
             var moves = session.plan.exercises
-            moves[move]["unit"] = .string(unit == "kg" ? "lb" : "kg")
-            moves[move]["weight"] = .number((moves[move]["weight"].number * factor * 100).rounded() / 100)
+            moves[move]["unit"] = .string(next)
+            moves[move]["weight"] = .number(converted(moves[move]["weight"]))
             session.raw["plan"]["exercises"] = .array(moves)
             var rows = session.rows
             for index in rows[move].indices {
-                rows[move][index]["weight"] = .number((rows[move][index]["weight"].number * factor * 100).rounded() / 100)
-                if case .object = rows[move][index]["right"] { rows[move][index]["right"]["weight"] = .number((rows[move][index]["right"]["weight"].number * factor * 100).rounded() / 100) }
+                rows[move][index]["weight"] = .number(converted(rows[move][index]["weight"]))
+                if case .object = rows[move][index]["right"] { rows[move][index]["right"]["weight"] = .number(converted(rows[move][index]["right"]["weight"])) }
             }
             session.raw["rows"] = .array(rows.map(NativeJSON.array))
         }
@@ -980,13 +1071,26 @@ final class NativeWorkoutStore: ObservableObject {
         mutate { session in if session.isRunning { session.pause() } }
     }
 
+    /// 这次训练已经很久没有操作时，最后一次操作的时间。
+    var idleSince: Int64? { active?.idleSince() }
+
+    /// 回到 App 时先停掉忘了结束的计时。没有这一步，过夜的时间会算进训练，超过 24 小时后休息和计时组也会停在原处。
+    func settleIdleClock() {
+        guard var entry = active, entry.settleIdleClock() else { return }
+        setCountdown = nil
+        active = entry
+        changed()
+    }
+
     var watchBinding: String {
         SHA256.hash(data: Data((origin + "\n" + owner).utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
     var watchLaunchOptions: [NativeWatchLaunchOption] {
         let today = NativeWorkoutSession.day()
-        let upcoming = todayPendingPlans + (nextPlan(after: today).map { [$0] } ?? [])
+        // 多带一堂，今天的过去后表盘还能显示下一堂。
+        let next = nextPlan(after: today)
+        let upcoming = todayPendingPlans + [next, next.flatMap { nextPlan(after: $0.day) }].compactMap { $0 }
         let resume = (active ?? drafts.first { $0.day == today }).map {
             NativeWatchLaunchOption(id: $0.id, title: String($0.displayTitle.prefix(45)), day: today, isResume: true)
         }
@@ -996,20 +1100,22 @@ final class NativeWorkoutStore: ObservableObject {
             let plan = NativePlan(raw: entry.data)
             let supportsOffline = !plan.exercises.isEmpty && plan.video.isEmpty
             return NativeWatchLaunchOption(id: entry.id, title: String(entry.displayTitle.prefix(45)), day: entry.day,
-                                           isResume: false, plan: supportsOffline ? entry.data : nil)
+                                           isResume: false, plan: supportsOffline ? entry.data : nil,
+                                           restSeconds: supportsOffline ? NativePreferenceKey.restSeconds : nil,
+                                           phoneOnly: plan.exercises.isEmpty ? true : nil)
         }
         return (resume.map { [$0] } ?? []) + scheduled
     }
 
     func startWatchLaunch(_ request: NativeWatchNearbyLaunch) -> NativeWorkoutEntry? {
-        guard request.binding == watchBinding, !isBusy else { return nil }
+        guard request.binding == watchBinding else { return nil }
+        settleIdleClock()
         if let active, active.id == request.optionID || active.data["planId"].string == request.optionID {
             if active.session?.isRunning == false { toggleClock() }
             return self.active
         }
-        guard active == nil else { return nil }
-        let today = NativeWorkoutSession.day()
-        if let draft = drafts.first(where: { $0.id == request.optionID && $0.day == today }) {
+        guard active == nil, !isBusy else { return nil }
+        if let draft = drafts.first(where: { $0.id == request.optionID }) {
             resume(draft)
         } else if let scheduled = todayPendingPlans.first(where: { $0.id == request.optionID }) {
             guard !NativePlan(raw: scheduled.data).exercises.isEmpty else { return nil }
@@ -1048,20 +1154,37 @@ final class NativeWorkoutStore: ObservableObject {
         return true
     }
 
+    /// 训练中会补读更早的记录，记录变了就重算「上次」，几百次训练也不占主线程。算好之前手表先用原来的。
+    private func prepareWatchHistory() {
+        guard watchHistoryBuild == nil, watchHistory?.revision != logsRevision else { return }
+        let revision = logsRevision
+        let records = logs
+        let account = owner
+        watchHistoryBuild = Task { [weak self] in
+            let history = await Task.detached(priority: .userInitiated) {
+                NativeExerciseHistory(logs: records, owner: account)
+            }.value
+            guard !Task.isCancelled, let self else { return }
+            self.watchHistoryBuild = nil
+            self.watchHistory = (revision, history)
+            self.watchHistoryRevision &+= 1
+        }
+    }
+
     func watchSnapshot() -> NativeWatchWorkoutSnapshot? {
         guard let session = active?.session else { return nil }
-        if watchHistory?.revision != entryRevision {
-            watchHistory = (entryRevision, NativeExerciseHistory(logs: logs, owner: owner))
-        }
+        prepareWatchHistory()
         return .init(session: session, previous: undoableSet, countdown: activeSetCountdown, history: watchHistory?.history)
     }
 
     func applyWatchAction(_ command: NativeWatchWorkoutCommand, workoutID: String,
                           displayedWorkout: NativeWatchWorkoutSnapshot) -> NativeWatchWorkoutSnapshot? {
-        guard !isBusy, let entry = active, entry.owner == owner, entry.id == workoutID,
+        settleIdleClock()
+        guard let entry = active, entry.owner == owner, entry.id == workoutID,
               let session = entry.session else { return nil }
         // A phone edit can change positions before the next Watch snapshot has been published.
-        if command.position != nil, watchSnapshot() != displayedWorkout { return nil }
+        // 「上次」只供参考，晚到的历史记录不算训练进度变了。
+        if command.position != nil, watchSnapshot()?.withoutPrevious != displayedWorkout.withoutPrevious { return nil }
         let previous = undoableSet
         let position = command.position.map { NativeWorkoutSession.SetPosition(move: $0.move, row: $0.row) }
         switch command.action {
@@ -1078,6 +1201,9 @@ final class NativeWorkoutStore: ObservableObject {
                 completed = true
             }
             guard completed else { return nil }
+        case .editSet:
+            guard let position, session.nextSet(after: previous) == position, activeSetCountdown == nil else { return nil }
+            mutate { $0.applyWatchValues(command, at: position) }
         case .startSetTimer:
             guard let position, session.nextSet(after: previous) == position, activeSetCountdown == nil else { return nil }
             if let seconds = command.seconds {
@@ -1090,7 +1216,8 @@ final class NativeWorkoutStore: ObservableObject {
             cancelSetCountdown(at: position)
         case .finishWorkout:
             let snapshot = watchSnapshot()
-            return finishLocally() == nil ? nil : snapshot
+            // 手表上没有地方询问，忘了结束的训练直接按最后一次操作的时间保存。
+            return finishLocally(at: idleSince) == nil ? nil : snapshot
         case .setRunning:
             guard let running = command.running else { return nil }
             if running != session.isRunning { toggleClock() }
@@ -1121,13 +1248,21 @@ final class NativeWorkoutStore: ObservableObject {
         }
     }
 
-    private struct Upload: Encodable { let action: String; let expectedOwner: String; let id: String; let data: NativeJSON }
+    private struct Upload: Encodable {
+        let action: String; let expectedOwner: String; let id: String; let data: NativeJSON
+        /// 只有草稿带版本。云端已被另一台设备更新时返回 409 和当前草稿。
+        var base: String? = nil
+    }
     private struct Receipt: Decodable { let data: NativeJSON; let updated: String }
+    private struct DraftReceipt: Decodable { let updated: String? }
+    private struct DraftConflict: Decodable { let code: String?; let current: Receipt? }
 
     func saveDraft() async {
         guard draftNeedsSync, networkAvailable != false else { return }
         guard !draftSaveInFlight else { draftAgain = true; return }
         guard let snapshot = active, snapshot.kind == "draft" else { return }
+        let base = draftBase.flatMap { $0.workoutID == snapshot.id ? $0.updated : nil }
+        let unconfirmed = unconfirmedDraft.flatMap { $0.id == snapshot.id ? $0 : nil }
         draftSaveInFlight = true
         defer {
             draftSaveInFlight = false
@@ -1135,10 +1270,14 @@ final class NativeWorkoutStore: ObservableObject {
         }
         do {
             let revision = localRevision
-            let body = Upload(action: "draft", expectedOwner: owner, id: snapshot.id, data: snapshot.data)
-            _ = try await api.request("/api/workout", method: "POST", json: JSONEncoder().encode(body))
+            let body = Upload(action: "draft", expectedOwner: owner, id: snapshot.id, data: snapshot.checkpointedData(), base: base)
+            unconfirmedDraft = snapshot
+            let response = try await api.request("/api/workout", method: "POST", json: JSONEncoder().encode(body))
             guard revision == localRevision else { return }
+            unconfirmedDraft = nil
             guard active?.id == snapshot.id, active?.kind == "draft" else { return }
+            draftBase = (try? JSONDecoder().decode(DraftReceipt.self, from: response))?.updated
+                .map { DraftBase(workoutID: snapshot.id, updated: $0) }
             if active?.data == snapshot.data {
                 draftNeedsSync = false
                 localDraftSaved = persist()
@@ -1148,17 +1287,64 @@ final class NativeWorkoutStore: ObservableObject {
             else { draftAgain = true }
         } catch {
             guard !Task.isCancelled, active?.id == snapshot.id else { return }
+            if mergeConflictingDraft(error, base: base, unconfirmed: unconfirmed) { return }
             status = localDraftSaved ? "草稿已保存到本机，等待同步" : "本机保存失败"
             retryIfTransient(error)
         }
     }
 
-    func finish() async -> NativeWorkoutEntry? { finishLocally() }
+    /// 另一台设备更新过这份草稿：合并两边完成的组，再用新版本保存一次。
+    private func mergeConflictingDraft(_ error: Error, base: String?, unconfirmed: NativeWorkoutEntry?) -> Bool {
+        guard let failure = error as? NativeAPIError, failure.statusCode == 409, let body = failure.responseBody,
+              let conflict = try? JSONDecoder().decode(DraftConflict.self, from: body), conflict.code == "draft_conflict",
+              let current = conflict.current, current.updated != base,
+              let entry = active, let session = entry.session else { return false }
+        let cloud = NativeWorkoutEntry(id: entry.id, owner: owner, kind: "draft", updated: current.updated, data: current.data)
+        unconfirmedDraft = nil
+        draftBase = .init(workoutID: entry.id, updated: current.updated)
+        let own = unconfirmed.map { $0.data["rows"] == current.data["rows"] } ?? false
+        if !own, let theirs = cloud.session {
+            replaceActive(with: session.merged(with: theirs), updated: current.updated)
+            status = "已合并另一台设备上的训练进度"
+        }
+        draftAgain = true
+        return true
+    }
 
-    private func finishLocally() -> NativeWorkoutEntry? {
-        guard !isBusy, let current = active, let session = current.session else { return nil }
+    /// 这台设备没有未保存的改动时，直接跟上另一台设备的新进度。
+    private func adoptNewerDraft(from entries: [NativeWorkoutEntry]) {
+        guard let entry = active, !isBusy, !draftNeedsSync, !draftSaveInFlight, activeSetCountdown == nil,
+              let base = draftBase, base.workoutID == entry.id, let session = entry.session,
+              let cloud = entries.first(where: { $0.id == entry.id && $0.owner == owner && $0.kind == "draft" }),
+              cloud.updated > base.updated, let theirs = cloud.session else { return }
+        draftBase = .init(workoutID: entry.id, updated: cloud.updated)
+        replaceActive(with: session.adopting(theirs), updated: cloud.updated)
+    }
+
+    private func replaceActive(with session: NativeWorkoutSession, updated: String) {
+        guard var entry = active else { return }
+        // 另一台设备改过组才算更晚的操作。只改心得或停表不算，否则忘了结束的训练会记成今天。
+        if session.raw["rows"] != entry.data["rows"], updated > entry.updated { entry.updated = updated }
+        // 动作换了顺序或增减过时，原来的位置已经不是刚完成或正在计时的那一组。
+        func moves(_ session: NativeWorkoutSession) -> [[String]] {
+            session.plan.exercises.map { [$0["name"].string, $0["catalogueId"].string] }
+        }
+        if let current = entry.session, moves(current) != moves(session) {
+            lastSetCompletion = nil
+            setCountdown = nil
+        }
+        entry.data = session.raw
+        active = entry
+        if setCountdown != nil, activeSetCountdown == nil { setCountdown = nil }
+        localDraftSaved = persist()
+    }
+
+    func finish(at end: Int64? = nil) async -> NativeWorkoutEntry? { finishLocally(at: end) }
+
+    private func finishLocally(at end: Int64? = nil) -> NativeWorkoutEntry? {
+        guard let current = active, let session = current.session else { return nil }
         do {
-            let final = try session.finalizing()
+            let final = try session.finalizing(at: end ?? NativeWorkoutSession.nowMilliseconds)
             draftTask?.cancel()
             let checkin = NativeWorkoutEntry(id: current.id, owner: owner, kind: "log", updated: ISO8601DateFormatter().string(from: Date()), data: final.raw)
             let oldPending = pendingCheckins
@@ -1260,6 +1446,13 @@ final class NativeWorkoutStore: ObservableObject {
     /// 把被云端拒绝的打卡放回队列再上传一次。
     func retryRejectedCheckin(id: String) async {
         guard rejectedCheckins[id] != nil else { return }
+        // 旧版本可能存下超过服务器长度的心得或名称，重试前截到能上传的长度。
+        if let index = pendingCheckins.firstIndex(where: { $0.id == id }) {
+            var data = pendingCheckins[index].data
+            if data["note"] != .null { data["note"] = .string(data["note"].string.limited(toUTF16: 1500)) }
+            data["plan"]["title"] = .string(data["plan"]["title"].string.limited(toUTF16: 100))
+            pendingCheckins[index].data = data
+        }
         rejectedCheckins[id] = nil
         persist()
         await syncLocalChanges()
@@ -1355,6 +1548,7 @@ final class NativeWorkoutStore: ObservableObject {
             var row = template
             row["updated"] = receipt["updated"]
             libraryRows = [row] + libraryRows.filter { $0["kind"].string != "template" || $0["id"].string != id }
+            saveSnapshot()
         }
     }
 
@@ -1364,6 +1558,7 @@ final class NativeWorkoutStore: ObservableObject {
             let receipt = try JSONDecoder().decode(NativeJSON.self, from: response)
             guard receipt["ok"].bool else { throw NativeAPIError.invalidResponse }
             libraryRows.removeAll { $0["kind"].string == "template" && $0["id"].string == id }
+            saveSnapshot()
         }
     }
 
@@ -1419,6 +1614,7 @@ final class NativeWorkoutStore: ObservableObject {
                 throw NativeAPIError.invalidResponse
             }
             entries = entries.filter { $0.kind != "plan" || $0.key != plan.key }
+            saveSnapshot()
         }
     }
 
@@ -1462,7 +1658,29 @@ final class NativeWorkoutStore: ObservableObject {
         let revision = localRevision
         let body: NativeJSON = .object(["action": .string("editLog"), "id": .string(record.id),
                                        "revision": .string(record.updated), "data": data])
-        let payload = try await api.request("/api/workout", method: "POST", json: JSONEncoder().encode(body), for: owner)
+        let payload: Data
+        do {
+            payload = try await api.request("/api/workout", method: "POST", json: JSONEncoder().encode(body), for: owner)
+        } catch let failure as NativeAPIError where failure.statusCode == 409 {
+            // 换成云端的最新版本，关闭后重新打开就能接着改。日期可能在别处改到了别的日子，最近的打卡一起重读。
+            let day = data["date"].string
+            let first = day.isEmpty ? record.day : min(record.day, day)
+            _ = await loadHistoryPage(from: min(first, recentHistoryStart ?? first),
+                                      through: max(record.day, day, NativeWorkoutSession.day()))
+            guard revision == localRevision else { throw NativeWorkoutProblem.accountChanged }
+            // 仍没读到时保留原来的记录，编辑页和已填的内容不会消失。
+            if !entries.contains(where: { $0.key == record.key && $0.kind == "log" }) { entries.append(record) }
+            saveSnapshot()
+            // 上次其实已经保存，只是没收到回复。
+            if let latest = entries.first(where: { $0.key == record.key && $0.kind == "log" }), latest.updated != record.updated,
+               ["date", "minutes", "note", "rows", "cardio", "proteinProduct"].allSatisfy({ latest.data[$0] == data[$0] }),
+               latest.data["plan"]["title"] == data["plan"]["title"],
+               latest.data["plan"]["exercises"].array.map({ $0["name"].string }) == data["plan"]["exercises"].array.map({ $0["name"].string }) {
+                invalidateWidgetHistory(for: record.day, day)
+                return latest
+            }
+            throw failure
+        }
         let receipt = try JSONDecoder().decode(Receipt.self, from: payload)
         guard revision == localRevision else { throw NativeWorkoutProblem.accountChanged }
         var saved = record
@@ -1470,6 +1688,7 @@ final class NativeWorkoutStore: ObservableObject {
         saved.data = receipt.data
         entryRevision &+= 1
         entries = entries.map { $0.key == saved.key && $0.kind == "log" ? saved : $0 }
+        saveSnapshot()
         invalidateWidgetHistory(for: record.day, saved.day)
         return saved
     }
@@ -1495,8 +1714,10 @@ final class NativeWorkoutStore: ObservableObject {
         defer { isBusy = false }
         let body: NativeJSON = .object(["action": .string("save"), "expectedOwner": .string(owner),
                                        "data": .object(["kind": .string("exercise"), "item": item])])
+        let revision = localRevision
         do {
             let response = try await api.request("/api/library", method: "POST", json: JSONEncoder().encode(body))
+            guard revision == localRevision else { return NativeWorkoutProblem.accountChanged.localizedDescription }
             let updated = try JSONDecoder().decode(NativeJSON.self, from: response)["updated"]
             let row: NativeJSON = .object(["kind": .string("exercise"), "item": item, "updated": updated])
             if let previous = libraryRows.firstIndex(where: { $0["kind"].string == "exercise" && $0["item"]["name"] == item["name"] }) {
@@ -1504,6 +1725,7 @@ final class NativeWorkoutStore: ObservableObject {
             } else {
                 libraryRows.insert(row, at: 0)
             }
+            saveSnapshot()
             return nil
         } catch { return error.localizedDescription }
     }
@@ -1525,9 +1747,14 @@ final class NativeWorkoutStore: ObservableObject {
         guard !isBusy else { return "正在保存，请稍后重试。" }
         isBusy = true
         defer { isBusy = false }
+        let revision = localRevision
         do {
-            _ = try await api.request(path, method: "POST", json: JSONEncoder().encode(body))
-            await load()
+            _ = try await api.request(path, method: "POST", json: JSONEncoder().encode(body), for: owner)
+            guard revision == localRevision else { return NativeWorkoutProblem.accountChanged.localizedDescription }
+            // 正在刷新时，那次读取可能早于这次保存。等它结束后再读一次。
+            entryRevision &+= 1
+            if isLoading { reloadAfterPlanWrite = true }
+            else { await load() }
             return nil
         } catch { return error.localizedDescription }
     }
