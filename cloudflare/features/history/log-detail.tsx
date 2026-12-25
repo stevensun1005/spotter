@@ -22,9 +22,11 @@ import type { ProteinProduct } from "@/features/training/protein";
 import type { TrainingEntry } from "@/shared/state";
 
 export function LogDetail({ log, close, own, whoop, onTemplate, onEdit, today, share, trackProtein,
-  proteinProducts, defaultProteinProductId, pendingSync, sex }: {
+  proteinProducts, defaultProteinProductId, pendingSync, signedOut, syncProblem, onRetrySync, onDiscard, sex }: {
   log: TrainingEntry; close: () => void; own: boolean; whoop?: WhoopStatus; onTemplate?: () => void;
-  today?: string; onEdit?: (next: Session) => Promise<void>; trackProtein?: boolean; pendingSync?: boolean;
+  today?: string; onEdit?: (next: Session) => Promise<void>; trackProtein?: boolean; pendingSync?: boolean; signedOut?: boolean;
+  /** Why the server refused this check-in. It then waits for the user instead of being sent again. */
+  syncProblem?: string; onRetrySync?: () => void; onDiscard?: () => void;
   proteinProducts?: readonly ProteinProduct[];
   defaultProteinProductId?: string;
   share?: { name: string; owner: string; logs: TrainingEntry[] };
@@ -32,6 +34,7 @@ export function LogDetail({ log, close, own, whoop, onTemplate, onEdit, today, s
 }) {
   const [editing, setEditing] = useState(false);
   const [sharing, setSharing] = useState(false);
+  const [discarding, setDiscarding] = useState(false);
   const { data: catalogue } = useCatalogue();
   const { volume, sets } = sessionTotals(log.data);
   const muscles = useMemo(() => summarize([log], catalogue?.rows ?? [], "all").primary.regions, [catalogue, log]);
@@ -67,7 +70,18 @@ export function LogDetail({ log, close, own, whoop, onTemplate, onEdit, today, s
         : log.data.proteinShake && log.data.proteinProduct && <ProteinProductSummary product={log.data.proteinProduct} />)}
       {log.data.note && <p className="note">{log.data.note}</p>}
       {log.data.plan.video && <VideoLink url={log.data.plan.video} />}
-      {pendingSync && <p className="muted" role="status">已在本机打卡，联网后自动同步</p>}
+      {pendingSync && !syncProblem && <p className="muted" role="status">已在本机打卡，{signedOut ? "重新登录后" : "联网后"}自动同步</p>}
+      {syncProblem && <section className="sync-notice" role="alert">
+        <strong>这次打卡没有保存到云端</strong>
+        <p>{syncProblem}记录目前只在这个浏览器里。</p>
+        {discarding ? <div><span>删除后无法恢复。</span>
+          <button className="button outline small" type="button" onClick={() => setDiscarding(false)}>保留</button>
+          <button className="button primary small" type="button" onClick={onDiscard}>确认删除</button>
+        </div> : <div>
+          <button className="button outline small" type="button" onClick={() => setDiscarding(true)}>删除这次打卡</button>
+          <button className="button primary small" type="button" onClick={onRetrySync}>重试上传</button>
+        </div>}
+      </section>}
       {own && !pendingSync && <HeartPanel id={log.id} session={log.data} whoopResult={whoop} />}
       {Object.keys(muscles).length > 0 && <details className="card padded">
         <summary>肌群分布</summary><Anatomy weights={muscles} showIntensity sex={sex} />

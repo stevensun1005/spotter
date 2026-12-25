@@ -59,10 +59,11 @@ import { useLibrary } from "@/features/library/use-library";
 import { PlanActions } from "@/features/plans/plan-actions";
 import { MovePlan, ScheduleSettings } from "@/features/plans/schedule-view";
 import { blocked, openSchedule, type MovePreview, type Schedule } from "@/features/plans/schedule";
-import { makeWorkoutTabClocks, pauseClock, resumeClock } from "@/features/training/clock";
+import { makeWorkoutTabClocks, pauseClock, resumeClock, workoutElapsed } from "@/features/training/clock";
 import { finalizeCheckin, mergePendingCheckins, type CheckinReceipt, type CheckinUpload, type QueuedCheckin } from "@/features/training/checkin-outbox";
 import { useCheckinOutbox } from "@/features/training/use-checkin-outbox";
 import { applyStateChanges, type StateChanges } from "@/features/training/state-changes";
+import { mergeDrafts, sameDraft } from "@/features/training/merge-draft";
 import { refreshDraftPlan } from "@/features/training/refresh-plan";
 import { parsePlanMove } from "@/features/exercises/move-name";
 import { PlanSequence } from "@/features/training/plan-sequence";
@@ -99,6 +100,8 @@ const pageTitles: Partial<Record<View, string>> = {
 };
 // The page keeps its copy of the records current with small updates and reads everything again after this long.
 const fullRefreshMs = 10 * 60_000;
+const orphanDraftSync = "草稿已在其他设备删除，完成后另存为一次打卡";
+const signedOut = "登录已过期";
 const demoUser = { id: "demo", name: "我" };
 const demoPartner = { id: "demo-partner", name: "搭子" };
 
@@ -126,8 +129,8 @@ async function post(body: unknown) {
     body: JSON.stringify(body), signal: AbortSignal.timeout(12000),
   });
   if (!response.ok) {
-    const data = await response.json().catch(() => null) as { error?: string } | null;
-    throw Object.assign(new Error(data?.error || "云端保存失败，请重试。"), { status: response.status });
+    const data = await response.json().catch(() => null) as { error?: string; code?: string; current?: unknown } | null;
+    throw Object.assign(new Error(data?.error || "云端保存失败，请重试。"), { status: response.status, code: data?.code, current: data?.current });
   }
   return response;
 }
@@ -195,6 +198,11 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
   const [pendingDrafts, setPendingDrafts] = useState<Record<string, Session>>({});
   const pendingRef = useRef<Record<string, Session>>({});
   const deletedDrafts = useRef(new Set<string>());
+  // The stored copy each draft in this tab was last saved to or loaded from.
+  const draftBase = useRef(new Map<string, string>());
+  const lastSent = useRef(new Map<string, Session>());
+  // Drafts deleted on another device that already have done sets. They stay in this browser until finished or deleted here.
+  const orphanDrafts = useRef(new Set<string>());
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const queue = useRef(Promise.resolve());
   const refreshId = useRef(0);
@@ -260,6 +268,7 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
         headers: known && { "If-None-Match": known.tag } });
       if (generation !== refreshId.current) return;
       if (response.status === 401 && requiresSignIn) { recoverSession("expired"); return; }
+      if (response.status === 401) { setCloud(signedOut); return; }
       if (response.status === 304) { setCloud("云端已连接"); return; }
       if (!response.ok) throw new Error();
       const next = await response.json() as State | StateChanges;
@@ -294,17 +303,33 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
     setToast("打卡已同步到云端");
     void refresh();
   }, [viewer?.id, refresh]);
-  const { pending: pendingCheckins, enqueue: enqueueCheckin, has: hasQueuedCheckin } =
+  const { pending: pendingCheckins, enqueue: enqueueCheckin, has: hasQueuedCheckin, retry: retryCheckin, discard: discardQueuedCheckin } =
     useCheckinOutbox(viewer?.id, uploadCheckin, receiveCheckin, refresh);
+
+  const replaceDraft = useCallback((id: string, data: Session) => {
+    liveClocks.remember(id, data);
+    setOverlay((value) => value?.kind === "session" && value.id === id ? { ...value, data } : value);
+  }, [liveClocks]);
 
   const flushDraft = useCallback((id: string, data: Session) => {
     if (!viewer) { setSync("本机草稿"); return; }
     const snapshot = pauseClock(data);
+    const drop = () => {
+      liveClocks.forget(id);
+      const next = { ...pendingRef.current };
+      delete next[id];
+      setPending(next);
+    };
     queue.current = queue.current.then(async () => {
-      if (redirecting.current || !navigator.onLine || hasQueuedCheckin(id) || deletedDrafts.current.has(id) || pendingRef.current[id] !== data) return;
+      if (redirecting.current || !navigator.onLine || hasQueuedCheckin(id) || deletedDrafts.current.has(id) ||
+        orphanDrafts.current.has(id) || pendingRef.current[id] !== data) return;
       setSync("正在保存");
+      const previous = lastSent.current.get(id);
+      lastSent.current.set(id, snapshot);
       try {
-        await post({ action: "draft", id, data: snapshot, expectedOwner: viewer.id });
+        const response = await post({ action: "draft", id, data: snapshot, expectedOwner: viewer.id, base: draftBase.current.get(id) ?? "" });
+        const { updated } = await response.json() as { updated: string };
+        draftBase.current.set(id, updated);
         if (pendingRef.current[id] === data) {
           const next = { ...pendingRef.current };
           delete next[id];
@@ -313,17 +338,27 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
         }
         setState((current) => {
           if (current.entries.some((entry) => entry.id === id && entry.owner === viewer.id && entry.kind === "log")) return current;
-          const entry: Entry = { id, data: snapshot, owner: viewer.id, kind: "draft", updated: new Date().toISOString() };
+          const entry: Entry = { id, data: snapshot, owner: viewer.id, kind: "draft", updated };
           return { ...current, entries: [entry, ...current.entries.filter((row) => row.id !== id || row.owner !== viewer.id)] };
         });
       } catch (reason) {
-        const status = (reason as { status?: number })?.status;
-        if (status === 409) {
-          liveClocks.forget(id);
-          const next = { ...pendingRef.current };
-          delete next[id];
-          setPending(next);
-          setSync("已在其他设备打卡");
+        const { status, code, current } = reason as { status?: number; code?: string; current?: { data: Session; updated: string } };
+        const latest = pendingRef.current[id];
+        if (code === "draft_conflict" && current && latest) {
+          // Continued on another device since this copy was loaded. Keep the done sets of both and save the result.
+          // When the stored copy is one this tab sent without seeing the answer, only the save has to be repeated.
+          const own = previous && sameDraft(previous, current.data);
+          const merged = own ? latest : mergeDrafts(latest, current.data);
+          draftBase.current.set(id, current.updated);
+          setPending({ ...pendingRef.current, [id]: merged });
+          if (!own) { replaceDraft(id, merged); setToast("已合并另一台设备上的训练进度"); }
+          flushDraftRef.current(id, merged);
+        } else if (code === "draft_deleted" && latest && sessionTotals(latest).sets > 0) {
+          orphanDrafts.current.add(id);
+          setSync(orphanDraftSync);
+        } else if (status === 409) {
+          drop();
+          setSync(code === "draft_deleted" ? "草稿已在其他设备删除" : "已在其他设备打卡");
           void refresh();
         } else {
           setSync("草稿待同步");
@@ -331,7 +366,28 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
         }
       }
     });
-  }, [viewer, setPending, refresh, hasQueuedCheckin, liveClocks, requiresSignIn]);
+  }, [viewer, setPending, refresh, hasQueuedCheckin, liveClocks, requiresSignIn, replaceDraft]);
+  const flushDraftRef = useRef(flushDraft);
+  useEffect(() => { flushDraftRef.current = flushDraft; }, [flushDraft]);
+
+  const openSession = useRef<{ id: string; data: Session }>(undefined);
+  useEffect(() => { openSession.current = overlay?.kind === "session" ? overlay : undefined; }, [overlay]);
+  useEffect(() => {
+    if (!viewer) return;
+    for (const entry of state.entries) {
+      // A draft with unsaved changes here goes through the conflict check when it is saved.
+      if (entry.kind !== "draft" || entry.owner !== viewer.id || pendingRef.current[entry.id]) continue;
+      const known = draftBase.current.get(entry.id);
+      if (known !== undefined && entry.updated <= known) continue;
+      draftBase.current.set(entry.id, entry.updated);
+      const open = openSession.current;
+      if (known === undefined || open?.id !== entry.id) continue;
+      // The open workout was continued on another device. Show its sets and keep this tab's clock going.
+      const now = Date.now();
+      replaceDraft(entry.id, { ...entry.data, clock: { elapsed: Math.max(workoutElapsed(open.data, now), workoutElapsed(entry.data, now)),
+        runningSince: open.data.clock?.runningSince == null ? null : now } });
+    }
+  }, [viewer, state.entries, replaceDraft]);
 
   useEffect(() => {
     let drafts: Record<string, Session> = {};
@@ -370,7 +426,9 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
 
   const { me, room } = state;
   const entries = useMemo(() => mergePendingCheckins(state.entries, pendingCheckins, me.id), [state.entries, pendingCheckins, me.id]);
-  const pendingLog = overlay?.kind === "log" && pendingCheckins.some((item) => item.owner === overlay.log.owner && item.id === overlay.log.id);
+  const queuedLog = overlay?.kind === "log" ? pendingCheckins.find((item) => item.owner === overlay.log.owner && item.id === overlay.log.id) : undefined;
+  const pendingLog = Boolean(queuedLog);
+  const rejectedCheckins = pendingCheckins.filter((item) => item.rejected);
   useEffect(() => {
     if (!returnToLog || cloud !== "云端已连接") return;
     const log = entries.find((entry): entry is Log => entry.kind === "log" && entry.owner === me.id && entry.id === returnToLog.id);
@@ -625,7 +683,7 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
   function upsertLocalDraft(id: string, data: Session) {
     liveClocks.remember(id, data);
     setPending({ ...pendingRef.current, [id]: data });
-    setSync(demo ? "本机草稿" : "草稿待同步");
+    setSync(demo ? "本机草稿" : orphanDrafts.current.has(id) ? orphanDraftSync : "草稿待同步");
     if (saveTimer.current) clearTimeout(saveTimer.current);
     saveTimer.current = setTimeout(() => flushDraft(id, data), 420);
   }
@@ -710,7 +768,7 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
         if (viewer) void refresh();
       }
       setToast(demo ? "演示打卡完成" : queued
-        ? navigator.onLine ? "打卡已在本机保存，正在同步" : "离线打卡已保存，联网后自动同步"
+        ? cloud === signedOut ? "打卡已在本机保存，重新登录后自动同步" : navigator.onLine ? "打卡已在本机保存，正在同步" : "离线打卡已保存，联网后自动同步"
         : "打卡已同步到云端");
       setOverlay({ kind: "log", log: record });
       trainingNav.leave();
@@ -776,13 +834,15 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
 
   if (sessionRedirect) return <main className="content" role="status">正在验证登录状态…</main>;
 
+  const toastNotice = toast && <div className="toast" role="status"><Check size={17} />{toast}</div>;
   if (trainingNav.id) {
     if (overlay?.kind === "session" && overlay.id === trainingNav.id && !completedWorkout) {
       return <AnatomySubject.Provider value={me.anatomyVariant}><Workout key={overlay.id} onExercise={setExercise} data={overlay.data} trackProtein={trackProtein}
         proteinProducts={proteinProducts} defaultProteinProductId={defaultProteinProductId} close={() => { close(); trainingNav.leave(); }}
         loadHistory={loadHistory}
         update={(data) => { setOverlay({ ...overlay, data }); upsertLocalDraft(overlay.id, data); }}
-        finish={() => void finishSession(overlay.id, overlay.data)} error={warning} pending={busy} sync={sync} />{exerciseDialog}</AnatomySubject.Provider>;
+        finish={() => void finishSession(overlay.id, overlay.data)} error={warning} pending={busy}
+        sync={cloud === signedOut ? "登录已过期，训练先保存在这个浏览器里" : sync} />{exerciseDialog}{toastNotice}</AnatomySubject.Provider>;
     }
     return <TrainingNotice loading={!draftsReady || cloud === "正在连接" || Boolean(routeDraft)}
       finished={Boolean(completedWorkout)} onBack={trainingNav.leave}
@@ -801,6 +861,11 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
   return <AnatomySubject.Provider value={me.anatomyVariant}><div className={calendarOpen ? "app app-history" : "app"}>
     <div className="stage">
       <main className={view === "today" ? "content content-today" : view === "nutrition" ? "content content-nutrition" : assistantPage ? "content content-coach" : "content"}>
+        {cloud === signedOut && <section className="card sync-notice" role="alert">
+          <strong>{signedOut}</strong>
+          <p>重新登录前，训练和打卡只保存在这个浏览器里，其他改动无法保存。{pendingCheckins.length > 0 && "有 " + pendingCheckins.length + " 次打卡等待上传。"}</p>
+          <a className="button primary small" href={signInPath()}><LogIn size={16} aria-hidden="true" /> 重新登录</a>
+        </section>}
         {view === "today" && <>
           <header className="home-toolbar">
             <div className="home-toolbar-start">
@@ -816,6 +881,11 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
               <Settings size={21} aria-hidden="true" />
             </button>
           </header>
+          {rejectedCheckins.length > 0 && <section className="card sync-notice" aria-label="没有保存到云端的打卡">
+            <strong>{rejectedCheckins.length} 次打卡没有保存到云端</strong>
+            {rejectedCheckins.map((item) => <div key={item.id}><span>{shortDate(item.data.date)} · {item.data.plan.title}</span>
+              <button className="button outline small" type="button" onClick={() => open({ kind: "log", log: item })}>处理</button></div>)}
+          </section>}
           {demo && <p className="muted home-demo">正在查看示例数据。<a href={signInPath()}>登录训练搭子</a>以同步记录。</p>}
           <div id="today-nutrition" hidden={nutritionPreferences.collapsed}>
             {!nutritionPreferences.collapsed && <HomeNutrition key={viewer?.id ?? "guest"} owner={viewer?.id ?? ""} today={today}
@@ -1030,7 +1100,7 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
                 if (!summary) return undefined;
                 if (!viewer) return "请先登录训练搭子，再查看你的训练统计。";
                 if (cloud === "正在连接") return "训练记录还在同步，稍后再问我一次。";
-                if (cloud === "云端连接异常") return "暂时读不到完整的云端训练记录，连接恢复后再问我一次。";
+                if (cloud === "云端连接异常" || cloud === signedOut) return "暂时读不到完整的云端训练记录，连接恢复后再问我一次。";
                 return summary;
               },
               saveWeight: viewer ? ({ id, date, kg }) => library.save({ kind: "nutrition", id, date, entry: { type: "weight", kg } }, undefined, viewer.id) : undefined,
@@ -1119,7 +1189,9 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
       proteinProducts={proteinProducts} defaultProteinProductId={defaultProteinProductId}
       sex={(overlay.log.owner === me.id ? me.anatomyVariant : partnerWithDetails?.anatomyVariant) ?? null}
       share={viewer && overlay.log.owner === me.id ? { name: me.name, owner: me.id, logs } : undefined}
-      pendingSync={pendingLog}
+      pendingSync={pendingLog} signedOut={cloud === signedOut} syncProblem={queuedLog?.rejected}
+      onRetrySync={() => retryCheckin(overlay.log.id)}
+      onDiscard={() => { discardQueuedCheckin(overlay.log.id); close(); setToast("这次打卡已删除"); void refresh(); }}
       onEdit={viewer && overlay.log.owner === me.id && !pendingLog ? (data) => saveLogEdit(overlay.log, data) : undefined}
       onTemplate={viewer && overlay.log.owner === me.id && !pendingLog ? () => openTemplate(overlay.log.data.plan) : undefined} />}
     {overlay?.kind === "pair" && <Dialog title="搭子空间" onClose={close}>
@@ -1144,6 +1216,6 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
         {warning && <p className="inline-error" role="alert">{warning}</p>}
       </div>
     </Dialog>}
-    {toast && <div className="toast" role="status"><Check size={17} />{toast}</div>}
+    {toastNotice}
   </div></AnatomySubject.Provider>;
 }

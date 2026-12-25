@@ -26,9 +26,11 @@ registerHooks({ resolve(specifier, context, next) {
 
 const { GET, POST } = await import("../app/api/workout/route.ts");
 const {
-  finalizeCheckin, hasWorkoutCheckinKey, isCheckinQueued, mergePendingCheckins, queueCheckin, readCheckins, replayCheckin,
+  checkinRejected, discardCheckin, finalizeCheckin, hasWorkoutCheckinKey, isCheckinQueued, mergePendingCheckins, queueCheckin, readCheckins,
+  replayCheckin, setCheckinRejected,
 } = await import("../features/training/checkin-outbox.ts");
 const { draftSessionSchema, sessionSchema, startFreeSession, startSession } = await import("../features/training/model.ts");
+const { mergeDrafts, sameDraft } = await import("../features/training/merge-draft.ts");
 const { crossedRestDeadline, restReminderMode } = await import("../features/training/rest-reminder.ts");
 
 const owner = "member:a";
@@ -741,4 +743,89 @@ test("an automatic carb week settles each day once it has ended", async (t) => {
   assert.equal(firstOpenDay(from("Not/AZone"), at), "2026-11-24");
   assert.equal(firstOpenDay(new Request(url), at), "2026-11-24");
   assert.equal(firstOpenDay(new Request(url), Date.parse("2026-11-24T11:59:00Z")), "2026-11-23");
+});
+
+test("a finished workout is saved even after its draft was deleted on another device", async (t) => {
+  const sql = database(t);
+  worker.owner = owner;
+  const storage = memoryStorage();
+  assert.equal((await POST(request({ action: "draft", id: logId, data: workout() }))).status, 200);
+  assert.equal((await POST(request({ action: "delete", id: logId, kind: "draft" }))).status, 200);
+  const deleted = await POST(request({ action: "draft", id: logId, data: workout() }));
+  assert.equal(deleted.status, 409);
+  assert.equal((await deleted.json()).code, "draft_deleted");
+
+  queueCheckin(storage, owner, logId, finalizeCheckin(workout(), end));
+  const post = async (body) => {
+    const response = await POST(request({ action: "log", ...body }));
+    if (!response.ok) throw Object.assign(new Error((await response.json()).error), { status: response.status });
+    return response.json();
+  };
+  const [first, second] = await Promise.all([replayCheckin(storage, owner, logId, post), replayCheckin(storage, owner, logId, post)]);
+  assert.equal(first.id, logId);
+  assert.equal(second.id, logId);
+  assert.deepEqual(readCheckins(storage, owner), []);
+  assert.deepEqual(sql.prepare("SELECT id, kind FROM entries").all().map((row) => ({ ...row })), [{ id: logId, kind: "log" }]);
+  assert.equal((await POST(request({ action: "draft", id: logId, data: workout() }))).status, 409);
+});
+
+test("a refused check-in keeps its reason on the device until it is retried or deleted", () => {
+  const storage = memoryStorage();
+  queueCheckin(storage, owner, logId, finalizeCheckin(workout(), end));
+  for (const status of [400, 409, 413, 422]) assert.equal(checkinRejected(Object.assign(new Error(), { status })), true);
+  for (const status of [401, 403, 429, 500, undefined]) assert.equal(checkinRejected(Object.assign(new Error(), { status })), false);
+  setCheckinRejected(storage, owner, logId, "有字段超出允许范围，请检查后重试。");
+  assert.equal(readCheckins(storage, owner)[0].rejected, "有字段超出允许范围，请检查后重试。");
+  setCheckinRejected(storage, owner, logId, undefined);
+  assert.equal(readCheckins(storage, owner)[0].rejected, undefined);
+  discardCheckin(storage, owner, logId);
+  assert.deepEqual(readCheckins(storage, owner), []);
+});
+
+test("a draft edited from an outdated copy is refused with the stored one, and older clients keep replacing it", async (t) => {
+  database(t);
+  worker.owner = owner;
+  const save = async (data, base) => {
+    const response = await POST(request({ action: "draft", id: logId, data, ...(base === undefined ? {} : { base }) }));
+    return { status: response.status, body: await response.json() };
+  };
+  const first = await save(workout(false), "");
+  assert.equal(first.status, 200);
+  await new Promise((resolve) => setTimeout(resolve, 3));
+  const phone = await save(workout(true));
+  assert.equal(phone.status, 200);
+  const stale = await save(workout(false), first.body.updated);
+  assert.equal(stale.status, 409);
+  assert.equal(stale.body.code, "draft_conflict");
+  assert.equal(stale.body.current.updated, phone.body.updated);
+  assert.equal(stale.body.current.data.rows[0][0].done, true);
+  assert.equal((await save(workout(true), phone.body.updated)).status, 200);
+  assert.equal((await POST(request({ action: "log", id: logId, data: finalizeCheckin(workout(), end).data }))).status, 200);
+  const finished = await save(workout(), phone.body.updated);
+  assert.equal(finished.status, 409);
+  assert.equal(finished.body.code, undefined);
+});
+
+test("merging two copies of a draft keeps the sets done on either device", () => {
+  const session = (rows, extra = {}) => ({
+    plan: { ...plan, exercises: rows.map((row, i) => ({ name: "动作 " + i, sets: row.length, reps: 8, weight: 20, unit: "kg", seconds: 0 })) },
+    planId: "", date: plan.date, started: start, clock: { elapsed: 60_000, runningSince: null }, minutes: 0, note: "", finishedVideo: false,
+    rows: rows.map((row) => row.map((weight) => ({ weight: weight || 20, reps: 8, seconds: 0, done: weight > 0 }))), ...extra,
+  });
+  const local = session([[30, 0], [0, 0]], { clock: { elapsed: 10_000, runningSince: start } });
+  const cloud = session([[25, 25, 0], [40, 0]], { note: "手机上写的" });
+  const merged = mergeDrafts(local, cloud, start + 5_000);
+  assert.deepEqual(merged.rows.map((row) => row.map(({ weight, done }) => done ? weight : 0)), [[30, 25, 0], [40, 0]]);
+  assert.deepEqual(merged.plan.exercises.map(({ sets }) => sets), [3, 2]);
+  assert.equal(merged.note, "手机上写的");
+  assert.deepEqual(merged.clock, { elapsed: 60_000, runningSince: start + 5_000 });
+  assert.equal(draftSessionSchema.safeParse(merged).success, true);
+
+  const { clock, ...rest } = structuredClone(cloud);
+  assert.equal(sameDraft(cloud, { clock, ...rest }), true, "field order does not matter");
+  assert.equal(sameDraft(cloud, local), false);
+
+  const longer = session([[25], [40], [10]]);
+  assert.equal(mergeDrafts(local, longer, start).rows.length, 3, "the copy with more done sets wins when exercises differ");
+  assert.equal(mergeDrafts(longer, local, start).rows.length, 3);
 });

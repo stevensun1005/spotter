@@ -31,7 +31,8 @@ const mutation = z.discriminatedUnion("action", [
   moveChoiceSchema.extend({ action: z.literal("previewMove") }),
   moveChoiceSchema.extend({ action: z.literal("move"), token: z.string().regex(/^[a-f0-9]{64}$/) }),
   z.object({ action: z.literal("delete"), id, kind: z.enum(["plan", "draft"]), revision: planRevisionSchema.optional(), expectedOwner }),
-  z.object({ action: z.literal("draft"), id, data: draftSessionSchema, expectedOwner }),
+  // base is the stamp of the copy this draft was edited from. Without it the draft always replaces the stored one.
+  z.object({ action: z.literal("draft"), id, data: draftSessionSchema, expectedOwner, base: z.string().max(40).optional() }),
   z.object({ action: z.literal("log"), id, data: sessionSchema, expectedOwner }),
   z.object({ action: z.literal("editLog"), id, data: sessionSchema, revision: z.string().min(1).max(40) }),
   z.object({ action: z.literal("create") }),
@@ -191,11 +192,12 @@ export const POST = api(async (request) => {
   const name = user.fullName || user.email.split("@")[0];
   const timestamp = Date.now();
   const now = new Date(timestamp).toISOString();
-  const save = (itemId: string, kind: Entry["kind"], data: unknown) => db.prepare(
+  const save = (itemId: string, kind: Entry["kind"], data: unknown, base?: string) => db.prepare(
     "INSERT INTO entries (owner, id, kind, payload, updated) VALUES (?, ?, ?, ?, ?) " +
     "ON CONFLICT (owner, id) DO UPDATE SET kind = excluded.kind, payload = excluded.payload, updated = excluded.updated " +
-    "WHERE entries.kind = 'draft' AND excluded.kind IN ('draft', 'log')"
-  ).bind(owner, itemId, kind, JSON.stringify(data), now);
+    // A finished workout also wins over a deletion of its draft on another device.
+    "WHERE (entries.kind = 'draft' AND excluded.kind IN ('draft', 'log') OR entries.kind = 'deleted-draft' AND excluded.kind = 'log')" + (base === undefined ? "" : " AND entries.updated = ?")
+  ).bind(owner, itemId, kind, JSON.stringify(data), now, ...(base === undefined ? [] : [base]));
 
   if (body.action === "previewMove") {
     return reply(await previewMove(db, owner, body));
@@ -231,7 +233,7 @@ export const POST = api(async (request) => {
     } else if (body.data.finishedVideo && !body.data.plan.video) {
       return reply({ error: "这次训练没有视频链接。" }, 400);
     }
-    const write = save(body.id, body.action, body.data);
+    const write = save(body.id, body.action, body.data, body.action === "draft" ? body.base : undefined);
     const notify = body.action === "log" && shouldNotifyWorkout(body.data, friendCurrentDay(request), timestamp);
     const writes = [
       write,
@@ -240,7 +242,15 @@ export const POST = api(async (request) => {
       ...(body.action === "log" && body.data.proteinProduct ? [syncWorkoutProteinMeal(db, owner, body.id, body.data, now)] : []),
     ];
     const [saved, notifications] = writes.length > 1 ? await db.batch<NotificationEvent>(writes) : [await write.run<NotificationEvent>()];
-    if (!saved.meta.changes && body.action === "draft") return reply({ error: "此训练已打卡，草稿不能继续修改。" }, 409);
+    if (body.action === "draft") {
+      if (saved.meta.changes) return reply({ ok: true, updated: now });
+      const stored = await db.prepare("SELECT kind, payload, updated FROM entries WHERE owner = ? AND id = ?")
+        .bind(owner, body.id).first<{ kind: string; payload: string; updated: string }>();
+      if (stored?.kind === "draft") return reply({ error: "这份草稿已在另一台设备更新。", code: "draft_conflict",
+        current: { data: JSON.parse(stored.payload), updated: stored.updated } }, 409);
+      return stored?.kind === "deleted-draft" ? reply({ error: "这份草稿已在另一台设备删除。", code: "draft_deleted" }, 409)
+        : reply({ error: "此训练已打卡，草稿不能继续修改。" }, 409);
+    }
     if (body.action === "log") {
       if (saved.meta.changes) {
         if (notify && notifications) await dispatchNotifications(db, env, notifications.results ?? []);

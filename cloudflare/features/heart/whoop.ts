@@ -76,7 +76,7 @@ export async function readWhoopWorkout(request: Request, code: string, window: T
     method: "POST", body: new URLSearchParams({
       code, grant_type: "authorization_code", client_id: id, client_secret: secret,
       redirect_uri: publicOrigin(request) + callbackPath,
-    }), redirect: "error", cache: "no-store", signal: AbortSignal.timeout(10_000),
+    }), redirect: "manual", cache: "no-store", signal: AbortSignal.timeout(10_000),
   });
   if (!token.ok) throw new Error("WHOOP authorization failed");
   const { access_token } = tokenSchema.parse(await token.json());
@@ -88,7 +88,7 @@ export async function readWhoopWorkout(request: Request, code: string, window: T
   // The search covers one workout window; cap pagination for outsized accounts.
   for (let page = 0; page < 3; page++) {
     const response = await fetch(url, {
-      headers: { Authorization: "Bearer " + access_token }, redirect: "error", cache: "no-store", signal: AbortSignal.timeout(10_000),
+      headers: { Authorization: "Bearer " + access_token }, redirect: "manual", cache: "no-store", signal: AbortSignal.timeout(10_000),
     });
     if (!response.ok) throw new Error("WHOOP workout request failed");
     const collection = collectionSchema.parse(await response.json());
