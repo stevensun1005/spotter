@@ -132,3 +132,11 @@ test("per-side loads preserve both actual weights, and the weaker side controls 
   const baseline = recommendLoads(move, [next], history([log(pounds, [completed(45, 12, { right: { weight: 50, reps } })], "2026-11-19")]))[0];
   assert.deepEqual(baseline, { weight: 20.41, rightWeight: 22.68, reason: "history" });
 });
+
+test("a per-side weight counts both sides whether 单臂 or 每手 stands in the name or in the cue", async () => {
+  const { setVolumeKg } = await import("../features/training/volume.ts");
+  const volume = (name, cue) => setVolumeKg(completed(20, 10), { name, cue, unit: "kg" });
+  for (const [name, cue] of [["哑铃划船", "单臂交替"], ["单臂哑铃划船", ""], ["哑铃卧推（每手）", undefined], ["A1 哑铃卧推（每手）", "慢放"],
+    ["哑铃卧推", "每手 20 公斤"], ["Single-arm row", undefined]]) assert.equal(volume(name, cue), 400, name + " / " + cue);
+  for (const [name, cue] of [["杠铃卧推", ""], ["单臂哑铃划船", "总重"], ["哑铃推举（只做左侧）", "单臂"]]) assert.equal(volume(name, cue), 200, name + " / " + cue);
+});

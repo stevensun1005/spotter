@@ -93,6 +93,8 @@ test("documented custom exercises use the same cover as their demo and participa
   const cable = filterRows(entries, { query: "单臂绳索开胸转体", part: "back", type: "mobility",
     equipment: "cable", terms: [], any: false, gear: [] }).rows;
   assert.deepEqual(cable.map(({ name }) => name), ["单臂绳索开胸转体"]);
+  const search = { query: "单臂绳索开胸转体", part: "", type: "", equipment: "", terms: [], any: false };
+  assert.equal(filterRows(entries, { ...search, gear: ["dumbbell"] }).rows.length, 1, "the gear filter keeps the person's own moves");
 
   const name = "合成动作甲";
   const original = customCatalogueEntry(name, blankProfile(name), data, motions);

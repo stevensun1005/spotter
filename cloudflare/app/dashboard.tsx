@@ -144,6 +144,17 @@ async function uploadCheckin(body: CheckinUpload): Promise<CheckinReceipt> {
 const message = (reason: unknown, fallback: string) =>
   reason instanceof Error && reason.name === "Error" ? reason.message : fallback;
 
+function MovementCard({ plan, onExercise }: { plan: Plan; onExercise: (choice: ExerciseChoice) => void }) {
+  // The list reads the whole exercise library, so it waits until somebody opens it.
+  const [opened, setOpened] = useState(false);
+  return <details className="card movement-card" onToggle={(event) => { if (event.currentTarget.open) setOpened(true); }}>
+    <summary className="movement-toggle">
+      <h2><span>动作清单</span><span className="movement-meta"><span className="count-label">{plan.exercises.length} 个动作</span><ChevronDown size={18} aria-hidden="true" /></span></h2>
+    </summary>
+    <div className="movement-content">{opened && <PlanSequence plan={plan} onExercise={onExercise} />}</div>
+  </details>;
+}
+
 export default function Dashboard({ viewer, requiresSignIn, initialDate, initialWorkoutId, heartReturn, profileRef, authNotice }: {
   viewer: State["me"] | null; initialDate: string; initialWorkoutId?: string; heartReturn?: { id: string; result: WhoopStatus }; profileRef?: string;
   authNotice?: OAuthNotice; requiresSignIn: boolean;
@@ -1041,13 +1052,8 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
                 {current.data.durationNote && <p className="hero-duration-note">{current.data.durationNote}</p>}
               </section>
               {(todaysPlans.length > 1) && <section className="card plan-list">{todaysPlans.slice(1).map(renderPlan)}</section>}
-              {current.data.exercises.length > 0 && <details className="card movement-card" key={current.id + ":" + selected}>
-                <summary className="movement-toggle">
-                  <h2><span>动作清单</span><span className="movement-meta"><span className="count-label">{current.data.exercises.length} 个动作</span><ChevronDown size={18} aria-hidden="true" /></span></h2>
-                </summary>
-                <div className="movement-content"><PlanSequence plan={current.data}
-                  onExercise={(choice) => setExerciseSelection({ choice, owner: current.owner })} /></div>
-              </details>}
+              {current.data.exercises.length > 0 && <MovementCard key={current.id + ":" + selected} plan={current.data}
+                onExercise={(choice) => setExerciseSelection({ choice, owner: current.owner })} />}
               {current.data.video && <section className="card padded"><VideoLink url={current.data.video} /></section>}
             </> : recordsMissing ? recordsMissing : selectedPlanCompletions.length > 0 ? null : <section className="card empty-state"><span className="tile mint"><Dumbbell /></span><h3>{myToday.length && selected === today ? "今天已完成打卡" : "这天还没有安排"}</h3>{selected !== today && <button className="button outline small" onClick={() => go("plans")}>去安排训练</button>}</section>}
             {selectedPlanCompletions.length > 0 && <section className="card plan-list" aria-label="已完成训练">{selectedPlanCompletions.map(renderPlan)}</section>}
@@ -1141,11 +1147,11 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
             <button type="button" aria-pressed={statsTab === "history"} onClick={() => setStatsTab("history")}>打卡历史</button>
           </div>
           {!libraryReady && library.error && <button className="button outline small" type="button" onClick={() => void library.load()}>{library.error}</button>}
-          {recordsMissing ? recordsMissing : calendarOpen ? <History today={today} self={me.id} partner={partnerWithDetails ? partnerName : undefined} logs={logs}
+          {recordsMissing ? recordsMissing : calendarOpen ? <History today={today} self={me.id} partner={partnerWithDetails ? partnerName : undefined} partnerFrom={room?.partnerCheckinsFrom} logs={logs}
             orderByDay={new Map(library.rows.flatMap((item) => item.kind === "history-order" ? [[item.id, item.entries] as const] : []))}
             saveOrder={viewer ? (date, entries) => library.save({ kind: "history-order", id: date, entries }) : undefined}
             show={(log) => open({ kind: "log", log })} /> :
-            <Stats today={today} self={me.id} partner={partnerWithDetails && partnerName ? { ...partnerWithDetails, name: partnerName } : null} logs={logs} maxFormula={display.maxFormula}
+            <Stats today={today} self={me.id} partner={partnerWithDetails && partnerName ? { ...partnerWithDetails, name: partnerName } : null} partnerFrom={room?.partnerCheckinsFrom} logs={logs} maxFormula={display.maxFormula}
               onExercise={(choice, owner) => setExerciseSelection({ choice, owner })}
               pinned={library.rows.find((item) => item.kind === "stats-pins")?.ids}
               savePins={viewer && libraryReady ? (ids) => library.save({ kind: "stats-pins", ids }) : undefined} />}

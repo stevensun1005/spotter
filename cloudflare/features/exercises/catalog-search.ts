@@ -32,7 +32,8 @@ export function filterRows<T extends Pick<CatalogEntry, "id" | "name" | "en" | "
   const score = new Map<string, number>();
   const scoped = rows.filter((row) => {
     if (part && row.part !== part) return false;
-    if (!equipment && gear.length && row.equipment && row.equipment !== "body weight" && !gear.includes(row.equipment)) return false;
+    // The person's own moves stay in view, whatever gear they are filed under.
+    if (!equipment && gear.length && !("personal" in row) && row.equipment && row.equipment !== "body weight" && !gear.includes(row.equipment)) return false;
     if (groups.length) {
       const contains = (terms: string[]) => terms.some((key) => row.muscles[key] > 0 || (row.target === "shins" && key === "tibialis"));
       if (!(any ? groups.some(contains) : groups.every(contains))) return false;

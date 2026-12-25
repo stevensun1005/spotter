@@ -131,8 +131,10 @@ function Performance({ current, comparison, onExercise, pinned = defaultPins, sa
   </section>;
 }
 
-export function Stats({ today, logs, self, partner, onExercise, pinned, savePins, maxFormula }: {
+export function Stats({ today, logs, self, partner, partnerFrom, onExercise, pinned, savePins, maxFormula }: {
   today: string; logs: TrainingEntry[]; self: string; partner: Person | null;
+  /** The first day of the partner's training this person may see. */
+  partnerFrom?: string;
   onExercise: (choice: ExerciseChoice, owner: string) => void; pinned?: string[]; savePins?: (ids: string[]) => Promise<void>;
   maxFormula?: import("@/features/exercises/history").MaxFormula;
 }) {
@@ -194,6 +196,8 @@ export function Stats({ today, logs, self, partner, onExercise, pinned, savePins
         </div>}
       </div>
     </div>
+    {subject !== self && partnerFrom && range.from < partnerFrom && <p className="card padded muted" role="note">
+      你或搭子开启了「仅显示最近 3 天」，这里只统计 {partnerFrom} 起的训练。</p>}
     {!customValid ? <p className="card padded" role="alert">请选择有效日期，范围最长 10 年。</p> : <>
       <section className="stats-tiles stats-summary-tiles" aria-label="本期训练数据">{(Object.keys(metrics) as Metric[]).map((id) => {
         const item = metrics[id]; const Icon = metricIcons[id]; const value = current.total[id];

@@ -1,8 +1,11 @@
 "use client";
 
-import { lateView } from "@/shared/late-view";
+import { prefetchCatalogue } from "@/features/exercises/open-gym";
+import { lateView, loadLater } from "@/shared/late-view";
 
 // The order is the order they load in once the home page has its records.
+// The exercise list comes first: a workout uses it for demos and suggested weights.
+loadLater(prefetchCatalogue);
 export const NutritionView = lateView(() => import("@/features/nutrition/nutrition-view").then((module) => module.NutritionView));
 export const PlanAssistant = lateView(() => import("@/features/import/plan-assistant").then((module) => module.PlanAssistant));
 export const CoachMealPhoto = lateView(() => import("@/features/nutrition/meal-editor").then((module) => module.CoachMealPhoto));

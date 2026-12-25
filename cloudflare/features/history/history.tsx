@@ -24,8 +24,8 @@ function moveMonth(first: string, step: number) {
   return date.toISOString().slice(0, 10);
 }
 
-export function History({ today, logs, self, partner, show, orderByDay, saveOrder }: {
-  today: string; logs: TrainingEntry[]; self: string; partner: string | undefined; show: (entry: TrainingEntry) => void;
+export function History({ today, logs, self, partner, partnerFrom, show, orderByDay, saveOrder }: {
+  today: string; logs: TrainingEntry[]; self: string; partner: string | undefined; partnerFrom?: string; show: (entry: TrainingEntry) => void;
   orderByDay?: ReadonlyMap<string, readonly string[]>; saveOrder?: (date: string, ids: string[]) => Promise<void>;
 }) {
   const [scope, setScope] = useState<HistorySubject>("all");
@@ -54,6 +54,8 @@ export function History({ today, logs, self, partner, show, orderByDay, saveOrde
   }
   const activeLogs = active ? byDate.get(active) ?? [] : [];
   const ownLogs = activeLogs.filter((log) => log.owner === self);
+  // Before this day the partner's training is not shared, which is not the same as no training.
+  const partnerHidden = Boolean(partner && subject !== "self" && active && partnerFrom && active < partnerFrom);
   const shownLogs = editing ? orderedOwnLogs(activeLogs, self, editing) : activeLogs;
 
   function closeDay() {
@@ -126,7 +128,9 @@ export function History({ today, logs, self, partner, show, orderByDay, saveOrde
           </> : <button type="button" className="button outline small" onClick={() => setEditing(ownLogs.map((log) => log.id))}>排序我的训练</button>}
         </div>}
         {error && <p className="inline-error" role="alert">{error}</p>}
-        {!activeLogs.length && <p className="history-no-records">{subject === "partner" ? "搭子这一天还没有训练记录。" : "这一天还没有训练记录。"}</p>}
+        {!activeLogs.length && !(partnerHidden && subject === "partner") && <p className="history-no-records">
+          {subject === "partner" ? "搭子这一天还没有训练记录。" : partnerHidden ? "你这一天还没有训练记录。" : "这一天还没有训练记录。"}</p>}
+        {partnerHidden && <p className="history-no-records">搭子这一天的训练未公开。</p>}
         {shownLogs.map((log) => {
           const mine = log.owner === self;
           const position = mine ? editing?.indexOf(log.id) ?? -1 : -1;

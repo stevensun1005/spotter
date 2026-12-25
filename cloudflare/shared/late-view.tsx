@@ -55,6 +55,9 @@ export function lateView<Props extends object>(load: () => Promise<ComponentType
   };
 }
 
+/** Adds other work, such as a data file, to what `loadLateModules` does. */
+export const loadLater = (start: () => Promise<void>) => { starts.push(start); };
+
 /** Loads every late module one after the other while the browser has nothing else to do. */
 export function loadLateModules() {
   let stopped = false;
