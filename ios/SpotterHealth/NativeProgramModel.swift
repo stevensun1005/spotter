@@ -344,6 +344,8 @@ struct NativeTrainingProgram: Codable, Equatable, Identifiable {
             }
             source = try JSONDecoder().decode(Self.self, from: JSONEncoder().encode(envelope["program"]))
         }
+        // AI 改过的周期常带 null 和空字符串，和普通计划一样先去掉。
+        for index in source.sessions.indices { source.sessions[index].plan = NativePlanImport.tidied(source.sessions[index].plan) }
         try source.validate()
         source.renewIDs()
         try source.validate()

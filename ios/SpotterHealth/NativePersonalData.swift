@@ -156,7 +156,8 @@ struct NativeBodyLibrary: Decodable, Sendable {
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = .current
         formatter.dateFormat = "yyyy-MM-dd"
-        formatter.isLenient = false
+        // 夏令时从零点开始的那天没有 00:00。不存在的日期由下面的往返核对挡住。
+        formatter.isLenient = true
         var ids = Set<String>()
         for row in items {
             if row["kind"].string == "body-profile" {

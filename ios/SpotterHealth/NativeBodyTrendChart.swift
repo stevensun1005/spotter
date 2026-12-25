@@ -168,10 +168,10 @@ struct NativeBodyTrendChart: View {
 
     private func axisDate(_ date: Date) -> String {
         let span = snapshot.calendar.dateComponents([.day], from: snapshot.firstDay, to: snapshot.lastDay).day ?? 0
-        let locale = Locale(identifier: "zh_CN")
-        if span > 1_095 { return date.formatted(.dateTime.year().locale(locale)) }
-        if span > 365 { return date.formatted(.dateTime.year(.twoDigits).month(.defaultDigits).locale(locale)) }
-        return date.formatted(.dateTime.month(.defaultDigits).day(.defaultDigits).locale(locale))
+        let style = Date.FormatStyle(locale: Locale(identifier: "zh_CN"), calendar: snapshot.calendar)
+        if span > 1_095 { return date.formatted(style.year()) }
+        if span > 365 { return date.formatted(style.year(.twoDigits).month(.defaultDigits)) }
+        return date.formatted(style.month(.defaultDigits).day(.defaultDigits))
     }
 }
 

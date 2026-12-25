@@ -70,6 +70,22 @@ struct NativeProgramSmoke {
         precondition(imported.sessions.allSatisfy { $0.phaseId == imported.phases[0].id && $0.plan["programId"].string == imported.id })
         precondition(Set(imported.sessions.map(\.id)).isDisjoint(with: program.sessions.map(\.id)))
         precondition(imported.sessions.map { $0.plan["date"] } == program.sessions.map { $0.plan["date"] })
+        // AI 改过的周期常带 null 和空字符串，服务器不收。
+        var blank = program
+        for index in blank.sessions.indices {
+            var plan = blank.sessions[index].plan.object
+            plan["exercises"] = .array(blank.sessions[index].plan["exercises"].array.map { move in
+                var fields = move.object
+                for key in ["repsMax", "targetRpe", "loadPercent"] { fields[key] = .null }
+                for key in ["cue", "block", "tempo", "station", "catalogueId"] { fields[key] = .string("") }
+                return .object(fields)
+            })
+            blank.sessions[index].plan = .object(plan)
+        }
+        let tidied = try NativeTrainingProgram.importDraft(String(decoding: JSONEncoder().encode(blank), as: UTF8.self))
+        precondition(tidied.sessions.allSatisfy { $0.plan["exercises"].array.allSatisfy { move in
+            !move.object.isEmpty && ["repsMax", "targetRpe", "loadPercent", "cue", "block", "tempo", "station", "catalogueId"].allSatisfy { move.object[$0] == nil }
+        } }, "Blank optional fields are removed from an imported cycle")
         let saveable = try imported.copied()
         precondition(saveable.id != imported.id && saveable.title == imported.title + "（副本）" && saveable.sessions.count == imported.sessions.count &&
             saveable.sessions.allSatisfy { $0.phaseId == saveable.phases[0].id && $0.plan["programId"].string == saveable.id }, "A copy has its own IDs")

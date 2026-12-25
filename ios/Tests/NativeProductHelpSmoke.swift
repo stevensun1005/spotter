@@ -199,14 +199,17 @@ struct NativeProductHelpSmoke {
         for note in ["喝了一杯蛋白粉", "帮我记一杯蛋白粉和两个鸡蛋", "记录蛋白粉，一包", "喝了蛋白粉，一个小时前", "帮我记一下，吃了一勺蛋白粉", "练完吃了饭，喝了一杯蛋白粉",
                      "吃过午饭喝了一杯蛋白粉", "没吃过早餐，只喝了一杯蛋白粉", "吃了晚饭，喝了一杯蛋白粉", "刚吃了药，喝了一杯蛋白粉",
                      "训练后喝了一杯蛋白粉，吃了根香蕉", "晚饭有点晚，喝了一杯蛋白粉", "早餐吃过了，记一杯蛋白粉", "drank 记一下 WHEY",
-                     "今天的蛋白粉喝完了", "喝了别人送的蛋白粉一杯", "喝了一杯蛋白粉，深蹲做了五个"] {
+                     "今天的蛋白粉喝完了", "喝了别人送的蛋白粉一杯", "喝了一杯蛋白粉，深蹲做了五个",
+                     "每天一杯蛋白粉，今天也喝了", "喝了一杯蛋白粉，上周买的", "喝了一杯以前买的蛋白粉", "练完喝了蛋白粉，不对，是两杯", "这个周末喝了一杯蛋白粉",
+                     "没吃什么，喝了一杯蛋白粉"] {
             precondition(NativeCoachDrinkRequest.matches(note, mealLogging: true), "Expected a saved shake for \(note)")
         }
         for note in ["喝了一杯蛋白粉和两个鸡蛋", "早上吃了两个鸡蛋，喝了一杯蛋白粉", "记录午餐：鸡胸肉沙拉和一杯蛋白粉", "吃了饭团，喝了一杯蛋白粉",
                      "前天吃了两个鸡蛋，喝了一杯蛋白粉", "刚吃了早饭，两个包子，喝了一杯蛋白粉", "今天早餐一杯蛋白粉和两个鸡蛋，帮我记一下",
                      "蛋白粉怎么喝？", "没喝蛋白粉", "喝了一杯牛奶", "把蛋白粉加入仓库",
                      "蛋白粉喝完了，要买新的", "不想记蛋白粉", "蛋白粉先不记", "查看蛋白粉记录", "取消蛋白粉记录", "撤销刚才记的蛋白粉",
-                     "刚才的蛋白粉记错了，是两勺", "喝了一杯蛋白粉和香蕉", "记午餐：蛋白粉一杯、鸡蛋两个"] {
+                     "刚才的蛋白粉记错了，是两勺", "喝了一杯蛋白粉和香蕉", "记午餐：蛋白粉一杯、鸡蛋两个",
+                     "这周喝了三次蛋白粉", "这周每天都喝了蛋白粉", "每次练完都喝了蛋白粉", "我以前喝了很多蛋白粉", "刚才记录的蛋白粉不对", "喝了蛋白粉，晚上吃什么"] {
             precondition(!NativeCoachDrinkRequest.matches(note, mealLogging: true), "Expected no saved shake for \(note)")
         }
         precondition(NativeCoachDrinkRequest.matches("喝了一杯蛋白粉和两个鸡蛋", mealLogging: false), "Without meal logging the shake is still saved")
@@ -234,6 +237,9 @@ struct NativeProductHelpSmoke {
             ("记体重80kg，补昨天的", nil, 80, -1), ("帮我今天补记昨天的体重80kg", nil, 80, -1), ("记体重80kg，昨天练完称的", nil, 80, -1),
             ("空腹80.5kg", asked, 80.5, nil), ("早上80.5", asked, 80.5, nil), ("今天早上80.5", asked, 80.5, 0), ("刚称的80.5公斤", asked, 80.5, nil), ("我80.5", asked, 80.5, nil),
             ("体重80.5", asked, 80.5, nil), ("晚饭后 81kg", asked, 81, nil), ("昨晚睡前81", asked, 81, -1), ("80kg，跑步后称的", asked, 80, nil), ("80kg，早饭吃了2个鸡蛋", asked, 80, nil),
+            ("72.4kg 昨天练了腿", asked, 72.4, nil), ("记体重 72.4kg 昨晚聚餐了", nil, 72.4, nil), ("记体重72.4kg，今天练了腿，昨天休息", nil, 72.4, nil),
+            ("72.4kg 几个月没称了", asked, 72.4, nil), ("上秤72.4", asked, 72.4, nil), ("我刚上秤，72.4kg", asked, 72.4, nil), ("今天早上起来称的72.4", asked, 72.4, 0),
+            ("电子秤显示72.4", asked, 72.4, nil), ("秤显示72.4", asked, 72.4, nil), ("应该是72.4", asked, 72.4, nil), ("i'm 72.4kg", asked, 72.4, nil), ("i am 160 lb", asked, 72.57, nil),
         ] as [(String, Weight.Pending?, Double, Int?)] {
             precondition(Weight.read(note, pending: pending) == .record(kg: kg, date: nil, dayOffset: offset), "Expected \(kg) kg for \(note), got \(Weight.read(note, pending: pending))")
         }
@@ -248,11 +254,12 @@ struct NativeProductHelpSmoke {
                                 ("上周三", Weight.Pending(dateRequired: true)), ("上周三 80.5kg", Weight.Pending(dateRequired: true))] as [(String, Weight.Pending?)] {
             guard case .ask = Weight.read(note, pending: pending) else { preconditionFailure("Expected a question back for \(note), got \(Weight.read(note, pending: pending))") }
         }
-        for note in ["算了", "先不用了", "不记了", "不要记录体重 80kg", "帮我记女朋友的体重60kg", "record Alice's weight 170 lb", "帮小王记体重 75 kg"] {
+        for note in ["算了", "先不用了", "不记了", "不要记录体重 80kg", "帮我记女朋友的体重60kg", "老婆今天52kg，记体重", "我老婆今天52kg，记体重", "record Alice's weight 170 lb", "帮小王记体重 75 kg"] {
             guard case .cancel = Weight.read(note, pending: asked) else { preconditionFailure("Expected nothing recorded for \(note)") }
         }
         for note in ["帮我生成明天的训练计划", "我想减到目标体重 75kg", "卧推80kg", "今天练什么", "如何记录体重", "昨天练了什么",
-                     "100kg卧推5次", "100kg 5x5", "80公斤的人每天该吃多少蛋白", "75kg是不是太重了", "晚上8点练腿", "晚上7点有空，帮我排计划", "早上80分钟有氧"] {
+                     "100kg卧推5次", "100kg 5x5", "80公斤的人每天该吃多少蛋白", "75kg是不是太重了", "晚上8点练腿", "晚上7点有空，帮我排计划", "早上80分钟有氧",
+                     "80kg能推几次", "应该80公斤起步", "i am 30 years old"] {
             precondition(Weight.read(note, pending: asked) == .pass(clearsPending: true), "Expected a new topic for \(note)")
         }
         for note in ["我的体重记录是80.5kg", "我体重是80.5kg", "如何记录体重", "体重怎么降不下来", "记录午餐：牛肉面"] {

@@ -494,7 +494,8 @@ private struct NativeWorkoutLogEditor: View {
             Text(title).font(.subheadline)
             Spacer()
             TextField(title, value: binding, format: .number.grouping(.never).precision(.fractionLength(0...(integer ? 0 : 2))))
-                .multilineTextAlignment(.trailing).keyboardType(integer ? .numberPad : .numbersAndPunctuation)
+                // 只给出本机地区的小数点。另一种小数点会让「62.5」读成 62。
+                .multilineTextAlignment(.trailing).keyboardType(integer ? .numberPad : .decimalPad)
                 .frame(minWidth: 60, maxWidth: 110)
         }
     }
@@ -556,5 +557,8 @@ struct NativePlanDraft: Identifiable, Codable {
 func nativePlanDate(_ day: String) -> Date? {
     let formatter = DateFormatter(); formatter.calendar = Calendar(identifier: .gregorian); formatter.timeZone = .current
     formatter.locale = Locale(identifier: "en_US_POSIX"); formatter.dateFormat = "yyyy-MM-dd"
-    return formatter.date(from: day)
+    if let date = formatter.date(from: day) { return date }
+    // 有的地区夏令时从零点开始，那天没有 00:00，取当天最早的时刻。
+    formatter.isLenient = true
+    return formatter.date(from: day).flatMap { formatter.string(from: $0) == day ? $0 : nil }
 }

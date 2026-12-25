@@ -214,12 +214,20 @@ struct NativeWorkoutShareView: View {
 
     private func loadHeart(ids: [String]) async {
         guard let api, !ids.isEmpty else { heart = nil; return }
+        let entries = Dictionary(displayedLogs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let account = owner
         let results = await withTaskGroup(of: (String, ShareHeart?, Bool).self) { group in
             for id in ids where UUID(uuidString: id) != nil {
                 group.addTask {
                     do {
                         let value = try await api.spotterRead("/api/health?id=" + id, as: ShareHeartResponse.self)
-                        return (id, value.data, false)
+                        var data = value.data
+                        // 与训练详情一致：有手表摘要时用手表的平均心率。
+                        if data != nil, let entry = entries[id],
+                           let measured = (try? await NativeWorkoutHealthSync.shared.load(api: api, owner: account, entry: entry))?.averageHeartRate {
+                            data?.average = Int(measured.rounded(.toNearestOrEven))
+                        }
+                        return (id, data, false)
                     } catch { return (id, nil, true) }
                 }
             }
@@ -264,7 +272,7 @@ private struct ShareHeartResponse: Decodable, Sendable { let data: ShareHeart? }
 private struct ShareHeart: Decodable, Sendable {
     let from: Int
     let to: Int
-    let average: Int?
+    var average: Int?
     let minimum: Int?
     let maximum: Int?
     let samples: [HeartPoint]

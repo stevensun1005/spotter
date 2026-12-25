@@ -758,6 +758,8 @@ private struct SpotterHomeCard: View {
     }
 
     private func nutrient(_ label: String, amount: Double, target: Double?, color: Color) -> some View {
+        // 没有设目标的营养素传来的是 0，只显示已吃的量。
+        let target = target.flatMap { $0 > 0 ? $0 : nil }
         let unitValue = target.map { "\(number(amount)) / \(number($0)) g" } ?? "\(number(amount)) g"
         return VStack(spacing: 2) {
             HStack(spacing: 5) {
@@ -1103,7 +1105,7 @@ private struct SpotterHomeCard: View {
     }
 
     private func number(_ value: Double, decimals: Int = 1) -> String {
-        value.formatted(.number.precision(.fractionLength(0...decimals)))
+        value.formatted(.number.precision(.fractionLength(0...decimals)).rounded(rule: .toNearestOrAwayFromZero))
     }
 
     private func fraction(_ amount: Double, target: Double?) -> Double? {

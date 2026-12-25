@@ -205,5 +205,7 @@ enum NativeBodyTrendTarget {
 }
 
 func spotterBodyTrendDateLabel(_ date: Date) -> String {
-    date.formatted(.dateTime.year().month(.twoDigits).day(.twoDigits).locale(Locale(identifier: "zh_CN")))
+    // 手机用佛历或日本历时，这里仍写公历，和其他页面一致。
+    date.formatted(Date.FormatStyle(locale: Locale(identifier: "zh_CN"), calendar: NativeBodyTrendSnapshot.localCalendar)
+        .year().month(.twoDigits).day(.twoDigits))
 }

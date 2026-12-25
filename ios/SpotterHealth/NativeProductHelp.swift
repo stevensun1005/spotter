@@ -333,9 +333,10 @@ enum NativeCoachDrinkRequest {
         // 认不出是整餐的句子仍按这一杯记，不然服务器不记，这一杯也丢了。
         if mealLogging, has(command, otherFood + "|" + foodAfter),
            has(command, reported) || NativeCoachPlanRequest.reportsMeal(command, answeringPlan: false) { return false }
-        let noLogging = "[？?]|要不要|是否|怎么|如何|在哪|几杯|多少|可以吗|好吗|吗[。！!]?$|不想喝|没喝|不喝|别记|不要记|不用记|已经记|喝过了吗|仓库|入库"
-        // 撤销、改正、不记，或整罐用完了，都不是又喝了一杯。
-        let notADrink = "撤销|撤回|取消|删|去掉|查看|记(?:错|重复)|改成|改为|不(?:想|要|用|必)?(?:再)?记|会不会|能不能|该不该|有没有|喝完了?[^,。;]{0,4}[桶罐袋]"
+        let noLogging = "[？?]|要不要|是否|怎么|如何|在哪|几杯|多少|(?<!没[吃喝练做])什么(?![都也])|为啥|多久|哪[个款种]|是不是|可以吗|好吗|吗[。！!]?$|不想喝|没喝|不喝|别记|不要记|不用记|已经记|喝过了吗|仓库|入库"
+        // 撤销、改正、不记，说平时或这周喝了几次，或整罐用完了，都不是又喝了一杯。
+        let notADrink = "(?:每[天次周晚]|天天|平时|一直|以前|经常|总是)[^,。;]{0,10}喝了|[这本]个?(?:周|星期|礼拜|月)(?![一二三四五六日天末])[^,。;]{0,8}喝了[^,。;]{0,2}[二两三四五六七八九十几\\d]+\\s*[次回杯]"
+            + "|记[^,。;]{0,12}(?:不对|是错的|有误)|撤销|撤回|取消|删|去掉|查看|记(?:错|重复)|改成|改为|不(?:想|要|用|必)?(?:再)?记|会不会|能不能|该不该|有没有|喝完了?[^,。;]{0,4}[桶罐袋]"
             + "|(?:蛋白粉|乳清)\\s*(?:都|快|刚好|已经|又)*要?喝完了?[\\s,。;]*(?:要|该|得|需要|准备|想|去|再|帮我|给我)*(?:买|换|囤|下单|补货|推荐)"
         return !has(command, noLogging) && !has(command, notADrink) && has(command, "喝(?:了|完了)|饮用(?:了)?|记(?:录|一下|入)?|帮我加") &&
             has(command, "(?i)蛋白粉|乳清|\\bwhey\\b")
@@ -458,7 +459,9 @@ enum NativeCoachWeight {
 
     /// 先看说体重或写了数值的分句，再看只补充日期的分句。「昨晚吃了火锅，今早体重81kg」是今天称的。
     private static func weighingDay(in text: String) -> Pending? {
-        let clauses = text.split(whereSeparator: { ",。;!\n".contains($0) }).map(String.init)
+        // 「72.4kg 昨天练了腿」：数值后面空格隔开的是另一句。
+        let clauses = text.replacingOccurrences(of: #"(?<=[\d斤克磅gs])\s+(?=(?:大?前|昨|今)[天日晚早])"#, with: ",", options: .regularExpression)
+            .split(whereSeparator: { ",。;!\n".contains($0) }).map(String.init)
         let own = clauses.filter { has($0, weightSubject) || has($0, amountWithUnit) }.compactMap(day(in:))
         let days = own.isEmpty ? clauses.filter { !has($0, otherEvent) }.compactMap(day(in:)) : own
         guard let first = days.first else { return nil }
@@ -504,21 +507,21 @@ enum NativeCoachWeight {
     private static let englishWrite = regex(#"(?:^|[,.!;\n]\s*)(?:(?:please|can you|could you|would you|help me|i want you to|i need you to|i'd like you to)\s+)*(?:log|record|save|add|track)\b"#)
     private static let cancelRequest = regex(#"(?:不要|别|暂不|先不|不用|不必|不想再?)\s*(?:记|录|存|写入)|取消\s*(?:记录|记|录|保存|体重)|\b(?:don't|do not|stop|never)\s+(?:log|record|save|track)\b"#)
     private static let shortCancel = regex(#"^(?:取消|算了|先不用了?|不用了?|先这样|放弃|取消吧|不记了?|不录了?|cancel|never mind|nevermind)[\s。!.]*$"#)
-    private static let otherPerson = regex("(?:他|她)的?(?:体重|晨重|称重)|" + person + "的?(?:体重|晨重|称重)|(?:帮|给|替|为)(?:他|她|我?" + person + #")\s*(?:记|录|登记|称)|\b(?:his|her|their|someone else's|(?:my )?(?:partner|wife|husband|friend|parent|child)'s)\s+(?:body )?weight\b|\b(?!(?:today|yesterday|morning)'s\b)[a-z][a-z'-]{1,30}'s (?:body )?weight\b|(?:帮|替)(?!我|自己|本人|忙)\p{L}{1,8}(?:记|录入|登记)\s*(?:体重|晨重)"#)
+    private static let otherPerson = regex("(?:他|她)的?(?:体重|晨重|称重)|" + person + "的?(?:体重|晨重|称重)|(?:^|[,。;:!\\s]|我)" + person + #"(?:[今昨][天日早晚])?(?:早上|晚上)?(?:是|称了?)?\s*\d|"# + "(?:帮|给|替|为)(?:他|她|我?" + person + #")\s*(?:记|录|登记|称)|\b(?:his|her|their|someone else's|(?:my )?(?:partner|wife|husband|friend|parent|child)'s)\s+(?:body )?weight\b|\b(?!(?:today|yesterday|morning)'s\b)[a-z][a-z'-]{1,30}'s (?:body )?weight\b|(?:帮|替)(?!我|自己|本人|忙)\p{L}{1,8}(?:记|录入|登记)\s*(?:体重|晨重)"#)
     private static let methodQuestion = regex(#"(?:怎么|如何|怎样|在哪[儿里]?)\s*(?:才能?)?\s*(?:记|录|存|看)|\b(?:how|where|why|whether)\b[^?。]*\b(?:log|record|track|save)\b|为什么[^?。]*(?:记录|记)体重"#)
     private static let advice = regex(#"目标|理想|想(?:减|降|瘦|增|达到)|(?:正常|合适|健康)吗|算不算|给(?:点|些)?.?建议|如何|怎么|多少才|该吃|吃多少|制定|减肥计划|体重建议|\b(?:target|goal|ideal|advice|recommend|should|healthy|bmi)\b"#)
     private static let uncertainty = regex(#"大概|大约|差不多|也许|可能是|不确定|以上|以下|左右|约\s*\d|\d+(?:\.\d+)?\s*(?:到|至|或者?|[~–—-])\s*\d|\b(?:roughly|approximately|about|around|maybe|or)\b"#)
     /// 「100kg卧推5次」「80公斤的人每天该吃多少」不是在回答体重。只看数值所在的分句。
-    private static let otherTopic = regex(#"吗[?!]*$|多少|怎么|是不是|的人|卧推|深蹲|硬拉|推举|划船|弯举|飞鸟|下拉|引体|哑铃|杠铃|\d\s*[x×*]\s*\d|\d\s*(?:组|次|个|片|碗|杯|点(?!\d)|分钟|小时|公里|步|岁|cm|厘米|ml|毫升)"#)
+    private static let otherTopic = regex(#"吗[?!]*$|多少|怎么|是不是|的人|卧推|深蹲|硬拉|推举|划船|弯举|飞鸟|下拉|引体|哑铃|杠铃|能(?:[推举拉蹲]|几[次个])|[推举拉蹲做练]几|几组|\d\s*[x×*]\s*\d|\d\s*(?:组|次|个|片|碗|杯|点(?!\d)|分钟|小时|公里|步|岁|cm|厘米|ml|毫升)"#)
     /// 整句只说了哪一天。
     private static let onlyDay = regex(#"^\s*(?:就?是)?\s*(?:\d{4}-\d{1,2}-\d{1,2}|大?前[天晚]|[昨今][天日晚早]|(?:\d{1,5}|[零一二两三四五六七八九十百]+)\s*天(?:以)?前|上?个?(?:周|星期)[一二三四五六日天]|(?:\d{1,2}\s*月\s*)?\d{1,2}\s*[号日])\s*(?:早上|早晨|上午|中午|下午|晚上|睡前|空腹)*(?:称|测|量)?的?[\s。!]*$"#)
     /// 「昨天练了腿」「昨天没称」「明天开始减脂」说的是别的事。「昨天练完称的」「昨天没吃早饭称的」说的是这次称重。
-    private static let otherEvent = regex(#"没(?:有)?[称测量]|^(?!.*(?:[称测]|量[了的])).*(?:没|(?:吃|喝|练|跑|睡|玩)(?![完前后])|开始|减脂|聚餐|熬夜|出差)"#)
+    private static let otherEvent = regex(#"没(?:有)?[称测量]|^(?!.*(?:[称测]|量[了的])).*(?:没|(?:吃|喝|练|跑|睡|玩)(?![完前后])|休息|开始|减脂|聚餐|熬夜|出差)"#)
     /// 「今天补记昨天的体重」里的今天是记的日子。
     private static let recordingToday = regex(#"今[天日](?:来|再|才|想|要|请|帮我|给我)*(?:补|记|录)"#)
     /// 「早上空腹80.5」「刚称的80.5」里数值前面的话。
-    private static let lead = "我|体重|晨重|是|的|现在|目前|早上|早晨|上午|中午|下午|晚上|睡前|起床后?|[早午晚]?饭[前后]|训?练[前后完]|空腹|刚刚|刚才|刚|秤上|显示|[称测量](?:了|的|出来|一下)*|[:,]"
-    private static let startsWithAmount = regex("^(?:(?:" + lead + #"|大概|大约|约|可能是|i weigh|it's|[~≈])\s*)*[+-]?(?:\d|\.\d)"#)
+    private static let lead = "我|体重|晨重|应该是|是|的|现在|目前|早上|早晨|上午|中午|下午|晚上|睡前|起床后?|起来|上秤|(?:电子|体重)?秤|[早午晚]?饭[前后]|训?练[前后完]|空腹|刚刚|刚才|刚|秤上|显示|[称测量](?:了|的|出来|一下)*|[:,]"
+    private static let startsWithAmount = regex("^(?:(?:" + lead + #"|大概|大约|约|可能是|i weigh|it's|(?:i'm|i am|it was)(?=\s*[\d.]+\s*(?:kg|kilo|lb|pound))|[~≈])\s*)*[+-]?(?:\d|\.\d)"#)
     private static let weighed = regex(#"^(?:我(?:现在|刚才|今早|刚)?)?\s*(?:称(?:了|出来是|重是)|测(?:了|出来是))\s*[+-]?\d"#)
     private static let amountWithUnit = regex(#"(?<![\d.+-])(?<!\d,)([+-]?(?:\d+(?:\.\d+)?|\.\d+))\s*(公斤|千克|kg|kgs|kilogram|kilograms|磅|lbs?|pounds?|市斤|斤)(?![a-z])"#)
     private static let bareAmount = regex("^(?:(?:" + lead + #")\s*)*([+-]?(?:\d+(?:\.\d+)?|\.\d+))\s*(?:空腹|吧|了)?[\s。!]*$"#)

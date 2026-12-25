@@ -247,7 +247,10 @@ func nativeFoodQuery(_ input: String) -> (name: String, grams: Double?) {
               let nameRange = Range(match.range(at: nameGroup), in: value),
               let gramsRange = Range(match.range(at: gramsGroup), in: value),
               let grams = Double(value[gramsRange]), (0.1...3_000).contains(grams) else { continue }
-        return (String(value[nameRange]).trimmingCharacters(in: .whitespaces), grams)
+        let name = String(value[nameRange]).trimmingCharacters(in: .whitespaces)
+        // 「鸡胸肉150g 米饭200g」各有克数，不把其中一个套到每个结果上。
+        let several = name.range(of: "\\d\\s*(?:公克|克|(?:grams?|g)(?!\\p{Script=Latin}))", options: [.regularExpression, .caseInsensitive]) != nil
+        return (name, several ? nil : grams)
     }
     return (value, nil)
 }
@@ -815,9 +818,9 @@ struct NativeMealLogger: View {
                 if let result, request != nil { results(search, found: result.foods) }
                 else { browser }
             case .custom:
-                customTab(search.name, foods: request == nil ? personal : result?.foods ?? [])
+                customTab(search.name, grams: search.grams, foods: request == nil ? personal : result?.foods ?? [])
             case .favorites:
-                favoritesTab(search.name, foods: request == nil ? favoriteFoods : result?.foods ?? [])
+                favoritesTab(search.name, grams: search.grams, foods: request == nil ? favoriteFoods : result?.foods ?? [])
             case .templates:
                 templatesTab(search.name)
             }
@@ -972,7 +975,7 @@ struct NativeMealLogger: View {
         }
     }
 
-    private func customTab(_ text: String, foods: [NativeNutritionFood]) -> some View {
+    private func customTab(_ text: String, grams: Double?, foods: [NativeNutritionFood]) -> some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
@@ -993,7 +996,7 @@ struct NativeMealLogger: View {
                                detail: "扫码或拍营养标签后保存，下次直接搜索。") { EmptyView() }
                 } else {
                     Text("我的食物 · \(foods.count)").font(.subheadline.weight(.semibold)).padding(.top, 4)
-                    ForEach(foods) { card($0) }
+                    ForEach(foods) { card($0, grams: grams) }
                 }
             }
             .padding(14)
@@ -1001,14 +1004,14 @@ struct NativeMealLogger: View {
         .scrollDismissesKeyboard(.interactively)
     }
 
-    private func favoritesTab(_ text: String, foods: [NativeNutritionFood]) -> some View {
+    private func favoritesTab(_ text: String, grams: Double?, foods: [NativeNutritionFood]) -> some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 10) {
                 if foods.isEmpty {
                     emptyState(text.isEmpty ? "还没有收藏" : "收藏里没有「\(text)」",
                                detail: "点开任意食物，在右上角点星标即可收藏。收藏保存在这台 iPhone。") { EmptyView() }
                 } else {
-                    ForEach(foods) { card($0) }
+                    ForEach(foods) { card($0, grams: grams) }
                 }
             }
             .padding(14)
@@ -2559,19 +2562,29 @@ enum NativeLabelReader {
             guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
                   let result = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
                   let range = Range(result.range(at: 1), in: text) else { return nil }
-            return Double(text[range].replacingOccurrences(of: ",", with: "."))
+            // 「1,520千焦」里的逗号分隔千位，「1,5 g」里的是小数点。
+            let value = text[range].replacingOccurrences(of: "^([1-9]\\d{0,2}),(\\d{3})$", with: "$1$2", options: .regularExpression)
+            return Double(value.replacingOccurrences(of: ",", with: "."))
         }
         let number = "(\\d+(?:[.,]\\d+)?)"
         var reading = Reading()
         reading.per100ml = match("(?:per|pour|每)\\s*(100)\\s*(?:ml|毫升)") != nil
         reading.per100g = reading.per100ml || match("(?:per|pour|每)\\s*(100)\\s*(?:g|克)") != nil
+        // 「每份 | 每100克」两列并排时，读到的是第一列，按每份处理。
+        if let first = text.range(of: "(?:每|per|pour)\\s*100", options: [.regularExpression, .caseInsensitive]),
+           text[..<first.lowerBound].range(
+               of: "(?:每份|每食用份量|食用分量|per\\s+serv(?:e|ing)|par\\s+portion)(?:[^\\d]{0,28}|\\s*[(（]\\s*\\d+(?:[.,]\\d+)?\\s*(?:g|克|ml|毫升)\\s*[)）]\\s*)$",
+               options: [.regularExpression, .caseInsensitive]) != nil {
+            reading.per100g = false
+            reading.per100ml = false
+        }
         reading.servingGrams = match("[(（]\\s*" + number + "\\s*(?:g|克)\\s*[)）]")
             ?? match("(?:serving size|portion|每份|份量)[^\\d\\n]{0,24}" + number + "\\s*(?:g|克)")
         reading.calories = match("calories[^\\d\\n]{0,8}" + number) ?? match(number + "\\s*(?:kcal|千卡|大卡)")
             ?? match(number + "\\s*(?:kj|千焦)").map { ($0 / 4.184 * 10).rounded() / 10 }
-        reading.fat = match("(?:total\\s+fat|fat|lipides|脂肪)[^\\d\\n]{0,18}" + number + "\\s*(?:g|克)")
-        reading.carbs = match("(?:carbohydrates?|glucides|碳水化合物)[^\\d\\n]{0,18}" + number + "\\s*(?:g|克)")
-        reading.protein = match("(?:protein|protéines|proteines|蛋白质)[^\\d\\n]{0,18}" + number + "\\s*(?:g|克)")
+        reading.fat = match("(?:total\\s+fat|(?<!saturated\\s)(?<!trans\\s)fat|lipides|(?<!反式)(?<![饱飽]和)脂\\s*肪)[^\\d\\n]{0,18}" + number + "\\s*(?:g|克)")
+        reading.carbs = match("(?:carbohydrates?|glucides|碳\\s*水\\s*化\\s*合\\s*物)[^\\d\\n]{0,18}" + number + "\\s*(?:g|克)")
+        reading.protein = match("(?:protein|protéines|proteines|蛋\\s*白\\s*质)[^\\d\\n]{0,18}" + number + "\\s*(?:g|克)")
         return reading
     }
 }

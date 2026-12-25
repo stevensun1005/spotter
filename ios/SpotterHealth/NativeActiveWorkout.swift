@@ -827,7 +827,7 @@ struct NativeActiveWorkoutView: View {
                         $0.warmup == warmup
                 }
                 let reference = previous.map { NativeExerciseHistory.previousRows(for: rows, from: $0, move: move) }
-                let suggestion = session.plan.category == "力量训练" ? exerciseHistory.increase(for: move) : nil
+                let suggestion = session.plan.adaptsLoads ? exerciseHistory.increase(for: move) : nil
                 VStack(alignment: .leading, spacing: 8) {
                     if !move["cue"].string.isEmpty { Text(move["cue"].string).spotterText(13).foregroundStyle(SpotterPalette.muted) }
                     if let previous, let reference, zip(rows, reference).contains(where: { row, source in

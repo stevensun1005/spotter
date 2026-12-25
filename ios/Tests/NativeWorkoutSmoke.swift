@@ -215,13 +215,15 @@ struct NativeWorkoutSmoke {
         if let record = benchProgress.last, let work = record.rows.first {
             var warmup = work
             warmup["kind"] = .string("warmup")
+            var drop = work
+            drop["kind"] = .string("drop")
             var uncompleted = work
             uncompleted["done"] = .bool(false)
             expect(record.completedRows.count == 2 && record.volumeKg == 600,
                    "Exercise charts count the logged repetitions and use the existing training volume formula")
             expect(record.estimatedMaxKg(work, formula: "epley") == 60 &&
                    abs((record.estimatedMaxKg(work, formula: "brzycki") ?? 0) - 50 * 36 / 31) < 0.001 &&
-                   record.estimatedMaxKg(warmup, formula: "epley") == nil &&
+                   record.estimatedMaxKg(warmup, formula: "epley") == nil && record.estimatedMaxKg(drop, formula: "epley") == 60 &&
                    record.estimatedMaxKg(uncompleted, formula: "epley") == nil,
                    "1RM uses the selected formula and valid completed working sets only")
         } else { preconditionFailure("Exercise data is available") }
@@ -586,6 +588,34 @@ struct NativeWorkoutSmoke {
         let cardioDay = try pasted("推日+有氧 60分钟\n卧推 4×8"), stretched = try pasted("动态拉伸 5分钟\n卧推 4×8\n跳绳 10分钟")
         expect(NativePlanImport.unreadLines(twoDaysMore) == ["拉日", "跳绳 10分钟", "Wednesday: Legs"] && cardioDay.title == "推日+有氧 60分钟" && cardioDay.raw["minutes"].number == 60 &&
                stretched.title == "导入的力量训练" && stretched.raw["minutes"].number == 0, "A second day and timed parts are listed, and do not set the title or the length")
+        for (header, row) in [("周次 | 动作 | 组数 | 次数", "1 | 深蹲 | 4 | 8"), ("次序 | 动作 | 组数 | 次数", "1 | 深蹲 | 4 | 8"), ("动作类型 | 动作名称 | 组数 | 次数", "复合 | 深蹲 | 4 | 8"),
+                              ("训练项目 | 动作 | 组数 | 次数", "腿 | 深蹲 | 4 | 8"), ("Exercise type | Exercise | Sets | Reps", "Compound | 深蹲 | 4 | 8"),
+                              ("动作 | 组次 | 每周次数", "深蹲 | 4×8 | 2"), ("动作 | 每周次数 | 组数 | 次数", "深蹲 | 2 | 4 | 8")] {
+            let move = try pasted("| \(header) |\n|-|-|-|-|\n| \(row) |").exercises[0]
+            expect(move["name"].string == "深蹲" && move["sets"].number == 4 && move["reps"].number == 8, "The exact columns are used for \(header)")
+        }
+        let inWords = "卧推四组八次\n上斜卧推 4x8\n划船 三组，每组十二次\nLeg press: three sets of 12\n飞鸟 3×(8~10)"
+        expect(NativePlanImport.unreadLines(inWords) == inWords.components(separatedBy: "\n").filter { !$0.hasPrefix("上斜") }, "Sets written in words are listed")
+        for second in ["Week 1 - Day 2", "第一周第二天", "Workout B", "训练B", "Day Two: Back"] {
+            expect(NativePlanImport.unreadLines("卧推 4x8\n\(second)\n划船 4x10") == [second], "A second day is listed: \(second)")
+        }
+        let ranges = try pasted("深蹲 4x8 60-80kg\n深蹲 60-80kg 4x8\n深蹲 4x8 RPE8 - 60kg\n深蹲 4x8 @8 - 60kg\n深蹲 4x8 休息 90 - 60kg\n深蹲 4x8 60kg-80kg\n深蹲 4x8 60kg 休息60-90秒")
+        expect(ranges.exercises.allSatisfy { $0["name"].string == "深蹲" && $0["weight"].number == 60 }, "The lower end of a load range is used")
+        let eachHand = try pasted("哑铃卧推 每只手10kg 4x10\n哑铃卧推 单只10kg 4x10\n哑铃卧推 4x10 每只手10kg")
+        expect(eachHand.exercises.allSatisfy { $0["name"].string == "哑铃卧推" && $0["weight"].number == 10 && NativeWorkoutSession.isPerSideLoad($0) }, "One hand can be written in several ways")
+        let eachLeg = try pasted("Lunge 3x10 each leg\nPallof press 3x12 per side\nSide plank 3x30s (each side)\nBench 3x8 60 per side\nBench 3x8 60kg per side")
+        expect(eachLeg.exercises.map { $0["cue"].string == "每侧分别做" } == [true, true, true, false, false], "English sides stay in the note, plates per side do not")
+        let restForms = try pasted("深蹲 4x8 组间120秒\n深蹲 4x8，每组间隔2分钟\n深蹲 4x8 休120秒\n深蹲 4x8 组间 2-3分钟\n深蹲 4x8 每次间隔3秒，组间休息120秒\n深蹲 4x8 组间30秒拉伸 休息2分钟")
+        expect(restForms.exercises.allSatisfy { $0["restSeconds"].number == 120 }, "Rest between sets is read in several forms")
+        let odd = try pasted("深蹲 4x8 休息1-1.5分钟\n深蹲 4x8 底部休2秒\n| 动作 | 组数 | 次数 | 休息(分钟) |\n|-|-|-|-|\n| 深蹲 | 4 | 8 | 2.5 |\n| 深蹲 | 4 | 8 | 1.5-2 |")
+        let plainRest = try pasted("深蹲 4x8").exercises[0]["restSeconds"]
+        expect(odd.exercises[0]["restSeconds"].number == 60 && odd.exercises[1]["restSeconds"] == plainRest &&
+               odd.exercises.suffix(2).map { $0["restSeconds"].number } == [150, 90], "Half minutes of rest are read")
+        let checklist = try pasted("- [ ] 深蹲 4x8 60kg\n- [x] 卧推 4x8 50kg\n一、划船 4x10\n动作1：推举 3x10\n1. [ ] 下拉 4x8\n1. 2.5kg 弯举 3x10")
+        expect(checklist.exercises.map { $0["name"].string } == ["深蹲", "卧推", "划船", "推举", "下拉", "弯举"], "Check boxes and Chinese numbering are not part of the name")
+        expect(NativePlan(raw: .object(["category": .string("力量训练"), "title": .string("推日")])).adaptsLoads &&
+               !["第 4 周 推日（减量）", "Deload push"].contains { NativePlan(raw: .object(["category": .string("力量训练"), "title": .string($0)])).adaptsLoads },
+               "A lighter session gets no advice to add weight")
         let warmedUp = try pasted("热身 10分钟\n卧推 4×8")
         expect(warmedUp.title == "导入的力量训练", "A warm-up is not the title")
         let videos = try NativePlanImport.parse("https://b23.tv/test\nhttps://b23.tv/test", today: "2026-11-24")
