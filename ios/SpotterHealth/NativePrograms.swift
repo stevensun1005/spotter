@@ -916,7 +916,7 @@ private struct NativeCreateProgram: View {
             LabeledContent("每周次数变化") { TextField("0", text: $weeklyReps).programNumberInput() }
             TextField("减量周，例如 4，8", text: $deloadWeeks).keyboardType(.numbersAndPunctuation)
             LabeledContent("减量周保留重量 %") { TextField("80", text: $deloadPercent).programNumberInput() }
-            Text("\(draft.weeks) 周 × 每周 \(days.count) 节，共 \(draft.weeks * days.count) 节草稿。未知重量保持为 0。")
+            Text("\(draft.weeks) 周 × 每周 \(days.count) 节，共 \(draft.weeks * days.count) 节草稿。没填重量的动作和辅助动作的助力不变。减量周的训练名称会加上「（减量）」。")
                 .font(.footnote).foregroundStyle(SpotterPalette.muted)
         }
     }
@@ -1043,7 +1043,7 @@ private struct NativeProgramAdjust: View {
                     .onChange(of: mode) { weight = $0 == .delta ? "0" : "80" }
                 LabeledContent(mode == .delta ? "重量变化（原单位）" : "保留比例 %") { TextField("0", text: $weight).programNumberInput() }
                 LabeledContent("次数变化") { TextField("0", text: $reps).programNumberInput() }
-            } header: { Text("训练调整") } footer: { Text("未知重量保持为 0。计时动作的次数保持原样。改动重量时会清除原百分比负荷。") }
+            } header: { Text("训练调整") } footer: { Text("没填重量的动作和辅助动作的助力不变。计时动作的次数保持原样。改动重量时会清除原百分比负荷。") }
             if let issue { Text(issue).font(.footnote).foregroundStyle(SpotterPalette.danger) }
             Button("应用到草稿", action: apply).buttonStyle(SpotterNativeButtonStyle(primary: true))
         }

@@ -129,16 +129,24 @@ struct NativeTrainingProgram: Codable, Equatable, Identifiable {
                 plan["exercises"] = .array(plan["exercises"].array.map { original in
                     var move = original.object
                     let weight = original["weight"].number
-                    move["weight"] = .number(weight == 0 ? 0 : max(0, Self.roundWeight((weight + progression.weightPerWeek * Double(week - 1)) * factor)))
+                    move["weight"] = .number(weight)
                     if original["seconds"].number == 0 {
                         let delta = Double(progression.repsPerWeek * (week - 1))
                         move["reps"] = .number(max(0, original["reps"].number + delta))
                         if original["repsMax"] != .null { move["repsMax"] = .number(max(1, original["repsMax"].number + delta)) }
                     }
-                    if (progression.weightPerWeek != 0 && week > 1) || factor != 1 { move.removeValue(forKey: "loadPercent") }
-                    if weight > 0 && (progression.weightPerWeek != 0 || factor != 1) { move["fixedLoad"] = .bool(true) }
+                    if Self.progressesWeight(original), progression.weightPerWeek != 0 || factor != 1 {
+                        let next = max(0, Self.roundWeight((weight + progression.weightPerWeek * Double(week - 1)) * factor))
+                        move["weight"] = .number(next)
+                        if next != weight { move.removeValue(forKey: "loadPercent") }
+                        move["fixedLoad"] = .bool(true)
+                    }
                     return .object(move)
                 })
+                // 之后靠标题认出减量周，它的重量不当成下次的起点。
+                if progression.deloadWeeks.contains(week), !NativePlan(raw: plan).isDeload {
+                    plan["title"] = .string(plan["title"].string.limited(toUTF16: 95) + "（减量）")
+                }
                 result.append(link(Session(week: week, day: base.day, plan: plan)))
             }
         }
@@ -190,7 +198,7 @@ struct NativeTrainingProgram: Codable, Equatable, Identifiable {
                 let oldWeight = original["weight"].number
                 let counted = original["seconds"].number == 0
                 let oldReps = original["reps"].number
-                let nextWeight = oldWeight == 0 ? 0 : Self.roundWeight(mode == .delta ? oldWeight + weight : oldWeight * weight / 100)
+                let nextWeight = !Self.progressesWeight(original) ? oldWeight : Self.roundWeight(mode == .delta ? oldWeight + weight : oldWeight * weight / 100)
                 let nextReps = counted && oldReps > 0 ? oldReps + Double(reps) : oldReps
                 guard (0...2000).contains(nextWeight), (0...999).contains(nextReps) else {
                     throw Self.problem("调整后部分动作超出有效范围，请缩小改动数值。")
@@ -379,6 +387,11 @@ struct NativeTrainingProgram: Codable, Equatable, Identifiable {
     }
 
     private mutating func sortSessions() { sessions.sort { ($0.week, $0.day) < ($1.week, $1.day) } }
+    /// 0 是没填重量，辅助动作填的是助力，加上去反而更轻松，两种都不随周次变化。规则与网页的 `progressesWeight` 相同。
+    private static func progressesWeight(_ move: NativeJSON) -> Bool {
+        move["weight"].number > 0 && !NativeExerciseHistory.recordsAssistance(move)
+    }
+
     private static func roundWeight(_ weight: Double) -> Double { floor(weight * 100 + 0.5) / 100 }
     private static func problem(_ text: String) -> NativePlanImport.Problem { .init(text) }
 }

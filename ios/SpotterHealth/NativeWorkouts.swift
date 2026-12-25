@@ -1140,11 +1140,22 @@ struct NativeWorkoutView: View {
                     if earlierHistoryFailed { Text("暂时无法读取较早的打卡，请联网重试。").font(.footnote).foregroundStyle(SpotterPalette.muted) }
                 }
             } else {
+                // 今天和以后的在前。过了日子没练的单独列在下面，最近的在前，与网页相同。
+                let today = NativeWorkoutSession.day()
                 let plans = store.scheduleIndex.pendingPlans
-                let sessions = plans.filter { !isFollowAlong($0.data) }
-                let videos = plans.filter { isFollowAlong($0.data) }
-                if plans.isEmpty { emptyList("还没有训练计划", unread: "训练计划") }
+                let coming = plans.filter { $0.day >= today }
+                let late = Array(plans.filter { $0.day < today }.reversed())
+                let sessions = coming.filter { !isFollowAlong($0.data) }
+                let missed = late.filter { !isFollowAlong($0.data) }
+                let videos = (coming + late).filter { isFollowAlong($0.data) }
+                if plans.isEmpty { emptyList(store.plans.isEmpty ? "还没有训练计划" : "没有待训练的计划", unread: "训练计划") }
                 if !sessions.isEmpty { planRows(sessions) }
+                if !missed.isEmpty {
+                    Label("之前没练的", systemImage: "clock.arrow.circlepath")
+                        .font(.headline)
+                        .accessibilityAddTraits(.isHeader)
+                    planRows(missed)
+                }
                 if !videos.isEmpty {
                     followAlongHeading
                     planRows(videos)

@@ -12,6 +12,8 @@ struct NativeProgramSmoke {
                          "loadPercent": .object(["percent": .number(80), "reference": .number(125), "unit": .string("kg")])]),
                 .object(["name": .string("平板支撑"), "sets": .number(2), "reps": .number(0), "seconds": .number(45),
                          "weight": .number(0), "unit": .string("lb"), "sourceSlot": .string("W-warmup")]),
+                .object(["name": .string("辅助引体向上"), "sets": .number(3), "reps": .number(8), "seconds": .number(0),
+                         "weight": .number(30), "unit": .string("kg")]),
             ]),
         ])
         let phase = NativeTrainingProgram.Phase(name: "基础阶段", fromWeek: 1, toWeek: 3, color: .mint)
@@ -29,6 +31,8 @@ struct NativeProgramSmoke {
         precondition(second.plan["exercises"].array[0]["weight"].number == 102.5)
         precondition(third.plan["exercises"].array[0]["weight"].number == 84)
         precondition(third.plan["exercises"].array[0]["repsMax"].number == 11)
+        precondition([first, second, third].allSatisfy { $0.plan["exercises"].array[2]["weight"].number == 30 }, "Help from a machine is not a load")
+        precondition(third.plan["title"].string.hasSuffix("（减量）") && !second.plan["title"].string.contains("减量"))
         precondition(third.plan["exercises"].array[1]["weight"].number == 0)
         precondition(third.plan["exercises"].array[1]["seconds"].number == 45)
         precondition(third.plan["exercises"].array[1]["reps"].number == 0)
@@ -45,7 +49,7 @@ struct NativeProgramSmoke {
         let adjusted = program.sessions(in: 2)[0].plan["exercises"].array
         precondition(adjusted[0]["weight"].number == 85 && adjusted[0]["loadPercent"] == .null)
         precondition(adjusted[0]["reps"].number == 3 && adjusted[0]["repsMax"].number == 5)
-        precondition(adjusted[1] == first.plan["exercises"].array[1])
+        precondition(adjusted[1] == first.plan["exercises"].array[1] && adjusted[2]["weight"].number == 30)
         let beforeInvalidAdjustment = program
         do {
             try program.adjust(from: 1, through: 3, mode: .delta, weight: -200, reps: 0)

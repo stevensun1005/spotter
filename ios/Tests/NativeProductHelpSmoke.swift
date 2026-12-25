@@ -64,6 +64,17 @@ struct NativeProductHelpSmoke {
         precondition(help.reply(to: "怎么删除账号？")?.contains("权限与隐私 → 删除账号") == true)
         precondition(help.reply(to: "怎么退出登录？")?.contains("退出当前账号") == true)
         precondition(help.reply(to: "怎么设置碳循环？")?.contains("固定克数") == true)
+        // 常见的操作问题直接给步骤，动词放在后面也认得。
+        for (question, step) in [("怎么改单位？", "单位与统计"), ("公斤和磅怎么切换", "单位与统计"), ("怎么把单位换成磅", "用 lb"),
+                                 ("怎么关闭休息提示音？", "提示声音"), ("震动怎么关", "提示触感"), ("怎么让屏幕常亮", "训练时保持常亮"),
+                                 ("提醒时间怎么改？", "每日训练提醒"), ("怎么补记昨天的训练？", "打卡日期"), ("昨天的训练忘了记，在哪补", "打卡日期"),
+                                 ("怎么看个人纪录？", "动作表现"), ("版本号在哪看？", "App 版本"), ("怎么反馈问题", "应用支持"),
+                                 ("动作怎么替换", "替换动作"), ("搭子怎么解除", "解除搭子"), ("没有收到通知怎么开", "允许 iPhone 通知"), ("怎么删一组", "移除最后一组")] {
+            precondition(help.reply(to: question)?.contains(step) == true, "Expected steps for \(question)")
+        }
+        for question in ["怎么补充蛋白质", "怎么补水比较好", "标准引体怎么做", "没有杠铃怎么替换动作", "怎么提高 PR", "怎么联系教练", "和对手的区别在哪"] {
+            precondition(help.reply(to: question) == nil, "Expected the coach for \(question)")
+        }
         precondition(help.reply(to: "维持热量在哪看？")?.contains("按身体数据计算") == true)
         // Questions about logged or watch calories keep their own answers and are not sent to the target estimator.
         precondition(help.reply(to: "午餐的热量计算在哪？")?.contains("按身体数据计算") != true)

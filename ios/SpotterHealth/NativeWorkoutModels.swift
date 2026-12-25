@@ -119,8 +119,9 @@ struct NativePlan: Equatable, Sendable {
     var category: String { raw["category"].string }
     /// 减量的训练不建议加重，规则与网页的 adaptsWorkoutLoads 相同。
     var adaptsLoads: Bool {
-        category == "力量训练" && raw["title"].string.range(of: "减量|减载|deload", options: [.regularExpression, .caseInsensitive]) == nil
+        category == "力量训练" && !isDeload
     }
+    var isDeload: Bool { raw["title"].string.range(of: "减量|减载|deload", options: [.regularExpression, .caseInsensitive]) != nil }
     var exercises: [NativeJSON] { raw["exercises"].array }
     var video: String { raw["video"].string }
 }
@@ -1547,6 +1548,7 @@ struct NativeExerciseHistory: Sendable {
         let move: NativeJSON
         let identity: Identity
         let rows: [NativeJSON]
+        /// 减量的训练是有意练轻的，不用来建议加重。
         let strength: Bool
         let perSide: Bool
         let warmup: Bool
@@ -1637,7 +1639,7 @@ struct NativeExerciseHistory: Sendable {
                 let position = records.count
                 records.append(Record(workoutID: entry.id, day: entry.day, started: entry.data["started"].number,
                                       title: entry.displayTitle, moveIndex: index, move: move, identity: identity,
-                                      rows: rows, strength: session.plan.category == "力量训练",
+                                      rows: rows, strength: session.plan.adaptsLoads,
                                       perSide: NativeWorkoutSession.isPerSideLoad(move),
                                       warmup: NativeExerciseLabel(move).warmup))
                 if !identity.catalogueID.isEmpty { byCatalogue[identity.catalogueID, default: []].append(position) }

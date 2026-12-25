@@ -254,6 +254,11 @@ struct NativeWorkoutSmoke {
                "Two successful sessions at the target produce a modest, opt-in increase")
         let incompleteHistory = NativeExerciseHistory(logs: [mostRecentBench, olderBench], owner: entry.owner)
         expect(incompleteHistory.increase(for: bench) == nil, "A session under the target blocks the increase")
+        var lightWeek = mostRecentBench
+        lightWeek.data["plan"]["title"] = .string("推（减量）")
+        let deloadHistory = NativeExerciseHistory(logs: [lightWeek, priorBench, olderBench], owner: entry.owner)
+        expect(deloadHistory.increase(for: bench) == NativeExerciseHistory(logs: [priorBench, olderBench], owner: entry.owner).increase(for: bench),
+               "A deload week neither raises the next weight nor blocks it")
         var fixed = bench
         fixed["loadPercent"] = .object(["percent": .number(75), "reference": .number(100), "unit": .string("kg")])
         expect(exerciseHistory.increase(for: fixed) == nil, "Progression respects a prescribed percent")
