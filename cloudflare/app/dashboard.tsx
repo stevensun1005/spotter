@@ -1239,6 +1239,7 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
             proteinWarehouse={<ProteinWarehouse owner={viewer?.id ?? ""} products={proteinProducts}
               defaultProductId={defaultProteinProductId}
               disabled={!viewer || library.loading || Boolean(library.error)} save={saveProteinProducts}
+              chooseDefault={(id) => library.save({ kind: "protein-preference", enabled: trackProtein || Boolean(id), defaultProductId: id }, undefined, viewer?.id)}
               personalFoods={viewer ? proteinFoods.rows.filter((item) => item.kind === "food") : []}
               onUseAgent={() => openPlanAssistant("ai")} />}
             data={<DataView owner={viewer?.id} saved={() => { void refresh(); void library.load(); }} importPlans={() => openSetting("planImport")} />}
@@ -1349,7 +1350,7 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
       <div className="dialog-body"><FriendsView enabled={Boolean(viewer)} owner={viewer?.id} today={today} remarks={contactRemarks} sharingOnly onChanged={() => void refresh()} /></div>
     </Dialog>}
     {overlay?.kind === "schedule" && <ScheduleSettings
-      settings={overlay.settings} restDay={overlay.restDay} close={close} save={async (values) => {
+      settings={overlay.settings} today={today} restDay={overlay.restDay} close={close} save={async (values) => {
       await library.save({ kind: "schedule", values }, overlay.revision); setToast("计划设置已保存");
     }} />}
     {moving && <MovePlan item={moving} settings={schedule} today={today} close={close} inspect={async (choice) => {

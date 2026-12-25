@@ -331,6 +331,8 @@ test("external Agents read only granted records for the same account and append 
   assert.equal((await meals.POST(request("/api/agent/meals", body, other.token))).status, 403);
   assert.equal((await meals.POST(request("/api/agent/meals", { ...body, confirmed: false }, token))).status, 400);
   assert.equal((await meals.POST(request("/api/agent/meals", { ...body, meals: [meal, meal] }, token))).status, 400);
+  const misdated = await meals.POST(request("/api/agent/meals", { ...body, meals: [{ ...meal, date: "2062-12-01" }] }, token));
+  assert.deepEqual([misdated.status, /请核对日期/.test(await misdated.text())], [400, true]);
 
   const nextMeal = { ...meal, id: crypto.randomUUID(), name: "Fixture berries" };
   assert.equal((await meals.POST(request("/api/agent/meals", { ...body, meals: [nextMeal] }, token))).status, 200);
