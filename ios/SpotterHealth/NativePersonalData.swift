@@ -46,7 +46,7 @@ struct NativeRestSchedule: View {
                             Button {
                                 withAnimation(motion) { _ = dates.remove(day) }
                             } label: {
-                                Image(systemName: "xmark").frame(width: 36, height: 36)
+                                Image(systemName: "xmark").frame(width: 44, height: 44).contentShape(Rectangle())
                             }
                             .buttonStyle(.spotterPress)
                             .accessibilityLabel("移除 " + day)
@@ -224,6 +224,8 @@ struct NativeBodyData: View {
     @State private var ready = false
     @State private var busy = false
     @State private var message: String?
+    @State private var profileMessage: String?
+    @State private var removal: NativeBodyLibrary.Record?
     @State private var selected = "weight"
     @State private var date = Date.now
     @State private var reading = ""
@@ -237,6 +239,14 @@ struct NativeBodyData: View {
     private var profile: NativeJSON? { library.profile }
 
     var body: some View {
+        ScrollViewReader { proxy in
+            content { withAnimation(motion) { proxy.scrollTo(Self.measurementID, anchor: .top) } }
+        }
+    }
+
+    private static let measurementID = "body-measurement"
+
+    private func content(showMeasurement: @escaping () -> Void) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 if returnsToNutritionEstimate {
@@ -266,8 +276,7 @@ struct NativeBodyData: View {
                 NativeAppleBodyTrends(origin: api.origin, owner: owner)
                     .id(api.origin + "\n" + owner)
                 if !returnsToNutritionEstimate { measurementCard }
-                if ready { trendCard.transition(.opacity.combined(with: .offset(y: 8))) }
-                if let message { Text(message).font(.footnote).foregroundStyle(SpotterPalette.muted) }
+                if ready { trendCard(showMeasurement).transition(.opacity.combined(with: .offset(y: 8))) }
                 if loading && !ready { ProgressView("正在读取身体数据…") }
                 if !ready && !loading && !busy {
                     Button("重新读取身体数据") { Task { await load(updateProfile: true) } }
@@ -289,7 +298,15 @@ struct NativeBodyData: View {
                 }
             }
         }
-        .task { await load(updateProfile: true) }
+        // 从趋势页返回也会触发。已读取过时不覆盖还没保存的身高、年龄和性别。
+        .task { await load(updateProfile: !ready) }
+        .confirmationDialog("删除这条记录？", isPresented: Binding(get: { removal != nil }, set: { visible in
+            if !visible { removal = nil }
+        }), titleVisibility: .visible, presenting: removal) { record in
+            Button("删除", role: .destructive) { Task { await remove(record) } }
+        } message: { record in
+            Text(record.day + " · " + metric.name + " " + format(record.value, metric.unit))
+        }
         .onReceive(NotificationCenter.default.publisher(for: .spotterNativeNutritionUpdated)) { _ in
             Task { await load(updateProfile: false) }
         }
@@ -322,6 +339,7 @@ struct NativeBodyData: View {
             Button("保存身体档案") { Task { await saveProfile() } }
                 .buttonStyle(SpotterNativeButtonStyle(primary: true))
                 .disabled(busy || !ready)
+            if let profileMessage { Text(profileMessage).font(.footnote).foregroundStyle(SpotterPalette.muted) }
         }
         .padding(14).spotterCard()
     }
@@ -344,13 +362,14 @@ struct NativeBodyData: View {
                 .buttonStyle(.spotterPrimaryControl)
                 .disabled(busy || !ready)
             }
-
             .animation(motion, value: editing != nil)
+            if let message { Text(message).font(.footnote).foregroundStyle(SpotterPalette.muted) }
         }
         .padding(14).spotterCard()
+        .id(Self.measurementID)
     }
 
-    private var trendCard: some View {
+    private func trendCard(_ showMeasurement: @escaping () -> Void) -> some View {
         let data = library.measurements[selected] ?? []
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
@@ -360,7 +379,8 @@ struct NativeBodyData: View {
             }
             if data.isEmpty { Text("暂无测量记录。").font(.footnote).foregroundStyle(SpotterPalette.muted) }
             else {
-                Chart(data) { point in
+                // 只画最近 200 条，历年记录在「体重与体脂趋势」里看。这张卡随输入刷新，点太多会卡。
+                Chart(Array(data.suffix(200))) { point in
                     LineMark(x: .value("日期", point.date), y: .value(metric.name, point.value))
                     if data.count <= 60 {
                         PointMark(x: .value("日期", point.date), y: .value(metric.name, point.value))
@@ -380,7 +400,16 @@ struct NativeBodyData: View {
                             date = record.date
                             editing = record.id
                             reading = format(record.value, "")
-                        }.buttonStyle(.spotterControl).disabled(busy)
+                            message = nil
+                            showMeasurement()
+                        }
+                        .buttonStyle(.spotterControl).disabled(busy)
+                        .accessibilityLabel("编辑 " + record.day + " " + metric.name)
+                        Button { removal = record } label: {
+                            Image(systemName: "trash").frame(width: 44, height: 44).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.spotterPress).foregroundStyle(SpotterPalette.muted).disabled(busy)
+                        .accessibilityLabel("删除 " + record.day + " " + metric.name)
                     }
                 }
             }
@@ -421,7 +450,11 @@ struct NativeBodyData: View {
         do {
             let data = try await api.request("/api/library?section=body", method: "GET", json: nil, for: owner)
             try Task.checkCancellation()
-            library = try JSONDecoder().decode(NativeBodyLibrary.self, from: data)
+            let decoded = try await Task.detached(priority: .userInitiated) {
+                try JSONDecoder().decode(NativeBodyLibrary.self, from: data)
+            }.value
+            try Task.checkCancellation()
+            library = decoded
             if !ready { message = nil }
             ready = true
             if updateProfile {
@@ -455,11 +488,11 @@ struct NativeBodyData: View {
         guard !busy else { return }
         var values: [String: Any] = [:]
         if !height.isEmpty {
-            guard let value = numeric(height), (50...280).contains(value) else { message = "请检查身高。"; return }
+            guard let value = numeric(height), (50...280).contains(value) else { profileMessage = "请检查身高，范围 50 至 280 厘米。"; return }
             values["heightCm"] = value
         }
         if !age.isEmpty {
-            guard let value = Int(age), (1...130).contains(value) else { message = "请检查年龄。"; return }
+            guard let value = Int(age), (1...130).contains(value) else { profileMessage = "请检查年龄，范围 1 至 130 岁。"; return }
             let previous = profile?["values"] ?? .null
             values["age"] = value
             values["ageAsOf"] = previous["age"].number == Double(value) && !previous["ageAsOf"].string.isEmpty
@@ -468,6 +501,7 @@ struct NativeBodyData: View {
         let savedFigure = NativeAnatomyVariant(rawValue: sex)
         if let savedFigure { values["sex"] = savedFigure.rawValue }
         busy = true
+        profileMessage = nil
         defer { busy = false }
         do {
             let revision = profile?["updated"].string
@@ -476,14 +510,15 @@ struct NativeBodyData: View {
                 "data": ["kind": "body-profile", "values": values]
             ])
             onProfileSaved(savedFigure)
-            message = "身体档案已保存到云端。"
+            profileMessage = "身体档案已保存到云端。"
             if await load(updateProfile: true) { returnToEstimateIfReady() }
-        } catch { message = error.localizedDescription }
+        } catch { profileMessage = error.localizedDescription }
     }
 
     private func saveReading() async {
         guard !busy, let value = numeric(reading), metric.range.contains(value) else {
-            message = "请检查测量数值。"; return
+            message = "请检查\(metric.name)数值，范围 \(format(metric.range.lowerBound, "")) 至 \(format(metric.range.upperBound, metric.unit))。"
+            return
         }
         let entry: [String: Any] = selected == "weight"
             ? ["type": "weight", "kg": value] : ["type": "measurement", "metric": selected, "value": value]
@@ -499,6 +534,24 @@ struct NativeBodyData: View {
             let reloaded = await load(updateProfile: false)
             NotificationCenter.default.post(name: .spotterNativeNutritionUpdated, object: nil)
             if reloaded { returnToEstimateIfReady() }
+        } catch { message = error.localizedDescription }
+    }
+
+    private func remove(_ record: NativeBodyLibrary.Record) async {
+        guard !busy else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            try await api.spotterSend("/api/library", body: ["action": "remove", "kind": "nutrition", "id": record.id, "expectedOwner": owner])
+            if editing == record.id { clearReading() }
+            // 从 Apple 健康导入的读数记作已处理，自动同步不会再加回来。
+            if !record.measuredAt.isEmpty {
+                let preferences = NativeHealthPreferences(origin: api.origin, owner: owner)
+                preferences.sentBodySamples = NativeHealthSentSamples.merged(preferences.sentBodySamples, adding: [record.id])
+            }
+            message = "已删除 \(record.day) 的\(metric.name)记录。"
+            await load(updateProfile: false)
+            NotificationCenter.default.post(name: .spotterNativeNutritionUpdated, object: nil)
         } catch { message = error.localizedDescription }
     }
 }

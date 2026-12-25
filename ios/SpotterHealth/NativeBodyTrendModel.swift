@@ -33,6 +33,7 @@ struct NativeBodyTrendChange: Equatable, Sendable {
     static let windowDays = 28
     /// Fewer days or a shorter stretch shows water and scale noise more than a trend.
     static let minimumDays = 3
+    static let staleDays = 7
     static let minimumSpanDays = 7
     /// A weigh-in further from the window's median than both limits is treated as a typing mistake.
     /// The same limits as the weigh-ins used for calorie calibration.
@@ -67,6 +68,8 @@ struct NativeBodyTrendChange: Equatable, Sendable {
             daily = daily.filter { abs($0.value - median) <= max(outlier.absolute, abs(median) * outlier.share) }
         }
         guard daily.count >= minimumDays, let first = daily.first, let last = daily.last else { return nil }
+        // 最近一周没有新读数时，「近 N 天」已经不是现在的变化。
+        guard Double(windowDays - 1) - last.day <= Double(staleDays) else { return nil }
         let span = Int(last.day - first.day)
         guard span >= minimumSpanDays else { return nil }
         let count = Double(daily.count)

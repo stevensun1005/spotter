@@ -37,6 +37,7 @@ struct NativeNutritionCarbCycleSettings: View {
     @State private var overrides: [String: String]
     @State private var fixedGrams: [String: String]
     @State private var tierSelection: TierSelection?
+    @State private var confirmsStop = false
     @State private var busy = false
     @State private var error: String?
 
@@ -144,12 +145,17 @@ struct NativeNutritionCarbCycleSettings: View {
                     .disabled(busy || draft == nil || (schedule == .automatic && trainingMinutes == nil))
                     .accessibilityIdentifier("nutrition-cycle-save")
                 if savedPlan?.carbCycle != nil {
-                    Button("停用碳循环", role: .destructive) { Task { await save(nil) } }
+                    Button("停用碳循环", role: .destructive) { confirmsStop = true }
                         .disabled(busy)
                 }
             }
         }
         .disabled(busy)
+        .confirmationDialog("停用碳循环？", isPresented: $confirmsStop, titleVisibility: .visible) {
+            Button("停用", role: .destructive) { Task { await save(nil) } }
+        } message: {
+            Text("已填的克数、每周安排和单日调整会删除。")
+        }
         .sheet(item: $tierSelection) { selection in
             tierPicker(selection)
         }

@@ -186,6 +186,11 @@ final class NativeAutomaticHeartSync {
                     waiting += 1
                     continue
                 }
+                // 手表分批把心率传到 iPhone。曲线还没到训练结束时先不保存，稍后再读，超过 6 小时按已有的保存。
+                guard window.to - readings.to <= 3 * 60 * 1_000 || now.timeIntervalSince(window.end) >= 6 * 60 * 60 else {
+                    waiting += 1
+                    continue
+                }
                 guard preferences.enabled, !Task.isCancelled else { return }
                 let body = try JSONEncoder().encode(Upload(expectedOwner: owner, id: window.id, data: readings))
                 let reply = try await api.request("/api/health", method: "POST", json: body)
@@ -381,6 +386,9 @@ struct NativeHeartView: View {
             Text(value.map { "\($0)" } ?? "–").font(.title3.bold()).monospacedDigit()
             Text(title).font(.caption).foregroundStyle(.secondary)
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title + "心率")
+        .accessibilityValue(value.map { "每分钟 \($0) 次" } ?? "无记录")
     }
 
     private func perform(_ action: @escaping @MainActor () async throws -> Void) {
@@ -842,7 +850,18 @@ struct NativeHealthSummary: View {
         do {
             let cloud = try await api.spotterRead("/api/library?section=body", as: CloudBody.self)
             var existing = Set(cloud.rows.compactMap(\.id).map { $0.lowercased() })
-            for sample in samples {
+            // 体重和体脂率走每次 100 条的批量接口，近一年的记录不必逐条上传。
+            let batched = samples.filter { ($0.metric == .bodyMass || $0.metric == .bodyFat) && !existing.contains($0.id) }
+            for start in stride(from: 0, to: batched.count, by: 100) {
+                try Task.checkCancellation()
+                let chunk = Array(batched[start..<min(start + 100, batched.count)])
+                let receipt = try await NativeAppleBodyHistoryImport.save(chunk, api: api, owner: owner)
+                saved += receipt.saved
+                skipped += receipt.skipped
+                message = "已同步 \(saved) / \(samples.count) 条…"
+            }
+            let sent = Set(batched.map(\.id))
+            for sample in samples where !sent.contains(sample.id) {
                 try Task.checkCancellation()
                 guard !existing.contains(sample.id) else { skipped += 1; continue }
                 let entry: [String: Any]

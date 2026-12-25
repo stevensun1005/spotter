@@ -339,13 +339,15 @@ final class HealthKitReader {
             let records = try await systemWorkouts(from: from, to: to, includeEnergy: readWorkoutEnergy)
             return records.isEmpty ? nil : .workouts(records)
         case .sleep:
-            let records = try await samples(type, from: from, to: to, options: []) as? [HKCategorySample] ?? []
+            // 一晚的睡眠算在醒来的那天，从前一天 18:00 起计，午夜前睡着的部分不会漏掉。
+            let night = calendar.date(byAdding: .hour, value: -6, to: from) ?? from
+            let records = try await samples(type, from: night, to: to, options: []) as? [HKCategorySample] ?? []
             let inBed = HKCategoryValueSleepAnalysis.inBed.rawValue
             let asleep = Set([HKCategoryValueSleepAnalysis.asleepUnspecified.rawValue,
                               HKCategoryValueSleepAnalysis.asleepCore.rawValue, HKCategoryValueSleepAnalysis.asleepDeep.rawValue,
                               HKCategoryValueSleepAnalysis.asleepREM.rawValue])
-            let sleepingTime = Self.coveredSeconds(records, from: from, to: to) { asleep.contains($0) }
-            let bedTime = Self.coveredSeconds(records, from: from, to: to) { $0 == inBed }
+            let sleepingTime = Self.coveredSeconds(records, from: night, to: to) { asleep.contains($0) }
+            let bedTime = Self.coveredSeconds(records, from: night, to: to) { $0 == inBed }
             return sleepingTime == nil && bedTime == nil ? nil : .sleep(seconds: sleepingTime, inBedSeconds: bedTime)
         default: break
         }

@@ -2102,7 +2102,10 @@ private struct NativeCustomFoodEditor: View {
     }
 
     private func numberField(_ title: String, _ value: Binding<String>) -> some View {
-        TextField(title, text: value).keyboardType(.decimalPad).accessibilityLabel(title)
+        LabeledContent(title) {
+            TextField("未填", text: value).keyboardType(.decimalPad).multilineTextAlignment(.trailing)
+                .foregroundStyle(SpotterPalette.ink).accessibilityLabel(title)
+        }
     }
 
     private func save() async {

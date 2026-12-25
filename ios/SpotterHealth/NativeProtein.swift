@@ -94,6 +94,8 @@ struct NativeProteinView: View {
 
     init(api: NativeAPI, owner: String) { _store = StateObject(wrappedValue: NativeProteinStore(api: api, owner: owner)) }
 
+    private var readFailed: Bool { !store.loaded && !store.busy && store.message != nil }
+
     var body: some View {
         List {
             Section {
@@ -107,7 +109,10 @@ struct NativeProteinView: View {
                     .disabled(!store.loaded || store.busy || store.products.count >= 20)
             }
             Section("我的配方") {
-                if store.products.isEmpty { Text(store.loaded ? "仓库还没有配方，可从包装照片识别后核对添加。" : "正在读取仓库…").foregroundStyle(.secondary) }
+                if store.products.isEmpty {
+                    Text(store.loaded ? "仓库还没有配方，可从包装照片识别后核对添加。" : readFailed ? "仓库没有读取成功。" : "正在读取仓库…")
+                        .foregroundStyle(.secondary)
+                }
                 ForEach(Array(store.products.enumerated()), id: \.offset) { _, product in
                     let id = product["id"].string
                     let isDefault = id == store.defaultID
@@ -142,7 +147,17 @@ struct NativeProteinView: View {
                     .animation(motion, value: isDefault)
                 }
             }
-            if let message = store.message { Section { Text(message).font(.footnote).foregroundStyle(.secondary) } }
+            if let message = store.message {
+                Section {
+                    Text(message).font(.footnote).foregroundStyle(.secondary)
+                    if readFailed {
+                        Button { Task { await store.load() } } label: {
+                            Text("重新读取").fontWeight(.semibold).foregroundStyle(SpotterPalette.accent)
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
+                        }
+                    }
+                }
+            }
         }
         .buttonStyle(.spotterPress)
         .scrollContentBackground(.hidden)
@@ -270,7 +285,12 @@ struct NativeProteinEditor: View {
         .sheet(isPresented: $showCamera) { ProteinCamera { data in showCamera = false; if let data { Task { await recognize(data) } } } }
     }
 
-    private func number(_ label: String, text: Binding<String>) -> some View { TextField(label, text: text).keyboardType(.decimalPad) }
+    private func number(_ label: String, text: Binding<String>) -> some View {
+        LabeledContent(label) {
+            TextField("未填", text: text).keyboardType(.decimalPad).multilineTextAlignment(.trailing)
+                .foregroundStyle(SpotterPalette.ink).accessibilityLabel(label)
+        }
+    }
     @ViewBuilder private func nutritionFields(values: Binding<[String: String]>) -> some View {
         ForEach(["calories", "protein", "carbs", "fat"], id: \.self) { key in
             let label = ["calories": "热量 kcal", "protein": "蛋白质 g", "carbs": "碳水化合物 g", "fat": "脂肪 g"][key]!
@@ -292,7 +312,7 @@ struct NativeProteinEditor: View {
         do {
             let text = try await Task.detached(priority: .userInitiated) { () -> String in
                 let request = VNRecognizeTextRequest()
-                request.recognitionLevel = .accurate; request.recognitionLanguages = ["en-US", "zh-Hans"]; request.usesLanguageCorrection = true
+                request.recognitionLevel = .accurate; request.recognitionLanguages = ["en-US", "fr-FR", "zh-Hans"]; request.usesLanguageCorrection = true
                 try VNImageRequestHandler(data: data, options: [:]).perform([request])
                 return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
             }.value
@@ -302,13 +322,14 @@ struct NativeProteinEditor: View {
                       let result = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)), let range = Range(result.range(at: 1), in: text) else { return nil }
                 return String(text[range])
             }
-            if let grams = match("(?:scoop|每勺|每份|serving size)[^\\d\\n]{0,20}(\\d+(?:\\.\\d+)?)\\s*g") { value.scoop = grams; value.servingGrams = grams }
-            let patterns = ["protein": "(?:protein|蛋白质)[^\\d\\n]{0,12}(\\d+(?:\\.\\d+)?)\\s*g",
-                            "carbs": "(?:carbohydrates?|碳水化合物)[^\\d\\n]{0,12}(\\d+(?:\\.\\d+)?)\\s*g",
-                            "fat": "(?:total\\s+fat|fat|脂肪)[^\\d\\n]{0,12}(\\d+(?:\\.\\d+)?)\\s*g"]
-            for (key, pattern) in patterns { if let number = match(pattern) { value.powder[key] = number } }
-            if let calories = match("(\\d+(?:\\.\\d+)?)\\s*(?:kcal|千卡)") ?? match("calories\\s*[:：]?\\s*(\\d+(?:\\.\\d+)?)") { value.powder["calories"] = calories }
-            value.perServing = match("(?:per|每)\\s*(100)\\s*g") == nil
+            // 与记餐的营养标签共用一套规则，能读英法双语标签（例如「Protein / Protéines 25 g」）。
+            let reading = NativeLabelReader.parse(text)
+            if let grams = match("(?:scoop|每勺|每份|serving size)[^\\d\\n]{0,20}(\\d+(?:\\.\\d+)?)\\s*g") ?? reading.servingGrams.map(nutritionInput) {
+                value.scoop = grams; value.servingGrams = grams
+            }
+            let facts = ["protein": reading.protein, "carbs": reading.carbs, "fat": reading.fat, "calories": reading.calories]
+            for (key, number) in facts { if let number { value.powder[key] = nutritionInput(number) } }
+            value.perServing = !reading.per100g
             value.estimated = true
             message = text.isEmpty ? "没有识别到标签文字，请重新拍摄或手动填写。" : "已填入识别草稿。请逐项核对，尤其是每份克数和营养口径；未识别的字段需要手动补齐。"
         } catch { message = "暂时无法识别这张照片，请重新拍摄或手动填写。" }

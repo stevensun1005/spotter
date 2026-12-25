@@ -384,6 +384,13 @@ private enum NativeWidgetDestination: Equatable {
         }
     }
 
+    var opensNutrition: Bool {
+        switch self {
+        case .nutrition, .frequentMeals, .water, .nutritionPhoto, .nutritionEstimate: true
+        default: false
+        }
+    }
+
     init?(_ url: URL) {
         guard url.scheme == "spotter", url.host == "widget", url.user == nil, url.password == nil,
               url.port == nil, url.fragment == nil,
@@ -955,6 +962,7 @@ private struct NativeSpotterTabs: View {
     @State private var friendsRevision = 0
     @State private var widgetStatsRequest: NativeWidgetStatsRequest?
     @State private var widgetNutritionEntry: NativeNutritionWidgetEntry?
+    @State private var widgetNutritionRequest: NativeNutritionWidgetRequest?
     @State private var widgetBuddyRequest: NativeWidgetBuddyDay?
     @State private var widgetPlanRequest: (id: String, day: String)?
     @State private var widgetHomeWorkoutFocus: NativeHomeWorkoutFocus?
@@ -1185,11 +1193,13 @@ private struct NativeSpotterTabs: View {
         }
         .fullScreenCover(isPresented: $showNutrition, onDismiss: {
             widgetNutritionEntry = nil
+            widgetNutritionRequest = nil
             nutritionUsesHomeDate = false
         }) {
             NativeNutritionDetail(api: account.api, owner: owner, logs: workouts.logs,
                                   plannedWorkouts: workouts.nutritionPlannedWorkouts, initialDate: nutritionDetailDate,
-                                  initialWidgetEntry: widgetNutritionEntry, week: nutritionWeek, onDateChange: { date in
+                                  initialWidgetEntry: widgetNutritionEntry, widgetRequest: $widgetNutritionRequest,
+                                  week: nutritionWeek, onDateChange: { date in
                 nutritionDetailDate = date
                 if nutritionUsesHomeDate { selectHomeDate(date) }
             }, onBodyProfileSaved: workouts.useSavedAnatomyVariant)
@@ -1549,6 +1559,12 @@ private struct NativeSpotterTabs: View {
     }
 
     private func stageWidgetDestination() {
+        if showNutrition, didFinishWelcome, guideStep == nil, let destination = widgetDestination, destination.opensNutrition {
+            // 饮食详情已经打开：交给这一页处理，否则要等它关闭才会弹出。
+            widgetDestination = nil
+            if !coachPresentationActive { widgetNutritionRequest = .init(entry: nutritionWidgetEntry(destination)) }
+            return
+        }
         guard isAvailableForWidget, let destination = widgetDestination else { return }
         if showActiveWorkout, !destination.opensWorkout {
             showActiveWorkout = false
@@ -1587,14 +1603,18 @@ private struct NativeSpotterTabs: View {
         case .nutrition, .frequentMeals, .water, .nutritionPhoto, .nutritionEstimate:
             nutritionDetailDate = .now
             nutritionUsesHomeDate = false
-            switch destination {
-            case .frequentMeals: widgetNutritionEntry = .frequentMeals
-            case .nutritionPhoto: widgetNutritionEntry = .photo
-            case .nutritionEstimate: widgetNutritionEntry = .goalEstimate
-            case .water(let day) where day == spotterDay(): widgetNutritionEntry = .water
-            default: widgetNutritionEntry = nil
-            }
+            widgetNutritionEntry = nutritionWidgetEntry(destination)
             showNutrition = true
+        }
+    }
+
+    private func nutritionWidgetEntry(_ destination: NativeWidgetDestination) -> NativeNutritionWidgetEntry? {
+        switch destination {
+        case .frequentMeals: return .frequentMeals
+        case .nutritionPhoto: return .photo
+        case .nutritionEstimate: return .goalEstimate
+        case .water(let day) where day == spotterDay(): return .water
+        default: return nil
         }
     }
 
