@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Download, Share2 } from "lucide-react";
 import { Dialog } from "@/shared/ui";
 import type { AnatomyVariant } from "@/features/body/profile";
 import { loadAnatomyGeometry, type AnatomyGeometry } from "@/features/exercises/anatomy-geometry";
 import { useCatalogue } from "@/features/exercises/open-gym";
+import { OwnMoves } from "@/features/exercises/own-moves";
 import type { HeartData } from "@/features/heart/model";
 import type { TrainingEntry } from "@/shared/state";
 import { shareEntries, shareHeart, shareSummary } from "./model";
@@ -27,9 +28,10 @@ export function ShareCard({ log, logs, name, owner, close, sex }: {
   const [drawError, setDrawError] = useState(false);
   const canvas = useRef<HTMLCanvasElement>(null);
   const { data, error: catalogueError } = useCatalogue();
+  const { profiles } = useContext(OwnMoves);
   const scope = useMemo(() => ({ log, logs, owner, merge }), [log, logs, owner, merge]);
   const canMerge = shareEntries({ ...scope, merge: true }).length > 1;
-  const summary = useMemo(() => shareSummary({ ...scope, catalogue: data?.rows }), [scope, data?.rows]);
+  const summary = useMemo(() => shareSummary({ ...scope, catalogue: data?.rows, profiles }), [scope, data?.rows, profiles]);
   const heartIds = summary?.workouts.map(({ id }) => id).join(",") ?? "";
   const activeHeart = withHeart && heartLoad?.key === heartIds ? heartLoad : undefined;
   const pendingHeart = withHeart && Boolean(heartIds) && !activeHeart;

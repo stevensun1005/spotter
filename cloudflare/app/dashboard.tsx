@@ -594,7 +594,10 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
   const weeklyCheckins = logs.filter((item) => item.owner === me.id && item.data.date >= weekStart && item.data.date <= weekEnd).length;
   useWorkoutReminder({ owner: viewer?.id ?? "", today,
     scheduled: !trainingNav.id && !overlay && pendingPlans.some((item) => item.owner === me.id && item.data.date === today), notify: setToast });
-  const latestOwnWorkout = logs.find((item) => item.owner === me.id && item.data.date <= today);
+  // The records come in the order they were last changed, and an old one may have been corrected today.
+  const latestOwnWorkout = logs.filter((item) => item.owner === me.id && item.data.date <= today)
+    .reduce<Log | undefined>((latest, item) => !latest || item.data.date > latest.data.date ||
+      item.data.date === latest.data.date && item.data.started > latest.data.started ? item : latest, undefined);
 
   const go = (next: View) => {
     setCoachSheet(undefined);

@@ -1,6 +1,7 @@
 import type { CatalogEntry } from "@/features/exercises/open-gym";
 import { parsePlanMove } from "@/features/exercises/move-name";
 import { heartSchema, type HeartData } from "@/features/heart/model";
+import type { ExerciseProfile } from "@/features/library/model";
 import { summarize } from "@/features/stats/model";
 import { isWarmupMove, trainingBlocks } from "@/features/training/sequence";
 import { cardioActivityTitles, formatCardioDuration, type Cardio } from "@/features/training/cardio";
@@ -54,10 +55,10 @@ function cardioReadings({ distanceKm, speedKmh, incline }: Cardio) {
   ].filter((item) => item !== false);
 }
 
-export function shareSummary(input: ShareScope & { catalogue?: CatalogEntry[] }) {
+export function shareSummary(input: ShareScope & { catalogue?: CatalogEntry[]; profiles?: ExerciseProfile[] }) {
   const entries = shareEntries(input);
   if (!entries.length) return null;
-  const { total, primary, secondary, muscleWork } = summarize(entries, input.catalogue ?? [], "all");
+  const { total, primary, secondary, muscleWork } = summarize(entries, input.catalogue ?? [], "all", undefined, input.profiles);
   const workouts = entries.map(({ id, data }) => {
     const slots = new Map<number, string>();
     for (const block of trainingBlocks(data.plan.exercises)) {
@@ -114,9 +115,9 @@ export function shareHeart(input: ShareScope, byId: Readonly<Record<string, Hear
     const parsed = heartSchema.safeParse(byId[entry.id]);
     return parsed.success ? [{ id: entry.id, title: entry.data.plan.title, ...parsed.data }] : [];
   });
-  return visible.map(({ id, title, samples, average, maximum, from, to }) => ({
+  return visible.map(({ id, title, samples, average, minimum, maximum, from, to }) => ({
     id, title, average, maximum, duration: to - from,
-    minimum: samples.length ? Math.min(...samples.map((sample) => sample.bpm)) : undefined,
+    minimum: minimum ?? samples.length ? Math.min(...samples.map((sample) => sample.bpm)) : undefined,
     points: samples.map(({ at, bpm }) => ({ time: at - from, bpm })),
   }));
 }

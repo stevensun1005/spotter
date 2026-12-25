@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useContext, useMemo, useState } from "react";
 import { Bookmark, Check, Pencil, Share2 } from "lucide-react";
 import { Dialog, displayNumber, VideoLink } from "@/shared/ui";
 import { shortDate } from "@/shared/dates";
@@ -9,6 +9,7 @@ import { sessionTotals, type Session } from "@/features/training/model";
 import { formatCardioDuration } from "@/features/training/cardio";
 import { parsePlanMove } from "@/features/exercises/move-name";
 import { fromCatalogue, useCatalogue } from "@/features/exercises/open-gym";
+import { OwnMoves } from "@/features/exercises/own-moves";
 import { Anatomy, type AnatomyVariant } from "@/features/exercises/anatomy";
 import { exerciseTempo, tempoNotationHint } from "@/features/exercises/tempo";
 import { summarize } from "@/features/stats/model";
@@ -36,8 +37,10 @@ export function LogDetail({ log, close, own, whoop, onTemplate, onEdit, today, s
   const [sharing, setSharing] = useState(false);
   const [discarding, setDiscarding] = useState(false);
   const { data: catalogue } = useCatalogue();
+  const { profiles } = useContext(OwnMoves);
   const { volume, sets } = sessionTotals(log.data);
-  const muscles = useMemo(() => summarize([log], catalogue?.rows ?? [], "all").primary.regions, [catalogue, log]);
+  const muscles = useMemo(() => summarize([log], catalogue?.rows ?? [], "all", undefined, own ? profiles : []).primary.regions,
+    [catalogue, log, own, profiles]);
   if (sharing && own && share) return <ShareCard log={log} {...share} sex={sex ?? undefined} close={() => setSharing(false)} />;
   if (editing && onEdit && today) return <Dialog title="编辑训练记录" onClose={() => setEditing(false)}>
     <EditLog original={log.data} today={today} cancel={() => setEditing(false)} save={async (next) => {

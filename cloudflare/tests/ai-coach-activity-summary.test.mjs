@@ -87,3 +87,16 @@ test("keeps other people's requests, advice and plan generation out of the local
     assert.equal(readActivitySummary(message, today, [lift(today)], own), undefined, message);
   }
 });
+
+test("a question about one exercise, a muscle or another period is not answered with the totals", () => {
+  const read = (message) => readActivitySummary(message, today, [lift(today)], own);
+  for (const message of ["这周练了几次腿", "本月卧推练了多少组", "这周跑步练了多久", "我一共练了多少次", "近两周练了几次", "本季度训练容量", "这周平均每天练多久"]) {
+    assert.match(read(message), /只能按日期汇总全部训练/, message);
+  }
+  assert.match(read("How many leg workouts did I do this week, legs only?"), /only total/i);
+  // Advice goes to the coach.
+  for (const message of ["深蹲一般练多少组", "新手一周练几次", "运动多久才有效", "我这周腿练了三次，还能练几次", "How long is a good workout?"]) {
+    assert.equal(read(message), undefined, message);
+  }
+  assert.deepEqual([read("这周一共练了几次").from, read("这周一共练了几次").to], ["2026-11-23", today]);
+});

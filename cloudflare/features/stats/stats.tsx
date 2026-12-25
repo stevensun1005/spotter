@@ -1,17 +1,18 @@
 "use client";
 
-import { useId, useMemo, useState, type CSSProperties } from "react";
+import { useContext, useId, useMemo, useState, type CSSProperties } from "react";
 import { BarChart3, CalendarDays, Check, ChevronLeft, ChevronRight, Clock3, Dumbbell, Settings2 } from "lucide-react";
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Anatomy, type AnatomyVariant } from "@/features/exercises/anatomy";
 import { muscleBlues, neutralMuscle } from "@/features/exercises/muscle-colors";
+import { OwnMoves } from "@/features/exercises/own-moves";
 import { type ExerciseChoice, useCatalogue } from "@/features/exercises/open-gym";
 import type { Person, TrainingEntry } from "@/shared/state";
 import { DateInput, displayNumber } from "@/shared/ui";
 import { offsetDate } from "@/shared/dates";
 import { ActivityCalendar } from "./activity-calendar";
 import {
-  cumulative, metrics, muscleGroups, periodLabel, periodRange, previousRange, rangeDays, summarize,
+  cumulative, elapsedRanges, metrics, muscleGroups, periodLabel, periodRange, previousRange, rangeDays, summarize,
   type Metric, type Period, type Range, type StatsSummary,
 } from "./model";
 
@@ -151,16 +152,19 @@ export function Stats({ today, logs, self, partner, partnerFrom, onExercise, pin
   const range = periodRange(period, today, stepping, recent, custom);
   const activityEnd = range.to < today ? range.to : today;
   const customValid = range.from <= range.to && rangeDays(range) <= 3660 && range.from >= "1900-01-01";
-  const compare = comparison === "year"
+  // On a Friday the week so far is compared with Monday to Friday of the other week.
+  const { elapsed, compared: compare } = elapsedRanges(range, comparison === "year"
     ? { from: lastYear(range.from), to: lastYear(range.to) }
-    : previousRange(period, customValid ? range : { from: today, to: today }, today, stepping, recent);
+    : previousRange(period, customValid ? range : { from: today, to: today }, today, stepping, recent), today);
+  const { profiles } = useContext(OwnMoves);
   const { current, former } = useMemo(() => {
     const owned = logs.filter((log) => log.kind === "log" && log.owner === subject);
     const slice = (span: Range) => owned.filter((log) => log.data.date >= span.from && log.data.date <= span.to);
-    return { current: summarize(customValid ? slice(range) : [], data?.rows ?? [], "all", maxFormula),
-      former: comparison === "none" || !customValid ? undefined : summarize(slice(compare), data?.rows ?? [], "all", maxFormula) };
-  }, [logs, subject, range.from, range.to, compare.from, compare.to, data, comparison, customValid, maxFormula]);
-  const focus = metric === "volume" ? current.total.volume / (customValid ? rangeDays(range) : 1) : current.total[metric];
+    const own = subject === self ? profiles : [];
+    return { current: summarize(customValid ? slice(range) : [], data?.rows ?? [], "all", maxFormula, own),
+      former: comparison === "none" || !customValid ? undefined : summarize(slice(compare), data?.rows ?? [], "all", maxFormula, own) };
+  }, [logs, subject, self, profiles, range.from, range.to, compare.from, compare.to, data, comparison, customValid, maxFormula]);
+  const focus = metric === "volume" ? current.total.volume / (customValid ? rangeDays(elapsed) : 1) : current.total[metric];
   const formerFocus = former && (metric === "volume" ? former.total.volume / rangeDays(compare) : former.total[metric]);
   const max = Math.max(1, focus, formerFocus ?? 0);
   const scoreUnit = metrics[metric].unit + (metric === "volume" ? "/天" : "");
@@ -215,14 +219,15 @@ export function Stats({ today, logs, self, partner, partnerFrom, onExercise, pin
             <option value="previous">上一周期</option><option value="year">上年同期</option><option value="none">关闭对比</option>
           </select>
         </div></div>
-        <div className="stats-comparisons">{([{ label: "本期", span: range, value: focus, active: current.total.sessions }, ...(former ? [{ label: "对比期", span: compare, value: formerFocus!, active: former.total.sessions }] : [])]).map((item) =>
+        {former && elapsed.to < range.to && <p className="muted stats-description">按本期已过去的 {rangeDays(elapsed)} 天对比。</p>}
+        <div className="stats-comparisons">{([{ label: "本期", span: elapsed, value: focus, active: current.total.sessions }, ...(former ? [{ label: "对比期", span: compare, value: formerFocus!, active: former.total.sessions }] : [])]).map((item) =>
           <div className="stats-comparison" key={item.label}>
             <div><span>{item.label}</span><strong>{item.active ? displayNumber(item.value) : "—"} <small>{scoreUnit}</small></strong></div>
             <progress value={item.value} max={max} aria-label={item.label + " " + metrics[metric].label} />
             <span>{item.span.from} — {item.span.to}{!item.active && " · 暂无记录"}</span>
           </div>)}</div>
       </section>
-      <Trend selected={trend} set={setTrend} current={current} comparison={former} range={range} compare={compare} />
+      <Trend selected={trend} set={setTrend} current={current} comparison={former} range={elapsed} compare={compare} />
       <ActivityCalendar key={subject + "/" + activityEnd} logs={logs} owner={subject} end={activityEnd} />
       <MusclePanel key={"muscles/" + subject} current={current} loading={!data && !error} error={error}
         sex={subject === self ? undefined : partner?.anatomyVariant ?? null} />

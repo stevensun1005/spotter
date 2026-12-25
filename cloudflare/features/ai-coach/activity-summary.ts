@@ -4,7 +4,20 @@ import type { TrainingEntry } from "@/shared/state";
 
 const trainingTopic = /训练|锻炼|健身|运动|举铁|打卡|练(?:了|过|几|多久|多少)|\b(?:workouts?|training|exercise|lifting|check.in)\b/iu;
 const statistics = /统计|汇总|记录|总结|回顾|练(?:了|过|几|多久|多少)|(?:几|多少)\s*(?:次|组|天)|多久|时长|容量|总组数|\b(?:stats|statistics|summary|totals?|logged|how (?:many|much|long))\b/iu;
-const otherIntent = /搭子|朋友|家人|别人|他人|她的|他的|对比|比较|怎么办|怎么练|计划|应该|建议|适合|合适|推荐|导出|下(?:周|个月)|明天|\b(?:friends?|partner|family|someone|their|his|her|compare|versus|should|recommend|plan|export|tomorrow|next (?:week|month))\b/iu;
+const otherIntent = /搭子|朋友|家人|别人|他人|她的|他的|对比|比较|怎么办|怎么练|计划|应该|建议|适合|合适|推荐|导出|下(?:周|个月)|明天|还能|能练|可以|需要|要练|该练|一般|通常|最好|怎样|如何|为什么|\b(?:friends?|partner|family|someone|their|his|her|compare|versus|should|recommend|plan|export|tomorrow|next (?:week|month))\b/iu;
+// The totals of all training do not answer a question about one muscle, exercise or kind of training, or about an average.
+const onePart = /胸|背|肩|腿|臀|手臂|二头|三头|腹|核心|斜方|前臂|上身|下身|上肢|下肢|卧推|推举|推胸|深蹲|硬拉|划船|飞鸟|弯举|引体|下拉|臂屈伸|俯卧撑|平板|平举|卷腹|弓步|动作|力量|有氧|跑|骑|单车|游泳|椭圆|爬坡|爬楼|瑜伽|拉伸|hiit|\b(?:chest|upper back|lower back|shoulders?|legs?|glutes?|arms?|biceps|triceps|abs|core|calves|bench|squats?|deadlifts?|rows?|press|pull.?ups?|push.?ups?|cardio|runs?|running|cycling|swim(?:ming)?|yoga)\b/iu;
+const otherShape = /平均|每(?:周|个?月|天|次|日)|哪(?:天|次|周|个月)|最(?:多|少|长|短|重|大|高|好|久)|第一次|连续|\b(?:average|per (?:week|month|day|session)|each (?:week|month|day)|most|longest|heaviest|best|streak)\b/iu;
+// Without a supported period, these ask about another one than this week.
+const otherPeriod = /一共|总共|累计|历史|所有|全部|至今|以来|从来|半年|季度|(?:\d+|[一两二三四五六七八九十]+|几)\s*个?(?:周|星期|礼拜|月)(?![一二三四五六日天])|春节|国庆|圣诞|元旦|假期|暑假|寒假|\b(?:so far|ever|all.time|in total|quarter|half|since)\b/iu;
+const counted = /(?:练|做|跑|骑|游|打卡|训练|锻炼|健身|运动)\s*(?:了|过)\s*(?:几|多少|多久)|了\s*(?:几|多少|多久)|平均|统计|汇总|容量|时长|总组数|\b(?:stats|statistics|totals?|summary|how (?:many|much|long) .*\b(?:did|have) i)\b/iu;
+// 运动多久才有效 asks for advice. Without a period, only words like these ask for the records.
+const ownRecords = /了|过|统计|汇总|记录|总结|回顾|\b(?:did|have|my|stats|statistics|summary|totals?|logged)\b/iu;
+/** Shown instead of a number that answers another question. */
+const onlyTotals = {
+  zh: "这里只能按日期汇总全部训练，例如「本周训练统计」「上个月训练了多久」。单个动作、肌群和其他时间段，请到「统计」页查看。",
+  en: "Here I can only total all training for a day, this or last week, this or last month, or the last days. For one exercise, a muscle or another period, open the 统计 page.",
+};
 const formatDate = (from: string, to: string, english: boolean) =>
   from === to ? from : `${from}${english ? " to " : " 至 "}${to}`;
 
@@ -19,7 +32,7 @@ function activityRange(message: string, today: string) {
     return { from, to };
   }
 
-  if (/上上(?:周|星期|个?月)|(?:本|这|上)(?:周|星期)[一二三四五六日天]|\b(?:last|this) week(?: on)? (?:mon|tues|wednes|thurs|fri|satur|sun)day\b/iu.test(message)) return;
+  if (/上上(?:周|星期|个?月)|(?:本|这|上)(?:周|星期)(?:[二三四五六日天]|一(?!共))|\b(?:last|this) week(?: on)? (?:mon|tues|wednes|thurs|fri|satur|sun)day\b/iu.test(message)) return;
   const lastWeek = /上(?:周|星期)|\blast week\b/iu.test(message);
   const thisWeek = /(?:本|这)(?:周|星期)|\bthis week\b/iu.test(message);
   const lastMonth = /上个?月|\blast month\b/iu.test(message);
@@ -45,8 +58,10 @@ function activityRange(message: string, today: string) {
     const day = offsetDate(today, -1);
     return { from: day, to: day };
   }
+  if (otherPeriod.test(message)) return "other";
   // Keep unsupported date phrases out of the local lookup.
   if (/(?:\d{1,2}|[一二三四五六七八九十]+)(?:月|号|日)|(?:前天|去年|今年|过去|最近)|\b(?:year|weeks|months|days ago)\b/iu.test(message)) return;
+  if (!/今天|今日|\btoday\b/iu.test(message) && !ownRecords.test(message)) return;
   return { from: /今天|今日|\btoday\b/iu.test(message) ? today : offsetDate(today, -weekdayIndex(today)), to: today };
 }
 
@@ -58,11 +73,15 @@ export type ActivitySummary = {
   totals: { sessions: number; days: number; minutes: number; sets: number; volume: number };
 };
 
-export function readActivitySummary(message: string, contextDate: string, records: readonly TrainingEntry[], owner: string): ActivitySummary | undefined {
+export function readActivitySummary(message: string, contextDate: string, records: readonly TrainingEntry[], owner: string): ActivitySummary | string | undefined {
   const question = message.normalize("NFKC");
   if (!owner || !trainingTopic.test(question) || !statistics.test(question) || otherIntent.test(question) ||
     !dateSchema.safeParse(contextDate).success) return;
   const range = activityRange(question, contextDate);
+  const english = !/\p{Script=Han}/u.test(question);
+  if (range === "other" || onePart.test(question) || otherShape.test(question)) {
+    return counted.test(question) ? onlyTotals[english ? "en" : "zh"] : undefined;
+  }
   if (!range) return;
 
   const { from, to } = range;
@@ -82,7 +101,6 @@ export function readActivitySummary(message: string, contextDate: string, record
     volume += totals.volume;
   }
 
-  const english = !/\p{Script=Han}/u.test(question);
   const period = formatDate(from, to, english);
   const load = new Intl.NumberFormat(english ? "en-CA" : "zh-CN", { maximumFractionDigits: 1 }).format(volume);
   const reply = english

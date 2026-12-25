@@ -82,17 +82,20 @@ export function sampleCollection(window: TimeWindow) {
     if (!sorted.length) return null;
     const toPoint = ([at, bpm]: [number, number]) => ({ at, bpm });
     let sum = 0;
-    let maximum = 0;
     let maxIndex = 0;
+    let minIndex = 0;
     sorted.forEach(([, rate], index) => {
       sum += rate;
-      if (rate > maximum) { maximum = rate; maxIndex = index; }
+      if (rate > sorted[maxIndex][1]) maxIndex = index;
+      if (rate < sorted[minIndex][1]) minIndex = index;
     });
-    const indices = new Set<number>([maxIndex]);
-    const size = Math.min(719, sorted.length);
+    // The highest and the lowest reading stay when the others are thinned out.
+    const indices = new Set<number>([maxIndex, minIndex]);
+    const size = Math.min(718, sorted.length);
     for (let i = 0; i < size; i++) indices.add(Math.round(i * (sorted.length - 1) / Math.max(1, size - 1)));
     const samples = [...indices].sort((a, b) => a - b).map((i) => toPoint(sorted[i]));
-    return { source, from: sorted[0][0], to: sorted.at(-1)![0], average: Math.round(sum / sorted.length), maximum, samples };
+    return { source, from: sorted[0][0], to: sorted.at(-1)![0], average: Math.round(sum / sorted.length),
+      minimum: sorted[minIndex][1], maximum: sorted[maxIndex][1], samples };
   }
   return { add, collect, count: () => readings.size, outside: () => outside };
 }

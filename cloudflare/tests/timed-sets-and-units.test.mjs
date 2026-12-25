@@ -20,7 +20,7 @@ const { flipWeightUnit } = await import("../features/training/set-editor.ts");
 const { exerciseHistory } = await import("../features/exercises/history.ts");
 const { newCatalogMove } = await import("../features/exercises/replacements.ts");
 const { recordsAssistance } = await import("../features/exercises/move-name.ts");
-const { summarize } = await import("../features/stats/model.ts");
+const { elapsedRanges, summarize } = await import("../features/stats/model.ts");
 
 const done = (weight, reps, seconds = 0) => ({ weight, reps, seconds, done: true });
 const log = (move, rows, date) => ({ id: date, owner: "me", kind: "log", updated: date,
@@ -75,6 +75,31 @@ test("help on an assisted machine is no record, and a part of a muscle also gets
   const catalogue = [entry("平板", { chest: 100 }), entry("上斜", { "upper-chest": 100 }), entry("划船", { "upper-back": 100 })];
   const day = (id) => log({ ...moveBlank(), name: id, catalogueId: id }, [done(60, 8), done(60, 8)], "2026-12-0" + (catalogue.findIndex((item) => item.id === id) + 1));
   assert.deepEqual(summarize(catalogue.map(({ id }) => day(id)), catalogue, "all").primary.regions, { chest: 2, "upper-chest": 4, "upper-back": 2 });
+});
+
+test("the exercise page keeps warm-up sets out of the records", () => {
+  const move = { ...moveBlank(), name: "杠铃卧推", weight: 60, reps: 8 };
+  const warmup = { ...done(80, 1), kind: "warmup" };
+  const rows = exerciseHistory(move.name, [log(move, [warmup, done(60, 8)], "2026-12-01"), log(move, [warmup], "2026-12-03")], "me");
+  assert.deepEqual(rows.map(({ weight, max, sets }) => [weight, max && Math.round(max), sets.length]), [[null, null, 1], [60, 76, 2]]);
+});
+
+test("muscles set on a person's own exercise count in the distribution", () => {
+  const logs = [log({ ...moveBlank(), name: "老张推胸器" }, [done(40, 8), done(40, 8)], "2026-12-01")];
+  const guide = { description: "", steps: [], muscles: { chest: 100, triceps: 40 } };
+  const named = summarize(logs, [], "all", undefined, [{ name: "老张推胸器", pinned: false, note: "", videos: [], guide }]);
+  assert.deepEqual([named.primary.regions, named.secondary.regions, named.unlabelled], [{ chest: 2 }, { triceps: 2 }, 0]);
+  assert.equal(summarize(logs, [], "all").unlabelled, 1);
+});
+
+test("an unfinished period is compared with as many days of the other one", () => {
+  const week = { from: "2026-12-21", to: "2026-12-27" };
+  const last = { from: "2026-12-14", to: "2026-12-20" };
+  assert.deepEqual(elapsedRanges(week, last, "2026-12-25"), { elapsed: { from: "2026-12-21", to: "2026-12-25" }, compared: { from: "2026-12-14", to: "2026-12-18" } });
+  assert.deepEqual(elapsedRanges(last, week, "2026-12-25"), { elapsed: last, compared: week });
+  // March 30 has no counterpart in February.
+  assert.deepEqual(elapsedRanges({ from: "2026-03-01", to: "2026-03-31" }, { from: "2026-02-01", to: "2026-02-28" }, "2026-03-30").compared,
+    { from: "2026-02-01", to: "2026-02-28" });
 });
 
 test("pound plates keep their weight through kilograms", () => {

@@ -438,6 +438,18 @@ test("clean exercise labels and regrouped plans preserve previously completed se
   assert.equal(refreshDraftPlan(refreshed, latest), refreshed);
 });
 
+test("a long file keeps its highest and lowest reading when the others are thinned out", async () => {
+  const { sampleCollection } = await import("../features/heart/model.ts");
+  const from = Date.parse("2026-12-24T10:00:00Z");
+  const readings = sampleCollection({ from, to: from + 5_400_000 });
+  for (let second = 0; second <= 5400; second++) readings.add(from + second * 1000, second === 1234 ? 61 : second === 4321 ? 183 : 120);
+  const heart = readings.collect("csv");
+  assert.ok(heartSchema.safeParse(heart).success);
+  assert.ok(heart.samples.length <= 720);
+  assert.deepEqual([heart.minimum, heart.maximum, heart.average], [61, 183, 120]);
+  assert.deepEqual([Math.min, Math.max].map((pick) => pick(...heart.samples.map(({ bpm }) => bpm))), [61, 183]);
+});
+
 test("period statistics keep unit conversions, hot spots, and previous periods consistent", async () => {
   const { periodRange, previousRange, summarize, cumulative } = await import("../features/stats/model.ts");
   const date = "2024-02-29";

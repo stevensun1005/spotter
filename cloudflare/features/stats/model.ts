@@ -5,6 +5,7 @@ import { parsePlanMove, recordsAssistance } from "@/features/exercises/move-name
 import type { CatalogEntry } from "@/features/exercises/open-gym";
 import { anatomyParts, expandAnatomyWeights } from "@/features/exercises/labels";
 import { exerciseMuscles, researchedGuide } from "@/features/exercises/guidance";
+import type { ExerciseProfile } from "@/features/library/model";
 import type { Session } from "@/features/training/model";
 import { isWarmupMove } from "@/features/training/sequence";
 import { setVolumeKg, toKg } from "@/features/training/volume";
@@ -47,6 +48,14 @@ export function previousRange(period: Period, range: Range, today: string, steps
   return { from: offsetDate(range.from, -rangeDays(range)), to: offsetDate(range.from, -1) };
 }
 
+/** The part of a period that has passed, and as many days of the period it is compared with. */
+export function elapsedRanges(range: Range, compare: Range, today: string): { elapsed: Range; compared: Range } {
+  if (range.to <= today || range.from > today) return { elapsed: range, compared: compare };
+  const elapsed = { from: range.from, to: today };
+  const end = offsetDate(compare.from, rangeDays(elapsed) - 1);
+  return { elapsed, compared: { from: compare.from, to: end < compare.to ? end : compare.to } };
+}
+
 export function periodLabel(period: Period, range: Range) {
   const year = Number(range.from.slice(0, 4));
   const month = Number(range.from.slice(5, 7));
@@ -77,7 +86,9 @@ const muscleBucket = new Map<string, string>(muscleGroups.flatMap((group) => gro
 const pick = (previous: Best | undefined, candidate: Best) =>
   !previous || candidate.value > previous.value || candidate.value === previous.value && candidate.date > previous.date ? candidate : previous;
 
-export function summarize(records: TrainingEntry[], catalogue: CatalogEntry[], mode: TrainingMode, formula?: MaxFormula) {
+/** `profiles` are the exercise pages of the person who trained. Muscles set there come before the catalogue. */
+export function summarize(records: TrainingEntry[], catalogue: CatalogEntry[], mode: TrainingMode, formula?: MaxFormula, profiles: ExerciseProfile[] = []) {
+  const personal = new Map(profiles.map((profile) => [cleanName(profile.name), profile.guide]));
   const byId = new Map(catalogue.map((item) => [item.id, item]));
   const byName = new Map<string, CatalogEntry | null>();
   catalogue.forEach((item) => {
@@ -117,7 +128,7 @@ export function summarize(records: TrainingEntry[], catalogue: CatalogEntry[], m
       const work = isWarmupMove(move) ? [] : rows.filter((line) => line.kind !== "warmup");
       if (!work.length) return;
       const referenceName = move.sourceName && researchedGuide(move.sourceName) ? move.sourceName : name;
-      const weights = exerciseMuscles(referenceName, catalog ?? undefined);
+      const weights = exerciseMuscles(referenceName, catalog ?? undefined, personal.get(cleanName(name)));
       const tags = Object.entries(weights).filter(([key, value]) => value > 0 && key !== "cardiovascular system");
       if (tags.length) {
         addMuscles(primary, tags.filter(([, value]) => value >= 75).map(([key]) => key), work.length);
