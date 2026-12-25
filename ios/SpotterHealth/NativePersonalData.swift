@@ -455,9 +455,11 @@ struct NativeBodyData: View {
             }.value
             try Task.checkCancellation()
             library = decoded
+            // 第一次读到内容时总要填入，不管是谁触发的读取。
+            let fillsProfile = updateProfile || !ready
             if !ready { message = nil }
             ready = true
-            if updateProfile {
+            if fillsProfile {
                 let values = profile?["values"] ?? .null
                 let cm = values["heightCm"].number
                 height = (50...280).contains(cm) ? format(cm, "") : ""

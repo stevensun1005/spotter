@@ -1125,7 +1125,8 @@ private struct SecondaryPerformance: View {
             guard let session = entry.session else { continue }
             for (index, move) in session.plan.exercises.enumerated() where session.rows.indices.contains(index) {
                 // 去掉「A1」这类编号再比较，同一个动作不会分成两张卡片。热身动作不计入。
-                let label = NativeExerciseLabel(move)
+                // 「（宽握）」这类说明保留，和训练历史一样分开比较。
+                let label = NativeExerciseLabel(move, preservingNameQualifiers: true)
                 guard !label.warmup else { continue }
                 let title = label.name
                 let identifier = move["catalogueId"].string

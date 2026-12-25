@@ -1010,6 +1010,8 @@ struct NativeNutritionDetail: View {
     private func openWidgetGoalEstimate() {
         guard awaitsGoalEstimate, ready else { return }
         awaitsGoalEstimate = false
+        // 等读取的时候已经打开了别的表单：保留那张表单。
+        guard destination == nil, queuedDestination == nil, photoCapture == nil, !showDate, deleteCandidate == nil else { return }
         destination = .goalEstimate
     }
 
@@ -1191,12 +1193,14 @@ struct NativeNutritionDetail: View {
 
     private func openRecord(_ item: NutritionDestination, allowsExisting: Bool = false) {
         guard canRecord || allowsExisting else { return }
+        awaitsGoalEstimate = false
         quickMeal = nil
         destination = item
     }
 
     private func openPhotoCapture() {
         guard canRecord else { return }
+        awaitsGoalEstimate = false
         quickMeal = nil
         photoCapture = NutritionPhotoRequest(day: day)
     }
@@ -2144,7 +2148,7 @@ private struct NativeNutritionEditor: View {
             _carbs = State(initialValue: nutritionInput(facts.carbs))
             _fat = State(initialValue: nutritionInput(facts.fat))
             _quantity = State(initialValue: nutritionInput(grams))
-            portionBasis = (grams: 100, facts: food.facts)
+            portionBasis = (grams: grams, facts: facts)
             _filledNutrition = State(initialValue: [facts.calories, facts.protein, facts.carbs, facts.fat].map(nutritionInput))
         } else {
             portionBasis = nil
@@ -2283,13 +2287,19 @@ private struct NativeNutritionEditor: View {
         }
     }
 
-    /// 改重量时同比换算营养。本人改过任一项营养后保留手填值。
+    /// 改重量时同比换算营养，清空重量时回到打开时的数值。本人改过任一项营养后保留手填值。
     private func setPortion(_ text: String) {
         quantity = text
-        guard let portionBasis, let grams = nutritionValue(text), (0.1...3_000).contains(grams),
-              [calories, protein, carbs, fat] == filledNutrition else { return }
-        let facts = portionBasis.facts.scaled(grams * 100 / portionBasis.grams)
-        let values = [facts.calories, facts.protein, facts.carbs, facts.fat].map { nutritionInput(($0 * 100).rounded() / 100) }
+        guard let portionBasis, [calories, protein, carbs, fat] == filledNutrition else { return }
+        let values: [String]
+        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let facts = portionBasis.facts
+            values = [facts.calories, facts.protein, facts.carbs, facts.fat].map(nutritionInput)
+        } else {
+            guard let grams = nutritionValue(text), (0.1...3_000).contains(grams) else { return }
+            let facts = portionBasis.facts.scaled(grams * 100 / portionBasis.grams)
+            values = [facts.calories, facts.protein, facts.carbs, facts.fat].map { nutritionInput(($0 * 100).rounded() / 100) }
+        }
         calories = values[0]; protein = values[1]; carbs = values[2]; fat = values[3]
         filledNutrition = values
     }

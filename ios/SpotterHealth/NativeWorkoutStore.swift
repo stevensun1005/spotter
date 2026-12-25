@@ -665,7 +665,8 @@ final class NativeWorkoutStore: ObservableObject {
 
     /// 读取个人模板、动作资料和蛋白粉设置。读到最新内容时返回 true。
     @discardableResult
-    func loadProteinPreferences() async -> Bool {
+    /// 从别的页面顺带读取时，失败不清掉正在使用的蛋白粉设置。
+    func loadProteinPreferences(clearsOnFailure: Bool = true) async -> Bool {
         let revision = localRevision
         let edit = entryRevision
         do {
@@ -689,7 +690,7 @@ final class NativeWorkoutStore: ObservableObject {
             if tracksWorkoutProtein != tracks { tracksWorkoutProtein = tracks }
             return true
         } catch { /* Training can continue; no guessed or stale recipe is selected after an unreadable warehouse. */
-            guard revision == localRevision, edit == entryRevision else { return false }
+            guard clearsOnFailure, revision == localRevision, edit == entryRevision else { return false }
             proteinProducts = []
             defaultProteinProductID = nil
             tracksWorkoutProtein = false

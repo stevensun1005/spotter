@@ -948,6 +948,8 @@ private struct NativeSpotterTabs: View {
     @State private var coachUsesMainWindow = false
     @State private var coachDetent = Self.compactCoachDetent
     @State private var showSettings = false
+    /// 设置停在首页，没有进到下一层。
+    @State private var settingsAtRoot = false
     @State private var showPlanImport = false
     @State private var showPrograms = false
     @State private var showNutrition = false
@@ -1194,6 +1196,8 @@ private struct NativeSpotterTabs: View {
                                    replayWelcomeAfterSettings = true
                                    showSettings = false
                                })
+                    .onAppear { settingsAtRoot = true }
+                    .onDisappear { settingsAtRoot = false }
             }
         }
         .sheet(isPresented: $showPlanImport) {
@@ -1636,7 +1640,7 @@ private struct NativeSpotterTabs: View {
     }
 
     /// 从锁屏活动、小组件或通知点进来时，先收起教练、饮食详情或设置，再打开目标页面。
-    /// 上面还叠着表单、相机或选择器时不收，避免丢掉没保存的内容，等那一页关闭后再打开。
+    /// 上面还叠着表单、相机或选择器，或者设置已经进到下一层时不收，避免丢掉没保存的内容，等那一页关闭后再打开。
     private func closeCoverForLink() {
         guard didFinishWelcome, guideStep == nil, !closingForLink else { return }
         let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
@@ -1645,7 +1649,7 @@ private struct NativeSpotterTabs: View {
             showCoach = false
             return
         }
-        guard showNutrition || showSettings else { return }
+        guard showSettings ? settingsAtRoot : showNutrition else { return }
         // 页面完全收起后才能打开下一页，中间这段时间先不接。
         closingForLink = true
         showNutrition = false

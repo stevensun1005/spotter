@@ -1083,7 +1083,7 @@ private struct NativeCatalogueCustomEditor: View {
         saving = true
         defer { saving = false }
         // 同名的动作会被整条替换，保存前先读到最新的名单。
-        guard await store.loadProteinPreferences() else {
+        guard await store.loadProteinPreferences(clearsOnFailure: false) else {
             error = "暂时无法读取动作资料，请联网后重试。"
             return
         }
@@ -1405,7 +1405,7 @@ private struct NativeCatalogueExercisePage: View {
         savingPin = true
         let wanted = !(profile?["pinned"].bool ?? false)
         // 保存会替换整条资料。先读到云端最新的备注和视频，避免用空内容盖掉。
-        guard await store.loadProteinPreferences() else {
+        guard await store.loadProteinPreferences(clearsOnFailure: false) else {
             pinError = "暂时无法读取动作资料，请联网后重试。"
             savingPin = false
             return

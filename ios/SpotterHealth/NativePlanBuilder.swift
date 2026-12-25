@@ -648,8 +648,8 @@ struct NativePlanEditorPanel: View {
             }
         } else if let message = await store.savePlan(id: draft.id, data: draft.plan, revision: draft.revision) {
             error = message
-            // 计划在别处变更过：读一次最新内容，返回后看到的就是新的。
-            await store.load()
+            // 计划可能在别处变更过：另外读一次最新内容，不让编辑页跟着等。
+            Task { await store.load() }
             return
         }
         saved(draft.plan["date"].string)

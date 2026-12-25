@@ -1,4 +1,5 @@
 import AVFoundation
+import Combine
 import CryptoKit
 import ImageIO
 import PhotosUI
@@ -304,6 +305,10 @@ struct NativeCoachView: View {
         var recommendationQuery: NativeCoachRecommendationQuery?
         /// 还没发出的文字。收起面板再打开时放回输入栏。
         var unsentText = ""
+        /// 上次没发出去的原因，和退回的文字一起显示。
+        var sendError: String?
+        /// 没发出去的话退回输入栏。面板可能已经关闭或重新打开过。
+        let returned = PassthroughSubject<Void, Never>()
     }
 
     private static var activeConversations: [ConversationAccount: Conversation] = [:]
@@ -420,6 +425,7 @@ struct NativeCoachView: View {
         _sharingAllowed = AppStorage(wrappedValue: false, NativeCoachConsent.key(owner))
         _session = ObservedObject(wrappedValue: session)
         _text = State(initialValue: session.unsentText)
+        _error = State(initialValue: session.sendError)
         entryMeal = initialMeal ?? "加餐"
     }
 
@@ -783,7 +789,13 @@ struct NativeCoachView: View {
                     } catch {}
                 }
             }
-            composer.onChange(of: text) { session.unsentText = $0 }
+            composer
+                .onChange(of: text) { session.unsentText = $0 }
+                .onChange(of: error) { if $0 == nil { session.sendError = nil } }
+                .onReceive(session.returned) {
+                    if cleanText.isEmpty { text = session.unsentText }
+                    error = session.sendError
+                }
         }
     }
 
@@ -2090,9 +2102,11 @@ struct NativeCoachView: View {
                 request["priorDraft"] = ["plans": session.planDrafts.map(\.data)]
                 let dates = session.planDrafts.map(\.date).compactMap { nativePlanDate($0) }.sorted()
                 if let first = dates.first, let last = dates.last, attachingPlans == false {
-                    // 服务器只接受从这天起的日期。从今天算起放得下就从今天开始，这样也能把第一堂提前。
-                    let today = Calendar.current.startOfDay(for: .now)
-                    let days = { (start: Date) in 1 + (Calendar.current.dateComponents([.day], from: start, to: last).day ?? 0) }
+                    // 服务器只接受这段日期。从今天算起放得下就从今天开始，这样能把第一堂提前；结尾至少留满一周，也能往后挪。
+                    let calendar = Calendar.current
+                    let today = calendar.startOfDay(for: .now)
+                    let end = max(last, calendar.date(byAdding: .day, value: 6, to: first) ?? last)
+                    let days = { (start: Date) in 1 + (calendar.dateComponents([.day], from: start, to: end).day ?? 0) }
                     let start = today < first && days(today) <= 28 ? today : first
                     request["date"] = spotterDay(start)
                     request["draftDays"] = min(28, max(7, days(start)))
@@ -2125,7 +2139,9 @@ struct NativeCoachView: View {
             // 没发出去的话放回输入栏，不用重新打字。
             if selection == nil, session.lines.indices.contains(messageIndex), session.lines[messageIndex].role == "local-user" {
                 session.lines.remove(at: messageIndex)
-                if cleanText.isEmpty { text = user.content }
+                if session.unsentText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { session.unsentText = user.content }
+                session.sendError = error.localizedDescription
+                session.returned.send()
             }
             await showRequestFailure(error)
         }
