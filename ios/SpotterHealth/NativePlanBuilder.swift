@@ -14,6 +14,7 @@ struct NativePlanEditorPanel: View {
     @State private var exercisePreview: NativeTemplateExercisePreview?
     @State private var openedMove: Int?
     @State private var showsPicker = false
+    @StateObject private var pickerBrowsing = NativeCatalogueBrowsingState()
     @State private var showsDetails = false
     @State private var choosingRest = false
     @State private var confirmingLeave = false

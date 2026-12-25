@@ -362,13 +362,14 @@ struct NativeMealLoggerItem: Identifiable, Equatable {
         return totalGrams.map { base + " · " + nutritionNumber($0) + " g" } ?? base
     }
 
-    /// Steps by a whole portion, 10 g, or half a serving.
+    /// Steps to the next whole portion or 10 g, or by half a serving. Half a portion is the least amount.
     mutating func step(_ direction: Double) {
         if per100g != nil {
             let unit = portion?.grams ?? 10
-            let next = ((grams ?? 0) + direction * unit)
+            let count = ((grams ?? 0) / unit * 100).rounded() / 100
+            let next = direction > 0 ? count.rounded(.down) + 1 : count.rounded(.up) - 1
             let minimum = portion.map { $0.isPackagedUnit ? $0.grams : $0.grams / 2 } ?? 1
-            grams = min(3_000, max(minimum, (next * 100).rounded() / 100))
+            grams = min(3_000, max(minimum, next * unit))
         } else {
             servings = min(20, max(0.5, servings + direction * 0.5))
         }
@@ -532,6 +533,7 @@ struct NativeMealLogger: View {
     @State private var cover: Cover?
     @State private var queuedCover: Cover?
     @State private var carryDraft: NativeCustomFoodDraft?
+    @State private var queuedSheet: Sheet?
     @State private var scannedCode: String?
     @State private var capturedPhoto: Data?
     /// A label photo held back until this account allows external AI on this phone, or chooses on-device reading.
@@ -635,6 +637,9 @@ struct NativeMealLogger: View {
         .task(id: request) {
             if let request { await updateSearch(request) }
         }
+        .onChange(of: error) { value in
+            if let value { UIAccessibility.post(notification: .announcement, argument: value) }
+        }
         .sheet(item: $sheet, onDismiss: openQueuedCover) { item in sheetView(item) }
         .fullScreenCover(item: $cover, onDismiss: handleCoverResult) { item in coverView(item) }
         .photosPicker(isPresented: $showLibrary, selection: $libraryChoice, matching: .images)
@@ -643,7 +648,7 @@ struct NativeMealLogger: View {
             libraryChoice = nil
             Task {
                 guard let data = try? await choice.loadTransferable(type: Data.self) else {
-                    show("这张照片无法读取，请换一张。")
+                    show("这张照片无法读取，请换一张。", seconds: 4)
                     return
                 }
                 await recognizeLabel(data)
@@ -657,10 +662,15 @@ struct NativeMealLogger: View {
             Text("把已选的 \(nutritionInput(selectedQuantity)) 份存为固定模版，以后可以一键加入。")
         }
         .alert("放弃已选的食物？", isPresented: $confirmingDiscard) {
-            Button("放弃并返回", role: .destructive) { dismiss() }
+            Button("放弃并返回", role: .destructive) {
+                if pendingSubmission != nil { NotificationCenter.default.post(name: .spotterNativeNutritionUpdated, object: nil) }
+                dismiss()
+            }
             Button("继续记录", role: .cancel) {}
         } message: {
-            Text("已选的 \(nutritionInput(selectedQuantity)) 份还没有记入饮食，返回后需要重新选。")
+            Text(pendingSubmission == nil
+                 ? "已选的 \(nutritionInput(selectedQuantity)) 份还没有记入饮食，返回后需要重新选。"
+                 : "上次保存没有收到结果，这一餐可能已经记入。建议先点「重试保存」，不会重复记录。如果返回，请先看饮食记录再决定要不要重记。")
         }
     }
 
@@ -1239,28 +1249,36 @@ struct NativeMealLogger: View {
     private var labelConsentOverlay: some View {
         ZStack {
             Color.black.opacity(0.32).ignoresSafeArea()
-            VStack(alignment: .leading, spacing: 12) {
-                Text("把照片交给 AI 识别？").font(.headline).accessibilityAddTraits(.isHeader)
-                Text("营养表照片会发送给外部 AI 服务，用来读取品名和营养数值。允许后，此账号在这台手机上的 AI 教练和拍照识别都沿用这项授权，可在「设置 → AI 教练」撤销。")
-                    .font(.subheadline).foregroundStyle(SpotterPalette.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-                if let policy = URL(string: api.origin + "/privacy#external-ai") {
-                    Link("查看数据处理说明", destination: policy).font(.footnote).buttonStyle(.spotterPress)
-                }
-                Button { decideLabelConsent(allow: true) } label: { Text("允许并识别").frame(maxWidth: .infinity) }
-                    .buttonStyle(.spotterPrimaryControl)
-                    .accessibilityIdentifier("label-consent-allow")
-                Button { decideLabelConsent(allow: false) } label: { Text("只用手机识别").frame(maxWidth: .infinity) }
-                    .buttonStyle(.spotterControl)
-                    .accessibilityIdentifier("label-consent-device")
-                Button { cancelLabelConsent() } label: { Text("取消").frame(maxWidth: .infinity, minHeight: 44) }
-                    .buttonStyle(.spotterPress).foregroundStyle(SpotterPalette.muted)
+            // 系统文字放到最大时卡片比屏幕高，改成可以滚动。
+            ViewThatFits(in: .vertical) {
+                labelConsentCard
+                ScrollView { labelConsentCard }
             }
-            .padding(18).frame(maxWidth: 420)
-            .background(SpotterPalette.card, in: RoundedRectangle(cornerRadius: 18))
-            .padding(.horizontal, 22)
+            .padding(.horizontal, 22).padding(.vertical, 12)
         }
         .accessibilityAddTraits(.isModal)
+    }
+
+    private var labelConsentCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("把照片交给 AI 识别？").font(.headline).accessibilityAddTraits(.isHeader)
+            Text("营养表照片会发送给外部 AI 服务，用来读取品名和营养数值。允许后，此账号在这台手机上的 AI 教练和拍照识别都沿用这项授权，可在「设置 → AI 教练」撤销。")
+                .font(.subheadline).foregroundStyle(SpotterPalette.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            if let policy = URL(string: api.origin + "/privacy#external-ai") {
+                Link("查看数据处理说明", destination: policy).font(.footnote).buttonStyle(.spotterPress)
+            }
+            Button { decideLabelConsent(allow: true) } label: { Text("允许并识别").frame(maxWidth: .infinity) }
+                .buttonStyle(.spotterPrimaryControl)
+                .accessibilityIdentifier("label-consent-allow")
+            Button { decideLabelConsent(allow: false) } label: { Text("只用手机识别").frame(maxWidth: .infinity) }
+                .buttonStyle(.spotterControl)
+                .accessibilityIdentifier("label-consent-device")
+            Button { cancelLabelConsent() } label: { Text("取消").frame(maxWidth: .infinity, minHeight: 44) }
+                .buttonStyle(.spotterPress).foregroundStyle(SpotterPalette.muted)
+        }
+        .padding(18).frame(maxWidth: 420)
+        .background(SpotterPalette.card, in: RoundedRectangle(cornerRadius: 18))
     }
 
     private func decideLabelConsent(allow: Bool) {
@@ -1285,7 +1303,8 @@ struct NativeMealLogger: View {
         switch item {
         case .portion(let food, let grams):
             NativeFoodPortionSheet(food: food, grams: grams, favorite: favorites.contains(food.id),
-                                   toggleFavorite: { toggleFavorite(food) }) { portionItem in
+                                   toggleFavorite: { toggleFavorite(food) },
+                                   edit: food.isPersonal && !guiding ? { editSaved(food) } : nil) { portionItem in
                 append(portionItem, message: "已加入「\(food.name)」· \(portionItem.amountText)")
             }
         case .basket:
@@ -1301,13 +1320,17 @@ struct NativeMealLogger: View {
                                        queuedCover = .camera
                                        sheet = nil
                                    }) { food, grams, portion in
+                var food = food
+                // 修改营养数值不会改份量，原来的「个 / 份」要一起留下。
+                if food.portions.isEmpty, let previous = personal.first(where: { $0.id == food.id }) { food.portions = previous.portions }
                 addedPersonal.removeAll { $0.id == food.id }
                 addedPersonal.insert(food, at: 0)
                 if let code = draft.barcode {
                     // An empty payload has not loaded yet, so it cannot say which saved foods still exist.
                     store.remember(barcode: code, food: food.id, known: payload.rows.isEmpty ? nil : Set(personal.map(\.id)))
                 }
-                if let grams { add(food, grams: grams, portion: portion) } else { show("已存入「我的食物」") }
+                if let grams { add(food, grams: grams, portion: portion) }
+                else { show(draft.editsSaved ? "已更新「\(food.name)」" : "已存入「我的食物」") }
             }
         case .manual:
             NativeManualMealItemEditor { append($0, message: "已加入「\($0.name)」") }
@@ -1329,7 +1352,26 @@ struct NativeMealLogger: View {
         }
     }
 
+    /// 份量页关闭后打开编辑器。数值按原样填入，不做四舍五入。
+    private func editSaved(_ food: NativeNutritionFood) {
+        var draft = NativeCustomFoodDraft(name: food.name)
+        draft.id = food.id
+        draft.editsSaved = true
+        draft.calories = nutritionInput(food.facts.calories)
+        draft.protein = nutritionInput(food.facts.protein)
+        draft.carbs = nutritionInput(food.facts.carbs)
+        draft.fat = nutritionInput(food.facts.fat)
+        draft.note = "保存后，再选这个食物或扫它的条码都用新数值。已经记下的饮食不变。"
+        queuedSheet = .custom(draft)
+        sheet = nil
+    }
+
     private func openQueuedCover() {
+        if let next = queuedSheet {
+            queuedSheet = nil
+            sheet = next
+            return
+        }
         guard let next = queuedCover else { return }
         queuedCover = nil
         cover = next
@@ -1360,7 +1402,7 @@ struct NativeMealLogger: View {
     private func append(_ item: NativeMealLoggerItem, message: String) {
         error = nil
         if let index = basket.firstIndex(where: {
-            $0.foodId != nil && $0.foodId == item.foodId && $0.portion == item.portion && $0.per100g != nil && item.per100g != nil
+            $0.foodId != nil && $0.foodId == item.foodId && $0.portion == item.portion && $0.per100g != nil && $0.per100g == item.per100g
         }),
            let grams = item.grams, (basket[index].grams ?? 0) + grams <= 3_000 {
             basket[index].grams = (basket[index].grams ?? 0) + grams
@@ -1371,11 +1413,12 @@ struct NativeMealLogger: View {
         show(message)
     }
 
-    private func show(_ text: String) {
+    private func show(_ text: String, seconds: Double = 1.8) {
+        UIAccessibility.post(notification: .announcement, argument: text)
         let id = UUID()
         withAnimation(motion) { notice = (id, text) }
         Task {
-            try? await Task.sleep(nanoseconds: 1_800_000_000)
+            try? await Task.sleep(for: .seconds(seconds))
             if notice?.id == id { withAnimation(motion) { notice = nil } }
         }
     }
@@ -1466,7 +1509,7 @@ struct NativeMealLogger: View {
     private func lookup(_ raw: String) async {
         let code = raw.filter(\.isNumber)
         guard (8...14).contains(code.count) else {
-            show("条码无法识别，请重新扫描。")
+            show("条码无法识别，请重新扫描。", seconds: 4)
             return
         }
         if let id = store.food(forBarcode: code), var food = personal.first(where: { $0.id == id }) {
@@ -1481,11 +1524,25 @@ struct NativeMealLogger: View {
             return
         }
         working = "正在查询条码…"
+        let carried = carryDraft != nil
         var draft = carryDraft ?? NativeCustomFoodDraft()
         carryDraft = nil
         draft.barcode = code
         do {
-            let product = try await NativeOpenFoodFacts.product(code)
+            var product = try await NativeOpenFoodFacts.product(code)
+            if product == nil, let full = NativeOpenFoodFacts.expandedUPCE(code) { product = try await NativeOpenFoodFacts.product(full) }
+            // 换了手机或同一商品的另一种包装：名称和数值都对得上，就用已经保存的食物。
+            if !carried, let product, let facts = product.per100g, let saved = personal.first(where: {
+                $0.name.caseInsensitiveCompare(product.name) == .orderedSame
+                    && abs($0.facts.calories - facts.calories) <= 5 && abs($0.facts.protein - facts.protein) <= 1
+            }) {
+                store.remember(barcode: code, food: saved.id, known: nil)
+                var food = saved
+                if food.portions.isEmpty, let portion = product.portion { food.portions = [portion] }
+                working = nil
+                sheet = .portion(food, nil)
+                return
+            }
             if let product {
                 if draft.name.isEmpty { draft.name = product.name }
                 if let facts = product.per100g {
@@ -1520,7 +1577,7 @@ struct NativeMealLogger: View {
         carryDraft = nil
         defer { working = nil }
         guard let jpeg = await Task.detached(priority: .userInitiated, operation: { coachImage(raw) }).value else {
-            show("这张照片无法读取，请换一张。")
+            show("这张照片无法读取，请换一张。", seconds: 4)
             if let carried { sheet = .custom(carried) }
             return
         }
@@ -1535,20 +1592,25 @@ struct NativeMealLogger: View {
         struct OnDeviceOnly: Error {}
         do {
             if onDevice { throw OnDeviceOnly() }
-            let data = try await api.spotterSend("/api/food-photo", body: [
+            var body: [String: Any] = [
                 "expectedOwner": owner, "mode": "label",
                 "image": ["mediaType": "image/jpeg", "base64": jpeg.base64EncodedString()]
-            ])
+            ]
+            let known = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            // 只拍到营养表时，AI 用已知的品名，不会因为缺名称而退回。
+            if !known.isEmpty { body["notes"] = "品名：" + String(known.prefix(100)) }
+            let data = try await api.spotterSend("/api/food-photo", body: body)
             let answer = try JSONDecoder().decode(Answer.self, from: data)
             if let label = answer.draft {
-                if draft.name.isEmpty || draft.barcode == nil { draft.name = label.name }
+                if known.isEmpty { draft.name = label.name }
                 draft.fill(per100g: label.per100g)
                 draft.note = "已按营养表换算为每 100 g。请逐项核对后保存。"
             } else {
                 let reading = await NativeLabelReader.read(jpeg)
                 let based = draft.merge(reading)
-                draft.note = "还需要补拍或确认：" + (answer.needs ?? ["品名和营养表"]).joined(separator: "、") + "。已先填入手机识别出的数值。"
-                    + (based ? "" : "没有读到每份克数，请填写「每份重量」。")
+                draft.note = "还需要补拍或确认：" + (answer.needs ?? ["品名和营养表"]).joined(separator: "、")
+                    + (reading.isEmpty ? "。手机也没有读到数值，请重拍或手动填写。" : "。已先填入手机识别出的数值。")
+                    + (based ? "" : "没有读到每份克数，请填写「每份重量」。") + Self.volumeNote(reading)
             }
         } catch {
             let reading = await NativeLabelReader.read(jpeg)
@@ -1558,8 +1620,13 @@ struct NativeMealLogger: View {
                 ? "暂时无法识别这张营养表，请重新拍摄或手动填写。"
                 : based ? source + "已填入手机识别出的数值。请逐项核对，尤其是每份克数。"
                 : source + "已按每份填入手机识别出的数值。没有读到每份克数，请填写「每份重量」后保存。"
+            draft.note = (draft.note ?? "") + Self.volumeNote(reading)
         }
         sheet = .custom(draft)
+    }
+
+    private static func volumeNote(_ reading: NativeLabelReader.Reading) -> String {
+        reading.per100ml && !reading.isEmpty ? "标签按每 100 ml 标注，已当作每 100 g 填写。" : ""
     }
 }
 
@@ -1584,6 +1651,8 @@ private extension NativeAPI {
 private struct NativeFoodPortionSheet: View {
     let food: NativeNutritionFood
     let toggleFavorite: () -> Void
+    /// 只有「我的食物」可以修改。
+    let edit: (() -> Void)?
     let confirm: (NativeMealLoggerItem) -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -1594,9 +1663,10 @@ private struct NativeFoodPortionSheet: View {
     @State private var amount: String
 
     init(food: NativeNutritionFood, grams: Double?, favorite: Bool, toggleFavorite: @escaping () -> Void,
-         confirm: @escaping (NativeMealLoggerItem) -> Void) {
+         edit: (() -> Void)? = nil, confirm: @escaping (NativeMealLoggerItem) -> Void) {
         self.food = food
         self.toggleFavorite = toggleFavorite
+        self.edit = edit
         self.confirm = confirm
         _favorite = State(initialValue: favorite)
         let first = grams == nil ? food.portions.first : nil
@@ -1628,6 +1698,14 @@ private struct NativeFoodPortionSheet: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     facts("每 100 g", food.facts)
+                    if let edit {
+                        Button(action: edit) {
+                            Label("修改名称和营养数值", systemImage: "square.and.pencil").font(.footnote.weight(.semibold))
+                                .frame(minHeight: 44).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.spotterPress).foregroundStyle(accent.tint)
+                        .accessibilityIdentifier("nutrition-food-edit")
+                    }
                     VStack(alignment: .leading, spacing: 8) {
                         Text("份量").font(.subheadline.weight(.semibold))
                         ScrollView(.horizontal, showsIndicators: false) {
@@ -1664,24 +1742,15 @@ private struct NativeFoodPortionSheet: View {
                     } else {
                         Text("请输入 0.1–3000 克之间的份量。").font(.footnote).foregroundStyle(.red)
                     }
-                    Button {
-                        guard let grams else { return }
-                        confirm(NativeMealLoggerItem(food: food, grams: grams, portion: portion))
-                        dismiss()
-                    } label: {
-                        Text("加入已选").fontWeight(.bold)
-                            .foregroundStyle(SpotterPalette.deep)
-                            .frame(maxWidth: .infinity, minHeight: 50)
-                            .background(accent.fill, in: Capsule())
-                            .contentShape(Capsule())
-                    }
-                    .buttonStyle(.spotterPress)
-                    .disabled(grams == nil)
                 }
                 .padding(18)
                 .animation(motion, value: grams == nil)
             }
             .scrollDismissesKeyboard(.interactively)
+            // 固定在底部：半屏打开和数字键盘弹出时也看得到。
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                confirmButton.padding(.horizontal, 18).padding(.vertical, 8).background(SpotterPalette.background)
+            }
             .background(SpotterPalette.background.ignoresSafeArea())
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -1703,6 +1772,22 @@ private struct NativeFoodPortionSheet: View {
         .tint(accent.tint)
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
+    }
+
+    private var confirmButton: some View {
+        Button {
+            guard let grams else { return }
+            confirm(NativeMealLoggerItem(food: food, grams: grams, portion: portion))
+            dismiss()
+        } label: {
+            Text("加入已选").fontWeight(.bold)
+                .foregroundStyle(SpotterPalette.deep)
+                .frame(maxWidth: .infinity, minHeight: 50)
+                .background(accent.fill, in: Capsule())
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.spotterPress)
+        .disabled(grams == nil)
     }
 
     private func change(_ direction: Double) {
@@ -1773,6 +1858,7 @@ private struct NativeMealBasketSheet: View {
     @Binding var items: [NativeMealLoggerItem]
     let saveTemplate: (() -> Void)?
 
+    @State private var confirmingClear = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.spotterAccent) private var accent
     @Environment(\.spotterInteractionMotion) private var motion
@@ -1835,10 +1921,14 @@ private struct NativeMealBasketSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { NutritionDismissButton { dismiss() } }
                 ToolbarItem(placement: .primaryAction) {
-                    Button("清空", role: .destructive) { withAnimation(motion) { items = [] } }
+                    Button("清空", role: .destructive) { confirmingClear = true }
                         .disabled(items.isEmpty)
                 }
             }
+            .alert("清空已选食物？", isPresented: $confirmingClear) {
+                Button("清空", role: .destructive) { withAnimation(motion) { items = [] } }
+                Button("取消", role: .cancel) {}
+            } message: { Text("已选的食物都会移除，需要重新选。") }
         }
         .tint(accent.tint)
         .presentationDetents([.medium, .large])
@@ -1882,6 +1972,8 @@ struct NativeCustomFoodDraft {
     var barcodeUnit = "个"
     var barcodeCount = 1
     var note: String?
+    /// 正在修改已经保存的食物，不是新建。
+    var editsSaved = false
 
     init(name: String = "") { self.name = String(name.prefix(100)) }
 
@@ -2032,7 +2124,7 @@ private struct NativeCustomFoodEditor: View {
                     if let facts = per100g {
                         Text("每 100 g：\(facts.description)")
                     } else {
-                        Text("填写蛋白质、碳水和脂肪。按每份填写时需要每份克数，App 会换算成每 100 g 保存。")
+                        Text(missingHint)
                     }
                 }
                 if draft.barcodePortion == nil {
@@ -2044,8 +2136,9 @@ private struct NativeCustomFoodEditor: View {
                 }
                 if let error { Section { Text(error).font(.footnote).foregroundStyle(.red) } }
                 Section {
+                    if name.isEmpty { Text("还缺食物名称。").font(.footnote).foregroundStyle(SpotterPalette.muted) }
                     Button { Task { await save() } } label: {
-                        Text(busy ? "保存中…" : (consumedGrams == nil ? "保存到我的食物" : "保存并加入这一餐")).fontWeight(.semibold)
+                        Text(busy ? "保存中…" : (consumedGrams == nil ? (draft.editsSaved ? "保存修改" : "保存到我的食物") : "保存并加入这一餐")).fontWeight(.semibold)
                     }
                     .disabled(busy || locked || per100g == nil || quantityOutOfRange || !(1...100).contains(name.utf16.count))
                 }
@@ -2053,14 +2146,30 @@ private struct NativeCustomFoodEditor: View {
             .scrollContentBackground(.hidden)
             .scrollDismissesKeyboard(.interactively)
             .background(SpotterPalette.background.ignoresSafeArea())
-            .navigationTitle(draft.barcode == nil ? "自定义食物" : "扫码食物")
+            .navigationTitle(draft.editsSaved ? "修改食物" : draft.barcode == nil ? "自定义食物" : "扫码食物")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { NutritionDismissButton(label: "取消") { dismiss() }.disabled(busy) } }
             .animation(motion, value: draft.basis)
         }
         .tint(accent.tint)
-        .interactiveDismissDisabled(busy)
+        .interactiveDismissDisabled(busy || hasInput)
         .presentationDetents([.large])
+    }
+
+    /// 保存按钮不能点时，说明缺哪一项。
+    private var missingHint: String {
+        guard [draft.protein, draft.carbs, draft.fat].allSatisfy({ nutritionValue($0) != nil }) else {
+            return "蛋白质、碳水和脂肪都要填，没有就填 0。App 会换算成每 100 g 保存。"
+        }
+        if draft.basis == .serving, !(nutritionValue(draft.servingGrams).map { (0.1...3_000).contains($0) } ?? false) {
+            return "按每份填写时，还要填每份重量（0.1–3000 g）。"
+        }
+        return "换算成每 100 g 后超出范围（热量最多 1000 千卡，三项合计约 100 g）。如果填的是整份数值，请切到「每份」并填写每份重量。"
+    }
+
+    /// 填过内容后不能下拉关闭，用左上角「取消」离开。
+    private var hasInput: Bool {
+        !locked && [draft.protein, draft.carbs, draft.fat, draft.calories].contains { !$0.isEmpty }
     }
 
     private var barcodeQuantity: some View {
@@ -2167,9 +2276,13 @@ private struct NativeManualMealItemEditor: View {
 
     private var item: NativeMealLoggerItem? {
         let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard (1...100).contains(title.utf16.count), let p = nutritionValue(protein), let c = nutritionValue(carbs),
-              let f = nutritionValue(fat), [p, c, f].allSatisfy({ (0...20_000).contains($0) }) else { return nil }
         let typed = calories.trimmingCharacters(in: .whitespacesAndNewlines)
+        // 菜单只写热量时，没填的三项按 0 记。
+        func macro(_ text: String) -> Double? {
+            !typed.isEmpty && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0 : nutritionValue(text)
+        }
+        guard (1...100).contains(title.utf16.count), let p = macro(protein), let c = macro(carbs),
+              let f = macro(fat), [p, c, f].allSatisfy({ (0...20_000).contains($0) }) else { return nil }
         guard let kcal = typed.isEmpty ? nutritionCalories(protein: p, carbs: c, fat: f) : nutritionValue(typed),
               (0...30_000).contains(kcal) else { return nil }
         var weight: Double?
@@ -2185,17 +2298,15 @@ private struct NativeManualMealItemEditor: View {
             Form {
                 Section {
                     TextField("食物名称", text: $name)
-                    TextField("重量（g，选填）", text: $grams).keyboardType(.decimalPad)
+                    field("重量（g）", $grams, placeholder: "选填")
                 }
                 Section {
-                    TextField("蛋白质（g）", text: $protein).keyboardType(.decimalPad)
-                    TextField("碳水（g）", text: $carbs).keyboardType(.decimalPad)
-                    TextField("脂肪（g）", text: $fat).keyboardType(.decimalPad)
-                    TextField(estimate.map { "热量（估算 \(nutritionNumber($0)) 千卡）" } ?? "热量（千卡，留空自动估算）", text: $calories)
-                        .keyboardType(.decimalPad)
-                        .accessibilityLabel("热量（千卡）")
+                    field("热量（千卡）", $calories, placeholder: estimate.map { "估算 \(nutritionNumber($0))" } ?? "留空自动估算")
+                    field("蛋白质（g）", $protein)
+                    field("碳水（g）", $carbs)
+                    field("脂肪（g）", $fat)
                 } header: { Text("这一份的营养") } footer: {
-                    Text("留空热量时按 4 × 蛋白质 + 4 × 碳水 + 9 × 脂肪估算。只记这一次，不存入「我的食物」。")
+                    Text("只知道热量时可以只填热量，没填的三项按 0 记。留空热量时三项都要填，按 4 × 蛋白质 + 4 × 碳水 + 9 × 脂肪估算。只记这一次，不存入「我的食物」。")
                 }
                 Section {
                     Button("加入已选") {
@@ -2215,7 +2326,19 @@ private struct NativeManualMealItemEditor: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) { NutritionDismissButton(label: "取消") { dismiss() } } }
         }
         .tint(accent.tint)
+        .interactiveDismissDisabled(hasInput)
         .presentationDetents([.large])
+    }
+
+    private var hasInput: Bool {
+        [name, grams, calories, protein, carbs, fat].contains { !$0.isEmpty }
+    }
+
+    private func field(_ title: String, _ value: Binding<String>, placeholder: String = "未填") -> some View {
+        LabeledContent(title) {
+            TextField(placeholder, text: value).keyboardType(.decimalPad).multilineTextAlignment(.trailing)
+                .foregroundStyle(SpotterPalette.ink).accessibilityLabel(title)
+        }
     }
 
     private var estimate: Double? {
@@ -2232,6 +2355,24 @@ enum NativeOpenFoodFacts {
         let name: String
         let per100g: NativeNutritionFood.Facts?
         let portion: NativeFoodPortion?
+    }
+
+    /// 小包装上的 8 位 UPC-E 还原成 12 位 UPC-A。校验位对不上时返回 nil，那通常是 EAN-8。
+    static func expandedUPCE(_ code: String) -> String? {
+        let digits = code.compactMap(\.wholeNumberValue)
+        guard digits.count == 8, code.count == 8, digits[0] <= 1 else { return nil }
+        let x = Array(digits[1...6])
+        let body: [Int]
+        switch x[5] {
+        case 0...2: body = [x[0], x[1], x[5], 0, 0, 0, 0, x[2], x[3], x[4]]
+        case 3: body = [x[0], x[1], x[2], 0, 0, 0, 0, 0, x[3], x[4]]
+        case 4: body = [x[0], x[1], x[2], x[3], 0, 0, 0, 0, 0, x[4]]
+        default: body = [x[0], x[1], x[2], x[3], x[4], 0, 0, 0, 0, x[5]]
+        }
+        let full = [digits[0]] + body
+        let sum = full.enumerated().reduce(0) { $0 + $1.element * ($1.offset % 2 == 0 ? 3 : 1) }
+        guard (10 - sum % 10) % 10 == digits[7] else { return nil }
+        return (full + [digits[7]]).map(String.init).joined()
     }
 
     static func product(_ code: String) async throws -> Product? {
@@ -2335,6 +2476,8 @@ enum NativeLabelReader {
         var fat: Double?
         var servingGrams: Double?
         var per100g = false
+        /// 按每 100 毫升标注。饮料当作每 100 克使用。
+        var per100ml = false
 
         var isEmpty: Bool { calories == nil && protein == nil && carbs == nil && fat == nil }
     }
@@ -2360,7 +2503,8 @@ enum NativeLabelReader {
         }
         let number = "(\\d+(?:[.,]\\d+)?)"
         var reading = Reading()
-        reading.per100g = match("(?:per|pour|每)\\s*(100)\\s*(?:g|克)") != nil
+        reading.per100ml = match("(?:per|pour|每)\\s*(100)\\s*(?:ml|毫升)") != nil
+        reading.per100g = reading.per100ml || match("(?:per|pour|每)\\s*(100)\\s*(?:g|克)") != nil
         reading.servingGrams = match("[(（]\\s*" + number + "\\s*(?:g|克)\\s*[)）]")
             ?? match("(?:serving size|portion|每份|份量)[^\\d\\n]{0,24}" + number + "\\s*(?:g|克)")
         reading.calories = match("calories[^\\d\\n]{0,8}" + number) ?? match(number + "\\s*(?:kcal|千卡|大卡)")
