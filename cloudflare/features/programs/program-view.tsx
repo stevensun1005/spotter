@@ -15,9 +15,9 @@ const emptyRules: CoachingRules = { principles: "", progression: "", equipment: 
 type Modal = "create" | "import" | "rules" | "copy" | "adjust" | "remove" | "leave" | null;
 type ProgramsResponse = { programs: ProgramRecord[]; rules: { rules: CoachingRules; revision: string | null } };
 
-async function request<T>(body?: unknown, signal?: AbortSignal): Promise<T> {
+async function request<T>(body?: unknown): Promise<T> {
   const response = await fetch("/api/programs", {
-    method: body ? "POST" : "GET", cache: "no-store", signal: signal ?? AbortSignal.timeout(20_000),
+    method: body ? "POST" : "GET", cache: "no-store", signal: AbortSignal.timeout(20_000),
     ...(body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
   });
   const result: unknown = await response.json().catch(() => null);
@@ -49,31 +49,30 @@ export function ProgramView({ enabled, active = true, today, templates, saved }:
   const [week, setWeek] = useState(1);
   const [editSession, setEditSession] = useState<string | null>(null);
   const [preview, setPreview] = useState<ProgramPreview | null>(null);
-  const previouslyActive = useRef(active);
+  const wasOpen = useRef(false);
 
-  const load = useCallback(async (signal?: AbortSignal) => {
+  const load = useCallback(async () => {
     if (!enabled) return;
     setLoading(true); setError("");
     try {
-      const data = await request<ProgramsResponse>(undefined, signal);
-      if (signal?.aborted) return;
+      const data = await request<ProgramsResponse>();
       if (!Array.isArray(data.programs) || !data.rules || !Array.isArray(data.rules.rules?.avoid)) throw new Error("无法读取周期结果，请确认已登录后重试。");
       setPrograms(data.programs); setRules(data.rules.rules); setRulesRevision(data.rules.revision);
-    } catch (reason) { if (!signal?.aborted) setError(programError(reason)); }
-    finally { if (!signal?.aborted) setLoading(false); }
+    } catch (reason) { setError(programError(reason)); }
+    finally { setLoading(false); }
   }, [enabled]);
 
   useEffect(() => {
-    const abort = new AbortController();
-    if (enabled) void load(abort.signal);
-    else { setPrograms([]); setWork(null); setRules(emptyRules); setModal(null); setPreview(null); }
-    return () => abort.abort();
-  }, [enabled, load]);
+    if (enabled) return;
+    setPrograms([]); setWork(null); setRules(emptyRules); setModal(null); setPreview(null);
+  }, [enabled]);
 
+  // The view is mounted while hidden. It reads the server only once it is opened.
   useEffect(() => {
-    const entered = active && !previouslyActive.current;
-    previouslyActive.current = active;
-    if (entered && enabled && !dirty) void load();
+    const open = active && enabled;
+    const entered = open && !wasOpen.current;
+    wasOpen.current = open;
+    if (entered && !dirty) void load();
   }, [active, dirty, enabled, load]);
 
   useEffect(() => {

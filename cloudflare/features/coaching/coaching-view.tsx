@@ -29,30 +29,29 @@ export function CoachingView({ enabled, active = true, today, saved }: Props) {
   const [selected, setSelected] = useState<CoachingAssignment>();
   const [disconnect, setDisconnect] = useState<CoachingLink>();
   const [disconnectError, setDisconnectError] = useState("");
-  const previouslyActive = useRef(active);
+  const wasOpen = useRef(false);
 
-  const load = useCallback(async (signal?: AbortSignal) => {
+  const load = useCallback(async () => {
     if (!enabled) return;
     setLoading(true);
     try {
-      const result = await coachingRequest<CoachingHome>(undefined, "", signal);
-      if (signal?.aborted) return;
+      const result = await coachingRequest<CoachingHome>();
       if (!Array.isArray(result.links) || !Array.isArray(result.assignments) || !Array.isArray(result.sources) || typeof result.viewerId !== "string") throw new Error("无法读取教练空间，请确认登录后重试。");
       setHome(result); setError("");
-    } catch (reason) { if (!signal?.aborted) setError(coachingError(reason)); }
-    finally { if (!signal?.aborted) setLoading(false); }
+    } catch (reason) { setError(coachingError(reason)); }
+    finally { setLoading(false); }
   }, [enabled]);
 
   useEffect(() => {
-    const abort = new AbortController();
-    if (enabled) void load(abort.signal);
-    else { setHome(undefined); setConnect(undefined); setSendTo(undefined); setLearner(undefined); setSelected(undefined); setDisconnect(undefined); setError(""); setNotice(""); }
-    return () => abort.abort();
-  }, [enabled, load]);
+    if (enabled) return;
+    setHome(undefined); setConnect(undefined); setSendTo(undefined); setLearner(undefined); setSelected(undefined); setDisconnect(undefined); setError(""); setNotice("");
+  }, [enabled]);
+  // The view is mounted while hidden. It reads the server only once it is opened.
   useEffect(() => {
-    const entered = active && !previouslyActive.current;
-    previouslyActive.current = active;
-    if (entered && enabled) void load();
+    const open = active && enabled;
+    const entered = open && !wasOpen.current;
+    wasOpen.current = open;
+    if (entered) void load();
   }, [active, enabled, load]);
   useEffect(() => {
     const wake = () => { if (active && document.visibilityState === "visible") void load(); };

@@ -91,10 +91,12 @@ export function friendDateLimited(peer: string) {
   return "EXISTS (SELECT 1 FROM friend_profiles WHERE recent_only = 1 AND (owner = ? OR owner = " + peer + "))";
 }
 
-export function friendDateVisible(owner: string, peer: string, day: string, today: string) {
+// peer is an SQL expression, or { id } when the query is about one known account. A known account is looked up once instead of for every row.
+export function friendDateVisible(owner: string, peer: string | { id: string }, day: string, today: string): { condition: string; args: readonly string[] } {
+  const known = typeof peer === "object";
   return {
-    condition: "(NOT " + friendDateLimited(peer) + " OR " + day + " BETWEEN ? AND ?)",
-    args: [owner, offsetDate(today, -2), today] as const,
+    condition: "(NOT " + friendDateLimited(known ? "?" : peer) + " OR " + day + " BETWEEN ? AND ?)",
+    args: [owner, ...(known ? [peer.id] : []), offsetDate(today, -2), today],
   };
 }
 
@@ -157,7 +159,7 @@ export function sharedCheckinCondition(viewer: string, peer: string) {
 export async function buddyCheckins(db: D1Database, owner: string, friend: string, connection: string,
   today = friendCurrentDay()): Promise<Checkin[]> {
   const day = "json_extract(e.payload, '$.date')";
-  const visible = friendDateVisible(owner, "e.owner", day, today);
+  const visible = friendDateVisible(owner, { id: friend }, day, today);
   const { results } = await db.prepare(
     "SELECT " + day + " AS date, COUNT(*) AS count FROM entries e WHERE e.owner = ? AND e.kind = 'log' AND " +
     activePair + " AND " + visible.condition + " GROUP BY date ORDER BY date DESC"
@@ -283,7 +285,7 @@ function publicTrainingPlan(id: string, plan: Plan): SharedTrainingPlan {
 export async function friendDay(db: D1Database, owner: string, id: string, date: string,
   today = friendCurrentDay()): Promise<FriendDay> {
   const friend = await getFriend(db, owner, id);
-  const access = friendDateVisible(owner, "target.peer", "target.day", today);
+  const access = friendDateVisible(owner, { id }, "target.day", today);
   const visible = await db.prepare("SELECT 1 FROM (SELECT ? AS peer, ? AS day) AS target WHERE " +
     relationshipAccess("SELECT ? AS viewer, target.peer AS peer", "checkin") + " AND " + access.condition)
     .bind(id, date, owner, ...access.args).first();
@@ -293,21 +295,22 @@ export async function friendDay(db: D1Database, owner: string, id: string, date:
   const plans = shareAccess(owner, id, "plans");
   const dietCheckin = shareAccess(owner, id, "dietCheckin");
   const nutrition = shareAccess(owner, id, "nutrition");
-  const entryAccess = friendDateVisible(owner, "entries.owner", "json_extract(entries.payload, '$.date')", today);
-  const nutritionAccess = friendDateVisible(owner, "personal_library.owner", "personal_library.day", today);
+  const entryAccess = friendDateVisible(owner, { id }, "json_extract(entries.payload, '$.date')", today);
+  const nutritionAccess = friendDateVisible(owner, { id }, "personal_library.day", today);
   const entryFilter = " FROM entries WHERE owner = ? AND json_extract(payload, '$.date') = ? AND " + entryAccess.condition + " AND ";
   const workoutFilter = entryFilter + "kind = 'log' AND ";
   const mealFilter = " FROM personal_library WHERE owner = ? AND kind = 'nutrition' AND day = ? " +
     "AND json_extract(payload, '$.entry.type') = 'meal' AND " + nutritionAccess.condition + " AND ";
   type Row = { id: string; payload: string };
+  // +updated keeps SQLite on the date index. Sorting by the plain column makes it walk every record of the friend instead.
   const [workedOut, workouts, planned, ate, meals] = await Promise.all([
     db.prepare("SELECT 1" + workoutFilter + checkin.condition + " LIMIT 1").bind(id, date, ...entryAccess.args, ...checkin.identifiers).first(),
     friend.shared.training ? db.prepare("SELECT id, payload, (SELECT json_extract(p.payload, '$.values.sex') " +
       "FROM personal_library p WHERE p.owner = entries.owner AND p.kind = 'body-profile') AS variant" +
-      workoutFilter + training.condition + " ORDER BY updated DESC")
+      workoutFilter + training.condition + " ORDER BY +updated DESC")
       .bind(id, date, ...entryAccess.args, ...training.identifiers).all<Row & { variant: unknown }>() : null,
     friend.buddy ? db.prepare("SELECT id, payload" + entryFilter + "kind = 'plan' AND json_extract(payload, '$.shared') = 1 AND " +
-      plans.condition + " ORDER BY updated DESC, id ASC")
+      plans.condition + " ORDER BY +updated DESC, id ASC")
       .bind(id, date, ...entryAccess.args, ...plans.identifiers).all<Row>() : null,
     friend.shared.nutrition ? db.prepare("SELECT 1" + mealFilter + dietCheckin.condition + " LIMIT 1")
       .bind(id, date, ...nutritionAccess.args, ...dietCheckin.identifiers).first() : null,

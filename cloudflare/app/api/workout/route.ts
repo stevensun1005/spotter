@@ -103,7 +103,7 @@ export async function GET(request?: Request) {
   const dateFilter = history?.success ? " AND e.kind = 'log' AND " + entryDay + " BETWEEN ? AND ?" :
     historyFrom ? " AND (e.kind <> 'log' OR " + entryDay + " >= ?)" : "";
   const dateArgs = history?.success ? [history.data.from, history.data.to] : historyFrom ? [historyFrom] : [];
-  const partnerVisibility = friendDateVisible(me.id, "e.owner", "json_extract(e.payload, '$.date')", today);
+  const partnerVisibility = friendDateVisible(me.id, { id: pair?.[2] ?? "" }, "json_extract(e.payload, '$.date')", today);
   const ownCheer = pair ? " OR (e.kind = 'cheer' AND json_extract(e.payload, '$.connection') = ? " +
     "AND json_extract(e.payload, '$.recipient') = ? AND " + activePair + ")" : "";
   const partnerFilter = pair ?

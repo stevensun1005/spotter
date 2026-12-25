@@ -143,12 +143,14 @@ export async function coachingHome(db: D1Database, actor: CoachingActor): Promis
     sourceList(db, actor.id),
   ]);
   const progress = await db.prepare(
-    "WITH session_state AS (SELECT a.id AS assignment_id, json_extract(s.value,'$.id') AS session_id, " +
-    "MAX(CASE WHEN e.kind='log' THEN 1 ELSE 0 END) AS completed, MAX(CASE WHEN e.kind='draft' THEN 1 ELSE 0 END) AS started " +
-    "FROM coaching_assignments a JOIN coaching_links l ON l.id=a.link_id JOIN json_each(a.payload,'$.sessions') s " +
-    "LEFT JOIN entries e ON e.owner=a.student_id AND e.kind IN ('log','draft') AND json_extract(e.payload,'$.planId')=json_extract(s.value,'$.id') " +
-    "WHERE a.id IN (SELECT value FROM json_each(?)) AND a.status='accepted' AND (a.student_id=? OR (a.coach_id=? AND l.ended_at IS NULL)) GROUP BY a.id,session_id) " +
-    "SELECT assignment_id, COUNT(*) AS total, SUM(completed) AS completed, SUM(CASE WHEN completed=0 AND started=1 THEN 1 ELSE 0 END) AS inProgress FROM session_state GROUP BY assignment_id"
+    // Each student's records are read once. Joining them per planned session read them again for every session.
+    "WITH visible AS (SELECT a.id,a.student_id,a.payload FROM coaching_assignments a JOIN coaching_links l ON l.id=a.link_id " +
+    "WHERE a.id IN (SELECT value FROM json_each(?)) AND a.status='accepted' AND (a.student_id=? OR (a.coach_id=? AND l.ended_at IS NULL))), " +
+    "planned AS (SELECT DISTINCT v.id AS assignment_id,v.student_id,json_extract(s.value,'$.id') AS session_id FROM visible v JOIN json_each(v.payload,'$.sessions') s), " +
+    "recorded AS MATERIALIZED (SELECT owner,json_extract(payload,'$.planId') AS plan_id,MAX(kind='log') AS completed,MAX(kind='draft') AS started " +
+    "FROM entries WHERE owner IN (SELECT student_id FROM visible) AND kind IN ('log','draft') GROUP BY owner,plan_id) " +
+    "SELECT p.assignment_id,COUNT(*) AS total,SUM(COALESCE(r.completed,0)) AS completed,SUM(COALESCE(r.completed,0)=0 AND COALESCE(r.started,0)=1) AS inProgress " +
+    "FROM planned p LEFT JOIN recorded r ON r.owner=p.student_id AND r.plan_id=p.session_id GROUP BY p.assignment_id"
   ).bind(JSON.stringify(assignments.results.map((row) => row.id)), actor.id, actor.id).all<{ assignment_id: string } & CoachingProgress>();
   const counts = new Map(progress.results.map(({ assignment_id, ...value }) => [assignment_id, value]));
   return { viewerId: actor.id, links: links.results.map(link), assignments: assignments.results.map((item) => summaryMetadata(actor.id, item, counts.get(item.id) ?? null)), sources };
