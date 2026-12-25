@@ -2,14 +2,14 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, ChevronLeft, RefreshCw, Send } from "lucide-react";
-import { dateSchema, offsetDate } from "@/shared/dates";
+import { dateSchema, offsetDate, shortDate } from "@/shared/dates";
 import { Dialog } from "@/shared/ui";
 import { CoachProgramContent } from "./coaching-content";
 import { coachingError, coachingRequest } from "./coaching-client";
 import type { CoachingAssignment, CoachingLink, CoachingSource, CoachingSourceDetail } from "./model";
 
 const sourceKey = (source: CoachingSource) => source.kind + ":" + source.id;
-const sourceLabel = (source: CoachingSource) => (source.kind === "program" ? "周期" : source.kind === "template" ? "模板" : "单次计划") + " · " + source.title;
+const sourceLabel = (source: CoachingSource) => (source.kind === "program" ? "周期" : source.kind === "template" ? "模板" : "单次计划") + " · " + source.title + (source.kind === "plan" ? " · " + shortDate(source.startDate) : "");
 
 export function CoachingSendDialog({ link, sources, today, close, sent }: {
   link: CoachingLink; sources: CoachingSource[]; today: string; close: () => void; sent: (assignment: CoachingAssignment) => void;

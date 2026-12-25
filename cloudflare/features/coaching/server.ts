@@ -66,26 +66,30 @@ async function sessions(db: D1Database, owner: string, row: AssignmentRow): Prom
     "AND a.status = 'accepted' AND e.kind IN ('draft','log') AND json_extract(e.payload, '$.planId') IN (SELECT value FROM json_each(?)) ORDER BY e.updated DESC, e.id DESC"
   ).bind(owner, row.id, owner, owner, ids).all<{ id: string; kind: string; plan_id: string; payload: string | null }>();
   const stored = await db.prepare(
-    "SELECT e.id, e.kind FROM entries e JOIN coaching_assignments a ON a.id = ? AND e.owner = a.student_id " +
+    "SELECT e.id, e.kind, json_extract(e.payload, '$.date') AS date FROM entries e JOIN coaching_assignments a ON a.id = ? AND e.owner = a.student_id " +
     "JOIN coaching_links l ON l.id = a.link_id WHERE (a.student_id = ? OR (a.coach_id = ? AND l.ended_at IS NULL)) " +
     "AND a.status = 'accepted' AND e.id IN (SELECT value FROM json_each(?))"
-  ).bind(row.id, owner, owner, ids).all<{ id: string; kind: string }>();
-  const calendar = new Map(stored.results.map((item) => [item.id, item.kind]));
+  ).bind(row.id, owner, owner, ids).all<{ id: string; kind: string; date: string | null }>();
+  const calendar = new Map(stored.results.map((item) => [item.id, item]));
   return program.sessions.map((item) => {
     const complete = results.find((value) => value.plan_id === item.id && value.kind === "log");
     const active = results.some((value) => value.plan_id === item.id && value.kind === "draft");
     let actual: CoachingActual | null = null;
+    let done: string | undefined;
     if (complete?.payload) {
       const parsed = sessionSchema.safeParse(JSON.parse(complete.payload));
       if (parsed.success) {
+        done = parsed.data.date;
         actual = { minutes: parsed.data.minutes, exercises: parsed.data.plan.exercises.map((move, index) => ({
           name: move.name, unit: move.unit,
           sets: parsed.data.rows[index].filter((line) => line.done).map(({ weight, reps, seconds, right, kind, rpe }) => ({ weight, reps, seconds, ...(right ? { right } : {}), ...(kind ? { kind } : {}), ...(rpe ? { rpe } : {}) })),
         })) };
       }
     }
-    const kind = calendar.get(item.id);
-    return { id: item.id, title: item.plan.title, date: item.plan.date,
+    const kept = calendar.get(item.id);
+    const kind = kept?.kind;
+    // The day of the check-in is shared together with its sets. Otherwise the day on the learner's calendar is shown.
+    return { id: item.id, title: item.plan.title, date: done ?? (kind === "plan" ? kept?.date : undefined) ?? item.plan.date,
       // A session on one of the learner's rest days was never put on the calendar. That is not the same as one still to do.
       status: complete ? "completed" : active ? "inProgress" : !kind ? "unscheduled" : kind === "plan" ? "pending" : "removed", actual };
   });
@@ -176,7 +180,10 @@ export async function coachingDetail(db: D1Database, owner: string, id: string):
   const consent = await db.prepare("SELECT a.feedback,a.feedback_at,l.share_details,l.ended_at FROM coaching_assignments a JOIN coaching_links l ON l.id=a.link_id WHERE a.id=? AND (a.student_id=? OR (a.coach_id=? AND l.ended_at IS NULL))")
     .bind(id, owner, owner).first<{ feedback: string | null; feedback_at: string | null; share_details: number; ended_at: string | null }>();
   if (!consent) throw noAccess();
-  if (row.coach_id === owner && consent.share_details !== 1) items.forEach((item) => { item.actual = null; });
+  if (row.coach_id === owner && consent.share_details !== 1) {
+    const planned = new Map(programOf(row).sessions.map(({ id, plan }) => [id, plan.date]));
+    items.forEach((item) => { if (item.actual) { item.actual = null; item.date = planned.get(item.id) ?? item.date; } });
+  }
   const progress = row.status === "accepted" ? progressOf(items) : null;
   return { assignment: await summary(db, owner, row, progress), program: programOf(row), sessions: items,
     feedback: consent.feedback && consent.feedback_at ? { note: consent.feedback, updatedAt: consent.feedback_at } : null,
@@ -200,7 +207,9 @@ function learnerCopy(source: Program, startDate: string): Program {
       const sessionId = crypto.randomUUID();
       const phaseId = session.phaseId ? phases.get(session.phaseId) : undefined;
       return { ...session, id: sessionId, phaseId, plan: { ...withoutTemplateLink(session.plan), shared: false,
-        date: offsetDate(startDate, (session.week - 1) * 7 + session.day - 1), week: session.week, day: session.day, programId: id, programSessionId: sessionId, phaseId } };
+        date: offsetDate(startDate, (session.week - 1) * 7 + session.day - 1), week: session.week, day: session.day, programId: id, programSessionId: sessionId, phaseId,
+        // The weight that the coach wrote is not replaced by the learner's last one. 0 means that the learner chooses.
+        exercises: session.plan.exercises.map((move) => move.weight > 0 && !move.loadPercent ? { ...move, fixedLoad: true as const } : move) } };
     }),
   });
 }

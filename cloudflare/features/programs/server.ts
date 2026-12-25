@@ -89,43 +89,56 @@ function desiredPlan(program: Program, session: ProgramSession): Plan {
 const related = "e.owner = ? AND (e.id IN (SELECT value FROM json_each(?)) OR (e.kind IN ('draft','log') AND json_extract(e.payload, '$.planId') IN (SELECT value FROM json_each(?))))";
 async function state(owner: string, program: ProgramRecord, provided: D1Database) {
   const ids = JSON.stringify(program.sessions.map(({ id }) => id));
-  const [entries, links, scheduleRow] = await Promise.all([
+  const dates = program.sessions.map(({ plan }) => plan.date).sort();
+  const [entries, links, scheduleRow, others] = await Promise.all([
     provided.prepare("SELECT e.id, e.kind, e.payload, e.updated FROM entries e WHERE " + related + " ORDER BY e.id").bind(owner, ids, ids).all<StoredEntry>(),
     provided.prepare("SELECT session_id, payload FROM program_plan_links WHERE owner = ? AND program_id = ? AND session_id IN (SELECT value FROM json_each(?)) ORDER BY session_id").bind(owner, program.id, ids).all<StoredLink>(),
     provided.prepare("SELECT payload FROM personal_library WHERE owner = ? AND kind = 'schedule' AND id = 'schedule'").bind(owner).first<{ payload: string }>(),
+    // Other plans that are still to be done on the same days, for a warning in the preview only.
+    provided.prepare("SELECT json_extract(p.payload, '$.date') AS date, json_extract(p.payload, '$.title') AS title FROM entries p " +
+      "WHERE p.owner = ? AND p.kind = 'plan' AND json_extract(p.payload, '$.date') BETWEEN ? AND ? AND p.id NOT IN (SELECT value FROM json_each(?)) " +
+      "AND p.id NOT IN (SELECT json_extract(payload, '$.planId') FROM entries WHERE owner = ? AND kind = 'log' AND json_extract(payload, '$.planId') IS NOT NULL) ORDER BY p.updated, p.id")
+      .bind(owner, dates[0], dates[dates.length - 1], ids, owner).all<{ date: string; title: string }>(),
   ]);
-  return { entries: entries.results, links: links.results, schedulePayload: scheduleRow?.payload ?? null,
+  return { entries: entries.results, links: links.results, others: others.results, schedulePayload: scheduleRow?.payload ?? null,
     schedule: scheduleRow ? scheduleSchema.parse(JSON.parse(scheduleRow.payload).values) : openSchedule, ids };
 }
 type ProgramState = Awaited<ReturnType<typeof state>>;
 function previewItems(program: ProgramRecord, current: ProgramState): ProgramPreviewItem[] {
   const entries = new Map(current.entries.map((entry) => [entry.id, entry]));
   const links = new Map(current.links.map((link) => [link.session_id, link.payload]));
+  const sameDay = new Map(current.others.map(({ date, title }) => [date, title]));
   const active = new Set(current.entries.filter(({ kind }) => kind === "draft" || kind === "log").map(({ payload }) => JSON.parse(payload).planId));
   return [...program.sessions].sort((a, b) => a.week - b.week || a.day - b.day).map((session) => {
     const existing = entries.get(session.id);
+    const parsed = existing?.kind === "plan" ? planSchema.safeParse(JSON.parse(existing.payload)) : undefined;
+    const plan = parsed?.success ? parsed.data : undefined;
+    const canonical = plan ? JSON.stringify(plan) : null;
+    const link = links.get(session.id);
+    const written = link === undefined ? undefined : JSON.parse(link) as Plan;
+    // 移动或顺延 changes only the date. Such a plan still follows its cycle and keeps the day that the person chose,
+    // until the cycle itself moves to other days.
+    const moved = Boolean(plan && written && plan.date !== written.date && JSON.stringify({ ...written, date: plan.date }) === canonical);
+    const date = moved && plan && written?.date === session.plan.date ? plan.date : session.plan.date;
     let status: ProgramStatus;
     let reason: string;
     if (active.has(session.id) || existing?.kind === "draft" || existing?.kind === "log") {
       status = "protected"; reason = "已有进行中或已完成训练，保持原记录。";
     } else if (existing && existing.kind !== "plan") {
       status = "deleted"; reason = "此编号已删除或用于其他记录，不自动恢复。";
-    } else if (blocked(current.schedule, session.plan.date)) {
+    } else if (blocked(current.schedule, date)) {
       status = "blocked"; reason = "该日期已设为不安排训练。";
     } else if (!existing) {
-      status = "new"; reason = "将新增到日历。";
+      const title = sameDay.get(date);
+      status = "new"; reason = "将新增到日历。" + (title === undefined ? "" : "当天已有「" + title + "」。");
+    } else if (link === undefined || canonical !== link && !moved) {
+      status = "custom"; reason = "日历计划已独立编辑，保留自定义内容。";
+    } else if (canonical === JSON.stringify({ ...desiredPlan(program, session), date })) {
+      status = "unchanged"; reason = "内容相同，不重复保存。";
     } else {
-      const parsed = planSchema.safeParse(JSON.parse(existing.payload));
-      const canonical = parsed.success ? JSON.stringify(parsed.data) : null;
-      if (!links.has(session.id) || canonical !== links.get(session.id)) {
-        status = "custom"; reason = "日历计划已独立编辑，保留自定义内容。";
-      } else if (canonical === JSON.stringify(desiredPlan(program, session))) {
-        status = "unchanged"; reason = "内容相同，不重复保存。";
-      } else {
-        status = "update"; reason = "更新尚未开始且未独立修改的计划。";
-      }
+      status = "update"; reason = "更新尚未开始且未独立修改的计划。" + (date !== session.plan.date ? "日期保留你移动后的那一天。" : "");
     }
-    return { id: session.id, title: session.plan.title, date: session.plan.date, week: session.week, day: session.day, status, reason };
+    return { id: session.id, title: session.plan.title, date, week: session.week, day: session.day, status, reason };
   });
 }
 function entrySnapshot(current: ProgramState) {
@@ -185,8 +198,12 @@ async function commitProgramState(owner: string, id: string, revision: string, p
     : await previewWithState(owner, id, revision, db);
   if (preview.token !== previewToken) throw changed();
   await verifyReviewed?.(program);
-  const allowed = new Set(preview.items.filter(({ status }) => status === "new" || status === "update").map(({ id }) => id));
-  const items = program.sessions.filter(({ id }) => allowed.has(id)).map((session) => ({ id: session.id, payload: JSON.stringify(desiredPlan(program, session)) }));
+  const allowed = new Map(preview.items.filter(({ status }) => status === "new" || status === "update").map(({ id, date }) => [id, date]));
+  const items = program.sessions.filter(({ id }) => allowed.has(id)).map((session) => {
+    const plan = desiredPlan(program, session);
+    // The link keeps the day of the cycle, so a moved plan is still recognised as moved.
+    return { id: session.id, payload: JSON.stringify({ ...plan, date: allowed.get(session.id) }), link: JSON.stringify(plan) };
+  });
   const now = new Date().toISOString();
   const nonce = crypto.randomUUID();
   const snapshots = JSON.stringify(entrySnapshot(current));
@@ -207,7 +224,7 @@ async function commitProgramState(owner: string, id: string, revision: string, p
       .bind(nonce, owner, id, revision, ...snapshotValues);
   const gate = "EXISTS (SELECT 1 FROM training_programs WHERE owner = ? AND id = ? AND last_commit = ?)";
   const payload = JSON.stringify(items);
-  const dates = program.sessions.map(({ plan }) => plan.date).sort();
+  const dates = preview.items.map(({ date }) => date).sort();
   const result: ProgramCommitResult = { added: preview.counts.new, updated: preview.counts.update,
     skipped: program.sessions.length - items.length, from: dates[0], to: dates[dates.length - 1] };
   // D1 batch is transactional. A single guarded lease makes every following write a no-op if
@@ -217,7 +234,7 @@ async function commitProgramState(owner: string, id: string, revision: string, p
     db.prepare("INSERT INTO entries (owner, id, kind, payload, updated) SELECT ?, json_extract(i.value, '$.id'), 'plan', json_extract(i.value, '$.payload'), ? FROM json_each(?) i WHERE " + gate +
       " ON CONFLICT(owner, id) DO UPDATE SET payload = excluded.payload, updated = excluded.updated WHERE entries.kind = 'plan'")
       .bind(owner, now, payload, owner, id, nonce),
-    db.prepare("INSERT INTO program_plan_links (owner, program_id, session_id, payload) SELECT ?, ?, json_extract(i.value, '$.id'), json_extract(i.value, '$.payload') FROM json_each(?) i WHERE " + gate +
+    db.prepare("INSERT INTO program_plan_links (owner, program_id, session_id, payload) SELECT ?, ?, json_extract(i.value, '$.id'), json_extract(i.value, '$.link') FROM json_each(?) i WHERE " + gate +
       " ON CONFLICT(owner, program_id, session_id) DO UPDATE SET payload = excluded.payload")
       .bind(owner, id, payload, owner, id, nonce),
     db.prepare("UPDATE training_programs SET scheduled_at = CASE WHEN ? > 0 THEN ? ELSE scheduled_at END WHERE owner = ? AND id = ? AND last_commit = ?")

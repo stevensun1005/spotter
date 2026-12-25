@@ -3,17 +3,17 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CalendarDays, CalendarPlus, Check, ChevronLeft, ClipboardList, Copy, Download, Dumbbell, Pencil, Plus, RefreshCw, Settings2, SlidersHorizontal, Trash2, Upload } from "lucide-react";
 import { ClientError } from "@/shared/client";
-import { Dialog } from "@/shared/ui";
+import { DateInput, Dialog } from "@/shared/ui";
 import { offsetDate, shortDate } from "@/shared/dates";
 import { cleanPlan, type Plan } from "@/features/plans/model";
 import { PlanFields } from "@/features/plans/plan-fields";
-import { copyProgram, copyProgramWeek } from "./builder";
+import { copyProgram, copyProgramWeek, moveProgram } from "./builder";
 import { programSchema, type CoachingRules, type Program, type ProgramPreview, type ProgramRecord } from "./model";
 import { CoachingRulesForm, CreateProgram, programError, type ProgramTemplate } from "./program-form";
 import { ProgramPreviewDialog } from "./program-preview";
 
 const emptyRules: CoachingRules = { principles: "", progression: "", equipment: "", avoid: [] };
-type Modal = "create" | "import" | "rules" | "copy" | "adjust" | "remove" | "leave" | null;
+type Modal = "create" | "import" | "rules" | "details" | "copy" | "adjust" | "remove" | "leave" | null;
 type ProgramsResponse = { programs: ProgramRecord[]; rules: { rules: CoachingRules; revision: string | null } };
 
 async function request<T>(body?: unknown): Promise<T> {
@@ -175,7 +175,7 @@ export function ProgramView({ enabled, active = true, today, templates, saved }:
     {work ? <>
       <section className="card program-editor-heading">
         <div><button className="text-button" type="button" disabled={busy} onClick={leave}><ChevronLeft size={16} />全部周期</button><h2>{work.title}</h2><p className="muted">{work.startDate} 开始 · {work.weeks} 周 · {work.sessions.length} 节训练</p></div>
-        <div className="program-toolbar"><button className="button outline small" type="button" disabled={busy || !dirty} onClick={() => void act(async () => { await store(valueOf(work), work.revision); setNotice("周期草稿已保存，尚未写入日历。"); })}><Check size={16} />保存草稿</button>
+        <div className="program-toolbar"><button className="button outline small" type="button" disabled={busy} onClick={() => setModal("details")}><CalendarDays size={16} />名称与开始日期</button><button className="button outline small" type="button" disabled={busy || !dirty} onClick={() => void act(async () => { await store(valueOf(work), work.revision); setNotice("周期草稿已保存，尚未写入日历。"); })}><Check size={16} />保存草稿</button>
           <button className="button primary small" type="button" disabled={busy} onClick={() => void act(refreshPreview)}><CalendarPlus size={17} />{dirty ? "保存并预览排期" : "预览排入日历"}</button></div>
       </section>
       {messages}
@@ -226,6 +226,7 @@ export function ProgramView({ enabled, active = true, today, templates, saved }:
     {edited && work && <SessionEditor value={edited.plan} close={() => setEditSession(null)} save={(plan) => {
       change({ ...valueOf(work), sessions: work.sessions.map((item) => item.id === edited.id ? { ...item, plan } : item) }); setEditSession(null);
     }} />}
+    {modal === "details" && work && <ProgramDetailsForm program={valueOf(work)} scheduled={Boolean(work.scheduledAt)} close={() => setModal(null)} apply={(program) => { change(program); setModal(null); }} />}
     {modal === "copy" && work && <CopyWeekForm program={valueOf(work)} week={week} close={() => setModal(null)} apply={(program) => { change(program); setModal(null); }} />}
     {modal === "adjust" && work && <AdjustProgramForm program={valueOf(work)} week={week} close={() => setModal(null)} apply={(program) => { change(program); setModal(null); }} />}
     {modal === "remove" && work && <Dialog title="移除训练周期" onClose={() => setModal(null)}><div className="dialog-body feature-stack"><p>移除「{work.title}」的周期草稿？已排入日历的计划和历史打卡仍会保留。</p>{error && <p className="inline-error" role="alert">{error}</p>}</div><div className="dialog-footer"><button className="button outline" type="button" disabled={busy} onClick={() => setModal(null)}>取消</button><button className="button primary" type="button" disabled={busy} onClick={() => void act(async () => {
@@ -243,6 +244,22 @@ function SessionEditor({ value, close, save }: { value: Plan; close: () => void;
     <form onSubmit={(event) => { event.preventDefault(); const checked = cleanPlan({ ...plan, date: value.date, shared: false }); if (!checked.success) { setError("请填写有效训练名称、动作或视频，并核对数值。"); return; } save(checked.data); }}>
       <div className="dialog-body"><p className="program-notice" style={{ marginBottom: 14 }}>这里只修改周期草稿。日期由所在周次和训练日确定，保存并确认排期后才更新日历。</p><PlanFields template fixWeights value={plan} change={(next) => setPlan({ ...next, templateId: undefined, shared: false })} />{error && <p className="inline-error" role="alert">{error}</p>}</div>
       <div className="dialog-footer"><button className="button outline" type="button" onClick={close}>取消</button><button className="button primary"><Check size={17} />完成编辑</button></div>
+    </form>
+  </Dialog>;
+}
+
+function ProgramDetailsForm({ program, scheduled, close, apply }: { program: Program; scheduled: boolean; close: () => void; apply: (program: Program) => void }) {
+  const [title, setTitle] = useState(program.title);
+  const [startDate, setStartDate] = useState(program.startDate);
+  const [error, setError] = useState("");
+  return <Dialog title="名称与开始日期" onClose={close}>
+    <form onSubmit={(event) => { event.preventDefault(); try { apply(moveProgram(program, title, startDate)); } catch (reason) { setError(programError(reason)); } }}>
+      <div className="dialog-body form-fields">
+        <label>周期名称<input required maxLength={100} value={title} onChange={(event) => setTitle(event.target.value)} /></label>
+        <label>第一周开始日期<DateInput required value={startDate} onDate={setStartDate} /></label>
+        <p className="muted">改开始日期后，每节训练按原来的周次和训练日一起移动。{scheduled ? "保存并确认排期后，日历上还没开始、没有单独改过内容的训练会移到新日期。" : ""}</p>
+        {error && <p className="inline-error" role="alert">{error}</p>}
+      </div><div className="dialog-footer"><button className="button outline" type="button" onClick={close}>取消</button><button className="button primary" disabled={!title.trim()}><Check size={17} />应用到草稿</button></div>
     </form>
   </Dialog>;
 }

@@ -16,10 +16,13 @@ function AssignmentCalendarPreview({ value, today }: { value: ProgramPreview; to
   const [expanded, setExpanded] = useState(false);
   const rows = expanded ? value.items : value.items.slice(0, 12);
   const past = value.items.filter((item) => item.status === "new" && item.date < today).length;
+  const taken = value.items.filter((item) => item.status === "new" && item.reason.includes("当天已有")).length;
   return <section className="coach-calendar-preview feature-stack">
     <h3>接收前核对你的日历</h3>
     <div className="coach-preview-counts"><div><strong>{value.counts.new}</strong><span>新增</span></div><div><strong>{value.counts.update}</strong><span>更新</span></div><div><strong>{value.counts.custom + value.counts.protected}</strong><span>保留原内容</span></div><div><strong>{value.counts.blocked + value.counts.deleted + value.counts.unchanged}</strong><span>无需写入／跳过</span></div></div>
     {past > 0 && <p className="coach-notice">其中 {past} 节的日期已过，会加到过去的日期。接收后可在计划里点「移动或顺延」改日期。</p>}
+    {value.counts.blocked > 0 && <p className="coach-notice">其中 {value.counts.blocked} 节落在你设为不训练的日期，不会写入日历。</p>}
+    {taken > 0 && <p className="coach-notice">其中 {taken} 节当天已有别的计划，接收后两份都在日历上。教练重发修改过的安排时，请自己删除旧的那份。</p>}
     <ul className="coach-preview-list">{rows.map((item) => <li key={item.id}><div><strong>{item.date} · {item.title}</strong><small>{item.reason}</small></div><span className="coach-state">{previewStatus[item.status]}</span></li>)}</ul>
     {!expanded && value.items.length > rows.length && <button type="button" className="button subtle small coach-self-start" onClick={() => setExpanded(true)}>查看全部 {value.items.length} 节训练</button>}
     <p className="coach-notice">只写入可安排的计划。已开始、已完成、独立编辑及已删除的训练受保护；预览后若相关安排变化，需要重新核对。</p>
@@ -104,7 +107,12 @@ export function CoachingAssignmentDialog({ value, today, close, changed, saved }
         <button type="button" className="button subtle" disabled={busy || loading} onClick={() => setDecision("decline")}>婉拒计划</button>
         {preview ? <><button type="button" className="button outline" disabled={busy} onClick={() => void act(async () => { setPreview(await coachingRequest<CoachingAcceptPreview>({ action: "preview", assignmentId: assignment.id })); })}><RefreshCw size={16} />重新核对</button><button type="button" className="button primary" disabled={busy} onClick={() => void act(async () => {
           const result = await coachingRequest<CoachingAcceptResult>({ action: "accept", assignmentId: assignment.id, revision: preview.preview.revision, previewToken: preview.preview.token, confirmed: true });
-          setPreview(undefined); await load(); changed(); saved(); setNotice("已接收：新增 " + result.result.added + " 节，更新 " + result.result.updated + " 节，保留或跳过 " + result.result.skipped + " 节。可在原训练日历中开始训练。");
+          setPreview(undefined); await load(); changed(); saved();
+          const { added, updated, skipped } = result.result;
+          const resting = preview.preview.counts.blocked;
+          setNotice("已接收：新增 " + added + " 节，更新 " + updated + " 节，保留或跳过 " + skipped + " 节。" +
+            (added + updated ? "可在训练日历中开始训练。" : "") +
+            (resting ? "有 " + resting + " 节落在你设为不训练的日期，没有写入日历。要练的话，到「训练 → 训练周期」打开这份安排，改开始日期后再排入日历。" : ""));
         })}><CalendarCheck size={17} />{busy ? "正在接收…" : writable ? "确认接收并写入 " + writable + " 节" : assignment.kind === "program" ? "确认接收并保留周期" : "确认接收"}</button></>
           : <button type="button" className="button primary" disabled={busy || loading} onClick={() => void act(async () => { setDecision(undefined); setPreview(await coachingRequest<CoachingAcceptPreview>({ action: "preview", assignmentId: assignment.id })); })}><Check size={17} />{busy ? "正在核对…" : "预览日历并接收"}</button>}
       </> : <button type="button" className="button subtle" disabled={busy || loading} onClick={() => setDecision("cancel")}>撤回待接收计划</button>)}

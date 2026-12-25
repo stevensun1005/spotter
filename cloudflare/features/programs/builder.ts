@@ -50,6 +50,12 @@ export function buildProgram(input: BuildProgramInput): Program {
   return programSchema.parse({ id, title: input.title, startDate: input.startDate, weeks: input.weeks, phases, sessions });
 }
 
+/** Renames a cycle or starts it on another day. Every session keeps its week and its day in the week. */
+export function moveProgram(program: Program, title: string, startDate: string): Program {
+  return programSchema.parse({ ...program, title, startDate, sessions: program.sessions.map((item) => ({ ...item,
+    plan: { ...item.plan, date: offsetDate(startDate, (item.week - 1) * 7 + item.day - 1) } })) });
+}
+
 /** Session ids become calendar plan ids, so a copy needs its own ids throughout. */
 export function copyProgram(program: Program): Program {
   const id = crypto.randomUUID();
