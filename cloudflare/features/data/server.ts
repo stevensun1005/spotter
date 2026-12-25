@@ -2,11 +2,29 @@ import { env } from "cloudflare:workers";
 import { HttpError } from "@/server/http";
 import { acceptsHeart, workoutWindow } from "@/features/heart/model";
 import { resolvePlanTemplate, withoutTemplateLink } from "@/features/plans/template-link";
+import type { LibraryItem } from "@/features/library/model";
 import { dateBounds, emptyBackup, libraryDay, libraryKey, scopeBackup, type Backup, type DataScope, type DateBounds } from "./model";
 
 function database() {
   if (!env.DB) throw new HttpError(503, "云端数据库暂不可用。");
   return env.DB;
+}
+
+// Diary and body rows make up most of an account, and weekly statistics ask for a few days of them. Naming the kinds lets
+// D1 use the (owner, kind, day) index. scopeBackup still decides what belongs to the scope.
+const scopeKinds: Partial<Record<DataScope, { dated: LibraryItem["kind"][]; undated: LibraryItem["kind"][] }>> = {
+  nutrition: { dated: ["nutrition", "nutrition-energy", "carb-day"], undated: ["targets", "food", "food-portions", "nutrition-plan"] },
+  body: { dated: ["nutrition"], undated: ["body-profile"] },
+};
+
+function libraryStatement(db: D1Database, owner: string, scope: DataScope, from: string, to: string) {
+  const kinds = scopeKinds[scope];
+  if (!kinds) return db.prepare("SELECT payload FROM personal_library WHERE owner = ? AND (day IS NULL OR day BETWEEN ? AND ?) ORDER BY kind, id")
+    .bind(owner, from, to);
+  const list = (names: string[]) => "(" + names.map((name) => "'" + name + "'").join(", ") + ")";
+  return db.prepare("SELECT payload FROM (SELECT kind, id, payload FROM personal_library WHERE owner = ? AND kind IN " + list(kinds.undated) +
+    " UNION ALL SELECT kind, id, payload FROM personal_library WHERE owner = ? AND kind IN " + list(kinds.dated) +
+    " AND day BETWEEN ? AND ?) ORDER BY kind, id").bind(owner, owner, from, to);
 }
 
 export async function exportBackup(owner: string, scope: DataScope, bounds: DateBounds = {}, includeHeart = true) {
@@ -20,7 +38,7 @@ export async function exportBackup(owner: string, scope: DataScope, bounds: Date
     primary ? db.prepare(
       "SELECT id, kind, payload FROM entries WHERE owner = ? AND kind IN ('plan', 'draft', 'log') AND json_extract(payload, '$.date') BETWEEN ? AND ? ORDER BY id"
     ).bind(owner, from, to).all<Doc>() : undefined,
-    db.prepare("SELECT payload FROM personal_library WHERE owner = ? AND (day IS NULL OR day BETWEEN ? AND ?) ORDER BY kind, id").bind(owner, from, to).all<Doc>(),
+    libraryStatement(db, owner, scope, from, to).all<Doc>(),
     primary && includeHeart ? db.prepare(
       "SELECT h.workout_id AS id, h.payload FROM workout_heart h JOIN entries e ON h.owner = e.owner AND h.workout_id = e.id " +
       "WHERE h.owner = ? AND e.kind = 'log' AND json_extract(e.payload, '$.date') BETWEEN ? AND ?"

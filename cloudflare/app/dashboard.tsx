@@ -185,6 +185,7 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
   const library = useLibrary(Boolean(viewer));
   const proteinFoods = useLibrary(Boolean(viewer && view === "settings" && settingsPage === "proteinWarehouse"), today);
   const reloadLibrary = library.load;
+  const [diaryRevision, setDiaryRevision] = useState(0);
   const [returnToLog, setReturnToLog] = useState(heartReturn);
   const [state, setState] = useState<State>(() => viewer ? { me: viewer, entries: [], room: null } : demoState(initialDate));
   const [cloud, setCloud] = useState(viewer ? "正在连接" : "本机演示");
@@ -402,17 +403,23 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
     const timer = setInterval(() => {
       if (document.visibilityState === "visible") { void refresh(); retry(); setToday(asDate()); }
     }, 15000);
-    const wake = () => { void refresh(); void reloadLibrary(); retry(); setToday(asDate()); };
-    const regainVisibility = () => { if (document.visibilityState === "visible") wake(); };
+    let woke = 0;
+    const wake = () => {
+      woke = Date.now();
+      void refresh(); void reloadLibrary(); setDiaryRevision((value) => value + 1); retry(); setToday(asDate());
+    };
+    // Returning to a tab fires both focus and visibilitychange.
+    const returnToTab = () => { if (Date.now() - woke >= 1000) wake(); };
+    const regainVisibility = () => { if (document.visibilityState === "visible") returnToTab(); };
     window.addEventListener("online", wake);
-    window.addEventListener("focus", wake);
+    window.addEventListener("focus", returnToTab);
     if (requiresSignIn) window.addEventListener("pageshow", regainVisibility);
     document.addEventListener("visibilitychange", regainVisibility);
     return () => {
       clearInterval(timer);
       if (saveTimer.current) clearTimeout(saveTimer.current);
       window.removeEventListener("online", wake);
-      window.removeEventListener("focus", wake);
+      window.removeEventListener("focus", returnToTab);
       window.removeEventListener("pageshow", regainVisibility);
       document.removeEventListener("visibilitychange", regainVisibility);
     };
@@ -888,7 +895,7 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
           </section>}
           {demo && <p className="muted home-demo">正在查看示例数据。<a href={signInPath()}>登录训练搭子</a>以同步记录。</p>}
           <div id="today-nutrition" hidden={nutritionPreferences.collapsed}>
-            {!nutritionPreferences.collapsed && <HomeNutrition key={viewer?.id ?? "guest"} owner={viewer?.id ?? ""} today={today}
+            {!nutritionPreferences.collapsed && <HomeNutrition key={viewer?.id ?? "guest"} owner={viewer?.id ?? ""} today={today} revision={diaryRevision}
               shortcuts={homeNutritionShortcuts} cacheEnabled={nutritionPreferences.cacheEnabled} logs={ownNutritionLogs} open={openNutrition}
               dismiss={() => toggleNutrition(true)} dismissRef={nutritionToggle} />}
           </div>
@@ -1084,13 +1091,14 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
                 saveProtein: async (submission) => {
                   const receipt = await saveCoachProtein(submission);
                   await reloadLibrary();
+                  setDiaryRevision((value) => value + 1);
                   return receipt;
                 },
-                refreshed: () => { void reloadLibrary(); },
+                refreshed: () => { void reloadLibrary(); setDiaryRevision((value) => value + 1); },
                 viewWarehouse: () => { go("settings"); openSetting("proteinWarehouse"); },
                 save: async (submission) => {
                   const meal = await saveCoachMeal(submission);
-                  void reloadLibrary();
+                  setDiaryRevision((value) => value + 1);
                   return meal;
                 },
                 view: (date) => { openNutrition(); setNutritionStartDate(date); },

@@ -17,18 +17,21 @@ const candidateMeal = "owner=? AND kind='nutrition' AND day=? AND json_extract(p
 
 export async function recordSavedProtein(owner: string, request: SavedProteinRequest): Promise<SavedProteinReceipt> {
   if (owner !== request.expectedOwner) throw new HttpError(403, "登录账号已切换，请重新打开对话。");
-  if (!isSavedProteinCommand(request.text) && !request.productId) throw new HttpError(400, "请说明你喝了哪一款蛋白粉。");
+  // Installed iPhone apps send any sentence that mentions 喝了 or 记 and a protein powder, so this answer must not look like a failure.
+  if (!isSavedProteinCommand(request.text) && !request.productId) {
+    return { status: "clarify", final: true, message: "没有记录。喝过之后可以说「喝了一杯蛋白粉」。想聊别的，请先发「取消」。" };
+  }
   const db = env.DB;
   if (!db) throw new HttpError(503, "云端数据库暂不可用。");
   const warehouse = await db.prepare(
     "SELECT payload FROM personal_library WHERE owner=? AND kind='protein-warehouse' AND id='protein-warehouse'",
   ).bind(owner).first<{ payload: string }>();
   const products = warehouse ? proteinWarehouse.parse(JSON.parse(warehouse.payload)).products : [];
-  if (!products.length) return { status: "clarify", message: "蛋白粉仓库还没有配方。请先拍包装营养表或填写一款配方。" };
+  if (!products.length) return { status: "clarify", final: true, message: "蛋白粉仓库还没有配方。请先拍包装营养表或填写一款配方。" };
   const product = selectSavedProtein(products, request.text, request.productId);
   if (!product) return { status: "choose", products: products.map(({ id, name }) => ({ id, name })) };
   const powder = product.powder;
-  if (!powder) return { status: "clarify", message: "「" + product.name + "」还缺包装营养表。拍背标或在仓库补齐后即可记餐。" };
+  if (!powder) return { status: "clarify", final: true, message: "「" + product.name + "」还缺包装营养表。拍背标或在仓库补齐后即可记餐。" };
   const recipe = interpretSavedProtein(request.text, request.localDate, product);
   if (typeof recipe === "string") return { status: "clarify", message: recipe };
   const recipeLabel = product.name.slice(0, 96) + "（估算）";

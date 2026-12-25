@@ -16,7 +16,7 @@ function database() {
   return env.DB;
 }
 
-// Each branch names one kind, so D1 walks the (owner, kind, day) index and skips meals outside the dates asked for.
+// Each branch names its kinds, so D1 walks the (owner, kind, day) index and skips meals outside the dates asked for.
 function bodyStatement(db: D1Database, owner: string, since?: string) {
   const select = "SELECT payload, updated, day FROM personal_library WHERE owner = ? AND kind = ";
   const reading = "'nutrition' AND json_extract(payload, '$.entry.type') ";
@@ -35,8 +35,10 @@ export async function readLibrary(owner: string, day?: string, body = false, sin
   const db = database();
   const statement = body ? bodyStatement(db, owner, since)
     : day
-    ? db.prepare("SELECT payload, updated FROM personal_library WHERE owner = ? AND (kind IN ('targets', 'food', 'food-portions', 'nutrition-plan') " +
-      "OR (kind IN ('nutrition', 'nutrition-energy') AND day = ?)) ORDER BY updated DESC").bind(owner, day)
+    ? db.prepare("SELECT payload, updated FROM (" +
+      "SELECT payload, updated FROM personal_library WHERE owner = ? AND kind IN ('targets', 'food', 'food-portions', 'nutrition-plan') UNION ALL " +
+      "SELECT payload, updated FROM personal_library WHERE owner = ? AND kind IN ('nutrition', 'nutrition-energy') AND day = ?) " +
+      "ORDER BY updated DESC").bind(owner, owner, day)
     : db.prepare("SELECT payload, updated FROM personal_library WHERE owner = ? AND kind IN ('exercise', 'template', 'schedule', 'stats-pins', 'protein-preference', 'protein-warehouse', 'history-order') ORDER BY updated DESC").bind(owner);
   const { results } = await statement.all<{ payload: string; updated: string }>();
   return results.map(({ payload, updated }) => ({ ...JSON.parse(payload) as LibraryItem, updated }));
@@ -158,43 +160,48 @@ export async function saveLibrary(owner: string, item: LibraryItem, revision?: s
   const protectedWrite = item.kind === "template" || item.kind === "schedule" || item.kind === "body-profile" || item.kind === "protein-warehouse";
   const createMeal = item.kind === "nutrition" && item.entry.type === "meal" && revision === null;
   const editMeal = item.kind === "nutrition" && Boolean(revision);
-  const updated = nextRevision(new Date().toISOString(), protectedWrite || editMeal ? [revision] : []);
+  // The web names the copy its form was filled from, or null when there was none. Clients that send nothing still replace.
+  const nutritionGoal = (item.kind === "targets" || item.kind === "nutrition-plan") && revision !== undefined;
+  const guarded = protectedWrite || editMeal || nutritionGoal;
+  const updated = nextRevision(new Date().toISOString(), guarded ? [revision] : []);
   const db = database();
   const result = item.kind === "template" && revision ? await updateTemplateRevision(db, owner, item, revision, updated).run()
-    : (protectedWrite || editMeal) && revision ? await db.prepare(
+    : guarded && revision ? await db.prepare(
     "UPDATE personal_library SET day=?, payload=?, updated=? WHERE owner=? AND kind=? AND id=? AND updated=?" +
     (editMeal ? " AND json_extract(payload, '$.sourceWorkoutId') IS NULL" : "")
   ).bind(day, payload, updated, owner, item.kind, id, revision).run() : await db.prepare(
     "INSERT INTO personal_library (owner, kind, id, day, payload, updated) VALUES (?, ?, ?, ?, ?, ?) " +
     "ON CONFLICT (owner, kind, id) " +
-    (protectedWrite || createMeal ? "DO NOTHING" : "DO UPDATE SET day=excluded.day,payload=excluded.payload,updated=excluded.updated") +
+    (protectedWrite || createMeal || nutritionGoal ? "DO NOTHING" : "DO UPDATE SET day=excluded.day,payload=excluded.payload,updated=excluded.updated") +
     (item.kind === "nutrition" && !createMeal ? " WHERE json_extract(personal_library.payload, '$.sourceWorkoutId') IS NULL" : "")
   ).bind(owner, item.kind, id, day, payload, updated).run();
-  if (createMeal && !result.meta.changes) {
+  if ((createMeal || editMeal || nutritionGoal) && !result.meta.changes) {
     // The same submission can be retried after a lost response without overwriting a later edit.
     const existing = await db.prepare(
-      "SELECT updated FROM personal_library WHERE owner=? AND kind='nutrition' AND id=? AND payload=?"
-    ).bind(owner, id, payload).first<{ updated: string }>();
+      "SELECT updated FROM personal_library WHERE owner=? AND kind=? AND id=? AND payload=?"
+    ).bind(owner, item.kind, id, payload).first<{ updated: string }>();
     if (existing) return existing.updated;
-    throw new HttpError(409, "这条饮食记录已变更，请在饮食日记中查看。");
+    throw new HttpError(409, nutritionGoal ? "营养目标或规划已在另一处变更。请关闭此窗口，重新打开后核对最新内容再保存。"
+      : "这条饮食记录已变更，请在饮食日记中查看。");
   }
   if (protectedWrite && !result.meta.changes) {
     if (item.kind === "body-profile") throw new HttpError(409, "身体档案已在另一处变更，请刷新后重新编辑。");
     if (item.kind === "protein-warehouse") throw new HttpError(409, "仓库已在另一台设备更新，请确认最新产品后重试。");
     throw staleLibraryItem();
   }
-  if (item.kind === "nutrition" && !result.meta.changes) {
-    throw new HttpError(409, editMeal ? "这条饮食记录已变更，请在饮食日记中查看。" : "在对应的训练记录中编辑蛋白粉打卡。");
-  }
+  if (item.kind === "nutrition" && !result.meta.changes) throw new HttpError(409, "在对应的训练记录中编辑蛋白粉打卡。");
   return updated;
 }
 
-export async function removeLibrary(owner: string, kind: "template" | "nutrition", id: string, revision?: string) {
+export async function removeLibrary(owner: string, kind: "template" | "nutrition" | "food", id: string, revision?: string) {
   const db = database();
   if (kind === "template") {
     if (!revision) throw staleLibraryItem();
     const [, removed] = await db.batch(removeTemplateRevision(db, owner, id, revision, nextRevision(new Date().toISOString(), [revision])));
     if (!removed?.meta.changes) throw staleLibraryItem();
+  } else if (kind === "food") {
+    // Diary entries keep their own numbers, so removing a food only takes it and its portions out of the food list.
+    await db.prepare("DELETE FROM personal_library WHERE owner = ? AND kind IN ('food', 'food-portions') AND id = ?").bind(owner, id).run();
   } else {
     const removed = await db.prepare("DELETE FROM personal_library WHERE owner = ? AND kind = ? AND id = ? " +
       "AND json_extract(payload, '$.sourceWorkoutId') IS NULL AND (? IS NULL OR updated=?)")

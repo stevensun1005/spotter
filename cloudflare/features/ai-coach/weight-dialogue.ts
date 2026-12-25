@@ -1,5 +1,6 @@
 import { measurements } from "../body/measurements";
 import { dateSchema } from "../../shared/dates";
+import { spokenNumber, spokenNumeral } from "../../shared/spoken";
 
 type WeightDay = { date?: string; dayOffset?: number };
 export type PendingWeight = WeightDay & { dateRequired?: boolean; assumeKg?: boolean };
@@ -27,14 +28,21 @@ const weightQuestion = "你称了多少公斤？可以直接回 80.5，用磅或
 const dateQuestion = "这次是哪一天称的？请写明日期和体重，例如 2026-11-24 80.5 kg。";
 const cancelled = "已取消这次体重记录。";
 
+// 比昨天轻了 compares two days. It does not say when this weight was measured.
+const comparison = /(?:比|较|跟|和|与|同)\s*(?:大?前[天晚]|昨[天日晚早]|上(?:个?(?:周|星期|礼拜|月)|次)(?:[一二三四五六日天])?|之前|以前)(?:的)?(?:比|相比|一样|差不多)?|\b(?:than|compared (?:to|with)) (?:yesterday|last (?:time|week|month))\b/gu;
+const daysAgo = new RegExp("(" + spokenNumeral + ")\\s*天(?:以)?前", "u");
+
 function weightDay(text: string, pending: PendingWeight): PendingWeight {
   const tokens = [...text.matchAll(/\b\d{4}-\d{1,2}-\d{1,2}\b/gu)].map(([value]) => value);
   if (tokens.length === 1 && dateSchema.safeParse(tokens[0]).success) return { date: tokens[0] };
   if (tokens.length) return { dateRequired: true };
-  if (/(?:前天|\bday before yesterday\b)/u.test(text)) return { dayOffset: -2 };
+  const ago = text.match(daysAgo);
+  if (ago) return { dayOffset: -spokenNumber(ago[1]) };
+  if (/大前天/u.test(text)) return { dayOffset: -3 };
+  if (/(?:前[天晚]|\bday before yesterday\b)/u.test(text)) return { dayOffset: -2 };
   if (/(?:昨天|昨日|昨晚|昨早|\byesterday\b)/u.test(text)) return { dayOffset: -1 };
   if (/(?:今天|今日|今早|今晚|\btoday\b|\bthis morning\b)/u.test(text)) return { dayOffset: 0 };
-  if (/(?:明天|明早|后天|上次|(?:上|下|这|本)(?:周|星期|月|年)|(?:周|星期)[一二三四五六日天]|\d{1,2}\s*月\s*\d{1,2}|\b(?:\d{4}[/.]\d{1,2}[/.]\d{1,2}|\d{1,2}\/\d{1,2})(?=\s|$|的|体重)|\b(?:tomorrow|last (?:time|week|month)|next (?:week|month))\b)/u.test(text)) {
+  if (/(?:明天|明早|后天|上次|(?:上|下|这|本)(?:周|星期|月|年)|(?:周|星期)[一二三四五六日天]|前几天|那天|\d{1,2}\s*月\s*\d{1,2}|\d{1,2}\s*[号日](?!常)|\b(?:\d{4}[/.]\d{1,2}[/.]\d{1,2}|\d{1,2}\/\d{1,2})(?=\s|$|的|体重)|\b(?:tomorrow|last (?:time|week|month)|next (?:week|month))\b)/u.test(text)) {
     return { dateRequired: true };
   }
   return pending;
@@ -58,7 +66,8 @@ export function weightDialogue(message: string, pending: boolean | PendingWeight
     if (pending.dayOffset !== undefined) context.dayOffset = pending.dayOffset;
     if (pending.dateRequired) context.dateRequired = true;
   }
-  const date = weightDay(text, context);
+  const measured = text.replace(comparison, "");
+  const date = weightDay(measured, context);
   if (otherPerson.test(text)) {
     return { kind: "cancel", message: "这次只记录你本人的体重。请在你自己的体重记录里填写确认过的数值。" };
   }
@@ -68,7 +77,7 @@ export function weightDialogue(message: string, pending: boolean | PendingWeight
       : { kind: "pass", clearPending: Boolean(pending) };
   }
 
-  const reply = text.replace(/\b\d{4}-\d{1,2}-\d{1,2}\b|前天|昨天|昨日|今日|今天|今早|今晚|昨早|昨晚|\b(?:day before yesterday|today|yesterday|this morning)\b/gu, "").trim();
+  const reply = measured.replace(daysAgo, "").replace(/\b\d{4}-\d{1,2}-\d{1,2}\b|大前天|前天|昨天|昨日|今日|今天|今早|今晚|昨早|昨晚|\b(?:day before yesterday|today|yesterday|this morning)\b/gu, "").trim();
   const amounts = [...reply.matchAll(amountWithUnit)];
   const bareKg = !amounts.length && typeof pending === "object" && pending.assumeKg
     ? reply.match(/^(?:是\s*)?([+-]?(?:\d+(?:\.\d+)?|\.\d+))[\s。!！]*$/u)?.[1] : undefined;

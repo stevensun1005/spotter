@@ -10,7 +10,7 @@ import type { MealEntry } from "@/features/library/model";
 import type { CoachMealSubmission } from "@/features/nutrition/coach-meal-save";
 import { saveExistingProtein, type CoachProteinReceipt, type CoachProteinSubmission,
   type SavedProteinReceipt, type SavedProteinRequest } from "@/features/nutrition/coach-protein-save";
-import { isSavedProteinCommand } from "@/features/nutrition/saved-protein-command";
+import { answersProteinQuestion, isSavedProteinCommand } from "@/features/nutrition/saved-protein-command";
 import { maxMealPhotoHistory, maxPhotoNoteLength, type FoodPhotoRequest } from "@/features/nutrition/food-photo-request";
 import { recognizeMealPhoto, recognizeProteinPhoto, validatePhotoFile } from "@/features/nutrition/food-photo-client";
 import { CoachPhotoQuota } from "@/features/nutrition/food-photo";
@@ -190,6 +190,7 @@ export function AiCoachPanel({ active, compact, onExpand, owner, today, selected
     request: SavedProteinRequest;
     options?: { id: string; name: string }[];
     duplicate?: boolean;
+    final?: boolean;
   }>();
   const lastProtein = useRef<{ flow: ProteinFlow; saved: ProteinProduct; receipt: CoachProteinReceipt }>(null);
   const cameraInput = useRef<HTMLInputElement>(null);
@@ -368,10 +369,13 @@ export function AiCoachPanel({ active, compact, onExpand, owner, today, selected
         else setError("请选择喝的是哪一款蛋白粉。");
         return;
       }
-      if (isSavedProteinCommand(question) || held && !held.duplicate) {
-        const next: SavedProteinRequest = held && !held.duplicate
+      const follows = held && !held.duplicate && (question === "重试" || !held.final && answersProteinQuestion(question));
+      // Any other message is a new topic, and the unfinished shake must not be attached to it.
+      if (held && !held.duplicate && !follows) setSavedDrink(undefined);
+      if (isSavedProteinCommand(question) || follows) {
+        const next: SavedProteinRequest = follows
           ? { ...held.request, text: question === "重试" ? held.request.text : held.request.text + "，" + question }
-          : { action: "record-saved", expectedOwner: owner, recordId: crypto.randomUUID(), localDate: today, text: question,
+          : { action: "record-saved", expectedOwner: owner, recordId: crypto.randomUUID(), localDate: asDate(), text: question,
               ...(/又喝|再喝|再记|另一杯|第二杯/u.test(question) ? { anotherCup: true as const } : {}) };
         void recordSavedDrink(next);
         return;
@@ -399,6 +403,7 @@ export function AiCoachPanel({ active, compact, onExpand, owner, today, selected
         setSavedDrink({ request: payload, options: result.products });
         addTurn("local", payload.text, { replyKind: "meal", localReply: "喝的是哪一款蛋白粉？" });
       } else if (result.status === "clarify") {
+        setSavedDrink({ request: payload, final: result.final });
         addTurn("local", payload.text, { replyKind: "meal", localReply: result.message, openWarehouse: true });
       } else {
         const duplicate = result.records.some(({ alreadyRecorded }) => alreadyRecorded);

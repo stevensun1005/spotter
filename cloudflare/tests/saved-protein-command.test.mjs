@@ -1,0 +1,91 @@
+import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { registerHooks } from "node:module";
+import { test } from "node:test";
+
+const root = new URL("../", import.meta.url);
+registerHooks({ resolve(specifier, context, next) {
+  const base = specifier.startsWith("@/") ? new URL(specifier.slice(2), root) : specifier.startsWith(".") ? new URL(specifier, context.parentURL) : undefined;
+  if (base && existsSync(new URL(base.href + ".ts"))) return next(base.href + ".ts", context);
+  return next(specifier, context);
+} });
+const { answersProteinQuestion, interpretSavedProtein, isSavedProteinCommand } = await import("../features/nutrition/saved-protein-command.ts");
+const { monthDay, spokenDay, spokenDays, spokenNumber } = await import("../shared/spoken.ts");
+
+const product = { id: "p", name: "合成乳清", scoopGrams: 30, cupMl: 300, powder: { calories: 380, protein: 80, carbs: 10, fat: 2 } };
+const today = "2026-12-25";
+const read = (text, day = today) => interpretSavedProtein(text, day, product);
+const cups = (text, day) => { const recipe = read(text, day); return typeof recipe === "string" ? recipe : Object.fromEntries(recipe.servings.map(({ day, cups }) => [day, cups])); };
+
+test("spoken numbers and dates without a year", () => {
+  for (const [text, value] of [["30", 30], ["三十", 30], ["二十五", 25], ["十", 10], ["十二", 12], ["两百五十", 250], ["一百二十", 120], ["一百零五", 105], ["一百五", 150], ["半", 0.5], ["两", 2]]) {
+    assert.equal(spokenNumber(text), value, text);
+  }
+  assert.equal(monthDay(12, 31, "2027-01-02"), "2026-12-31");
+  assert.equal(monthDay(12, 26, "2026-12-25"), "2026-12-26");
+  assert.equal(monthDay(1, 5, "2027-01-02"), "2027-01-05");
+  assert.equal(monthDay(11, 3, "2026-12-25"), "2026-11-03");
+});
+
+test("spoken days", () => {
+  const read = (text, day = today) => [...text.matchAll(spokenDays)].map((match) => spokenDay(match, day));
+  // 2026-12-25 is a Friday.
+  for (const [text, date] of [["大前天", "2026-12-22"], ["前天", "2026-12-23"], ["昨晚", "2026-12-24"], ["今早", today], ["三天前", "2026-12-22"], ["10天前", "2026-12-15"],
+    ["周五", today], ["周三", "2026-12-23"], ["周日", "2026-12-20"], ["上周五", "2026-12-18"], ["上周日", "2026-12-20"], ["上个星期一", "2026-12-14"], ["这周日", "2026-12-27"],
+    ["24号", "2026-12-24"], ["30号", "2026-11-30"], ["12月24日", "2026-12-24"], ["十二月二十四日", "2026-12-24"], ["2026年12月1日", "2026-12-01"], ["2026-12-01", "2026-12-01"]]) {
+    assert.deepEqual(read(text), [date], text);
+  }
+  for (const text of ["每周三", "下周五", "上上周五", "睡前", "日常"]) assert.deepEqual(read(text), [], text);
+  assert.deepEqual(read("去年12月31日", "2027-01-02"), ["2026-12-31"]);
+  assert.deepEqual(read("31号", "2027-01-02"), ["2026-12-31"]);
+});
+
+test("only a shake that was drunk or asked to be logged is a command", () => {
+  for (const text of ["我喝了蛋白粉", "昨天和今天我喝了蛋白粉，各一杯", "记一杯蛋白粉", "记蛋白粉", "帮我加一杯蛋白粉", "再加一杯蛋白粉", "帮我记录昨天的乳清",
+    "昨天忘记记蛋白粉了，帮我补上", "刚喝完一勺 whey", "我又喝了一杯蛋白粉", "和朋友喝了一杯蛋白粉"]) assert.equal(isSavedProteinCommand(text), true, text);
+  for (const text of ["蛋白粉加牛奶好还是加水好", "我忘记喝蛋白粉了", "喝了蛋白粉肚子胀怎么办", "喝了蛋白粉多久可以吃饭", "记得喝蛋白粉", "推荐一款蛋白粉",
+    "她喝了蛋白粉", "我女朋友今天喝了蛋白粉", "要不要喝蛋白粉", "准备喝了蛋白粉再练", "帮我把蛋白粉入库", "蛋白粉和增肌粉什么区别", "喝了一杯牛奶"]) {
+    assert.equal(isSavedProteinCommand(text), false, text);
+  }
+});
+
+test("Chinese amounts are read in full", () => {
+  assert.equal(read("喝了三十克蛋白粉").powderGrams, 30);
+  assert.equal(read("喝了二十五克蛋白粉").powderGrams, 25);
+  assert.equal(read("喝了蛋白粉，两勺半").powderGrams, 75);
+  assert.equal(read("喝了一杯蛋白粉，两百五十毫升水").liquidMl, 250);
+  assert.equal(read("喝了一杯蛋白粉，加一杯半脱脂的水").servings[0].cups, 1);
+  assert.equal(read("喝了 40g 蛋白粉").powderGrams, 40);
+});
+
+test("cups are counted per day", () => {
+  assert.deepEqual(cups("喝了一杯半蛋白粉"), { [today]: 1.5 });
+  assert.deepEqual(cups("今天早上和晚上各喝了一杯蛋白粉"), { [today]: 2 });
+  assert.deepEqual(cups("今早和晚上各喝了一杯蛋白粉"), { [today]: 2 });
+  assert.deepEqual(cups("今天早上喝了一杯蛋白粉，晚上又喝了一杯"), { [today]: 2 });
+  assert.deepEqual(cups("今天早上喝了一杯蛋白粉，今天晚上又喝了一杯"), { [today]: 2 });
+  assert.deepEqual(cups("喝了一杯蛋白粉，再加一杯水"), { [today]: 1 });
+  assert.deepEqual(cups("昨天和今天各喝了一杯半蛋白粉"), { "2026-12-24": 1.5, [today]: 1.5 });
+  assert.deepEqual(cups("昨天两杯，今天一杯蛋白粉"), { "2026-12-24": 2, [today]: 1 });
+  assert.deepEqual(cups("我喝了两杯蛋白粉，昨天"), { "2026-12-24": 2 });
+});
+
+test("days are read or asked for, and an answer ends the question", () => {
+  assert.deepEqual(cups("大前天喝了一杯蛋白粉"), { "2026-12-22": 1 });
+  assert.deepEqual(cups("昨晚喝了一杯蛋白粉"), { "2026-12-24": 1 });
+  assert.deepEqual(cups("三天前喝了一杯蛋白粉"), { "2026-12-22": 1 });
+  assert.deepEqual(cups("十二月二十四日喝了一杯蛋白粉"), { "2026-12-24": 1 });
+  assert.deepEqual(cups("12月31日喝了一杯蛋白粉", "2027-01-02"), { "2026-12-31": 1 });
+  assert.deepEqual(cups("上周五喝了一杯蛋白粉"), { "2026-12-18": 1 });
+  assert.deepEqual(cups("24号喝了一杯蛋白粉"), { "2026-12-24": 1 });
+  assert.match(cups("前几天喝了一杯蛋白粉"), /日期/);
+  assert.match(cups("上周喝了一杯蛋白粉"), /日期/);
+  assert.match(cups("12月26日喝了一杯蛋白粉"), /已过去/);
+  assert.deepEqual(cups("上周喝了两杯蛋白粉，2026-12-18"), { "2026-12-18": 2 });
+  assert.deepEqual(cups("前几天喝了一杯蛋白粉，12月18日"), { "2026-12-18": 1 });
+});
+
+test("only details of the shake continue an unfinished record", () => {
+  for (const text of ["昨天", "2%牛奶", "全脂", "两杯", "30g", "加水", "2026-12-18"]) assert.equal(answersProteinQuestion(text), true, text);
+  for (const text of ["帮我制定训练计划", "那我今天练什么好", "牛奶多少热量？"]) assert.equal(answersProteinQuestion(text), false, text);
+});

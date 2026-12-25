@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { send } from "@/shared/client";
+import { ClientError, send } from "@/shared/client";
 import { libraryItem, type LibraryItem, type LibraryRow } from "./model";
 import type { CarbTrainingWeek } from "@/features/nutrition/nutrition-planning-schema";
 import type { RecentMealFood } from "@/features/nutrition/recent-foods";
@@ -20,6 +20,8 @@ export function useLibrary(enabled: boolean, date?: string, body: boolean | { si
     : date ? "?date=" + encodeURIComponent(date) + (carbWeek ? "&carbWeek=1" : "") : "");
   const [state, setState] = useState<{ url: string; rows: LibraryRow[]; recentMeals?: RecentMealFood[]; carbTraining?: CarbTrainingWeek; error: string }>();
   const revision = useRef(0);
+  const currentUrl = useRef(url);
+  useEffect(() => { currentUrl.current = url; }, [url]);
   const load = useCallback(async (signal?: AbortSignal) => {
     const generation = ++revision.current;
     if (!enabled) return;
@@ -45,12 +47,19 @@ export function useLibrary(enabled: boolean, date?: string, body: boolean | { si
     return () => abort.abort();
   }, [load]);
 
-  async function save(item: LibraryItem, expected?: string | null, expectedOwner?: string) {
+  /** Saves one item and returns its new revision, for a form that stays open and may be saved again. */
+  async function commit(item: LibraryItem, expected?: string | null, expectedOwner?: string) {
     if (!enabled) throw new Error("登录后可以保存记录。");
     const valid = libraryItem.safeParse(item);
     if (!valid.success) throw new Error("请检查字段长度、数值或视频链接。");
-    const response = await send("/api/library", { action: "save", data: valid.data, revision: expected, expectedOwner });
+    const response = await send("/api/library", { action: "save", data: valid.data, revision: expected, expectedOwner }).catch((reason) => {
+      // The copy on this page is out of date. Read the stored one, so the next form starts from it.
+      if (reason instanceof ClientError && reason.status === 409) void load();
+      throw reason;
+    });
     const { updated } = await response.json() as { updated: string };
+    // Another day may be open by now. It has its own request and must not be replaced by this one.
+    if (currentUrl.current !== url) return updated;
     revision.current++;
     setState((prev) => ({ url, error: "", recentMeals: prev?.url === url ? prev.recentMeals : undefined,
       carbTraining: prev?.url === url ? prev.carbTraining : undefined, rows: [
@@ -58,16 +67,20 @@ export function useLibrary(enabled: boolean, date?: string, body: boolean | { si
       ...(prev?.url === url ? prev.rows : []).filter((row) => !matches(row, valid.data)),
     ] }));
     void load();
+    return updated;
   }
 
-  async function remove(kind: "template" | "nutrition", id: string, expected?: string) {
+  async function save(...input: Parameters<typeof commit>) { await commit(...input); }
+
+  async function remove(kind: "template" | "nutrition" | "food", id: string, expected?: string) {
     await send("/api/library", { action: "remove", kind, id, revision: expected });
+    if (currentUrl.current !== url) return;
     revision.current++;
     setState((prev) => prev && { ...prev, rows: prev.rows.filter((row) => row.kind !== kind || row.id !== id) });
-    if (kind === "nutrition" && date) void load();
+    if (kind !== "template" && date) void load();
   }
 
   return { rows: state?.url === url ? state.rows : [], recentMeals: state?.url === url ? state.recentMeals ?? [] : [], error: state?.url === url ? state.error : "",
     carbTraining: state?.url === url ? state.carbTraining : undefined,
-    loading: enabled && state?.url !== url, load, save, remove };
+    loading: enabled && state?.url !== url, load, save, commit, remove };
 }

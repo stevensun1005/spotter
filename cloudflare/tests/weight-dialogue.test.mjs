@@ -52,3 +52,14 @@ test("ambiguous, unrelated and cancelled replies do not log weight", () => {
   assert.equal(weightDialogue("帮小王记体重 75 kg").kind, "cancel");
   assert.deepEqual(weightDialogue("record today's weight 170 lb"), { kind: "record", kg: 77.11, dayOffset: 0 });
 });
+
+test("comparing with another day does not move the measurement", () => {
+  const recorded = (text) => weightDialogue(text);
+  for (const text of ["记体重80kg，比昨天轻了", "记录体重 80kg，跟上周一样", "记体重80kg，比上次轻"]) {
+    assert.deepEqual(recorded(text), { kind: "record", kg: 80 }, text);
+  }
+  assert.deepEqual(recorded("记昨天的体重80kg"), { kind: "record", kg: 80, dayOffset: -1 });
+  assert.deepEqual(recorded("记大前天的体重80kg"), { kind: "record", kg: 80, dayOffset: -3 });
+  assert.deepEqual(recorded("记3天前的体重80kg"), { kind: "record", kg: 80, dayOffset: -3 });
+  for (const text of ["记前几天的体重80kg", "记20号的体重80kg"]) assert.notEqual(recorded(text).kind, "record", text);
+});

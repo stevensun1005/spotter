@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { registerHooks } from "node:module";
 import { test } from "node:test";
-import { asksForTrainingPlan } from "../features/ai-coach/chat-intent.ts";
+
+const root = new URL("../", import.meta.url);
+registerHooks({ resolve(specifier, context, next) {
+  const local = specifier.startsWith("@/") ? new URL(specifier.slice(2) + ".ts", root)
+    : specifier.startsWith(".") && context.parentURL?.endsWith(".ts") ? new URL(specifier + ".ts", context.parentURL) : undefined;
+  return next(local && existsSync(local) ? local.href : specifier, context);
+} });
+const { asksForTrainingPlan, asksToLogMeal, separateMeals, statedMealType } = await import("../features/ai-coach/chat-intent.ts");
 
 test("Chinese training plan requests enter the conversation drafting flow", () => {
   for (const message of [
@@ -65,4 +74,27 @@ test("questions, negation, critiques and unrelated plans stay in free chat", () 
     "Make me a meal plan for gym days.",
     "I did that workout yesterday.",
   ]) assert.equal(asksForTrainingPlan(message), false, message);
+});
+
+test("a meal can be logged for any stated day", () => {
+  for (const message of ["记昨天的早餐：两个鸡蛋", "记前天的晚饭：火锅", "记大前天的晚饭：火锅", "记3天前的午饭：牛肉面", "记周三的晚饭：火锅", "记12月24日的晚饭：火锅", "记24号的晚饭：火锅", "周三晚饭吃了火锅，记一下"]) {
+    assert.equal(asksToLogMeal(message), true, message);
+  }
+});
+
+test("a dish made from leftovers keeps the meal it was eaten at", () => {
+  assert.equal(statedMealType("晚饭吃了午饭剩下的鸡肉"), "晚餐");
+  assert.equal(statedMealType("午饭吃了早餐没吃完的面包"), "午餐");
+  assert.equal(statedMealType("不对，是午饭"), "午餐");
+  assert.equal(statedMealType("晚饭剩了一半"), "晚餐");
+});
+
+test("several meals in one message are noticed", () => {
+  const meals = (text) => [...separateMeals(text)];
+  assert.deepEqual(meals("早餐吃了鸡蛋，午饭吃了牛肉面"), ["早餐", "午餐"]);
+  assert.deepEqual(meals("记饮食：早饭两个鸡蛋；晚饭一碗米饭"), ["晚餐"]);
+  assert.deepEqual(meals("早饭：两个鸡蛋；晚饭：一碗米饭"), ["早餐", "晚餐"]);
+  for (const text of ["晚饭吃了午饭剩下的鸡肉", "晚饭吃了牛肉饭，还有一杯豆浆", "不对，早餐吃了鸡蛋，不是午饭吃的", "午餐肉两片，早餐吃的"]) {
+    assert.ok(separateMeals(text).size < 2, text);
+  }
 });

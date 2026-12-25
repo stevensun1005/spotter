@@ -1,12 +1,12 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { ArrowLeft, Camera, Plus, Search, WandSparkles } from "lucide-react";
+import { ArrowLeft, Camera, Pencil, Plus, Search, Trash2, WandSparkles } from "lucide-react";
 import { Dialog, displayNumber } from "@/shared/ui";
 import { errorText } from "@/shared/client";
 import type { FoodPortions, MealEntry, PersonalFood } from "@/features/library/model";
 import { useLibrary } from "@/features/library/use-library";
-import { foods, maxFoodGrams, scaleNutrition, searchFoods, type Food } from "./foods";
+import { foods, matchesFood, maxFoodGrams, scaleNutrition, searchFoods, type Food } from "./foods";
 import { FoodPhoto } from "./food-photo";
 import { commonMealFoods, splitFoodQuery, type RecentMealFood } from "./recent-foods";
 import { PortionEditor } from "./portion-editor";
@@ -21,8 +21,11 @@ const nutrients = [
 type Mode = "lookup" | "manual" | "personal" | "photo" | "meal-photo";
 type Values = Food["per100g"];
 
+const macroCalories = (values: Partial<Values>) => Math.min(maxFoodGrams * 10,
+  Math.round((values.protein ?? 0) * 4 + (values.carbs ?? 0) * 4 + (values.fat ?? 0) * 9));
+
 export function MealEditor({ owner, meal, initial, initialFood, initialGrams, initialQuery = "", coachDate, fromCoach, preferAll = false,
-  personal, recent, savedPortions, close, onLog, onSaveFood, onSavePortions, onMealPhoto }: {
+  personal, recent, savedPortions, close, onLog, onSaveFood, onRemoveFood, onSavePortions, onMealPhoto }: {
   owner: string;
   meal: MealEntry["meal"];
   initial?: MealEntry;
@@ -38,12 +41,14 @@ export function MealEditor({ owner, meal, initial, initialFood, initialGrams, in
   close: () => void;
   onLog: (entry: MealEntry) => Promise<void>;
   onSaveFood: (food: PersonalFood) => Promise<void>;
+  onRemoveFood?: (id: string) => Promise<void>;
   onSavePortions: (item: FoodPortions) => Promise<void>;
   onMealPhoto?: () => void;
 }) {
   const myFoods: Food[] = personal.map(({ id, name, per100g }) => ({ id, name, per100g, aliases: [] }));
   const choices = [...myFoods, ...foods];
-  const [selected, setSelected] = useState<Food | undefined>(() => initialFood ?? choices.find((food) => food.id === initial?.foodId));
+  const [selected, setSelected] = useState<Food | undefined>(() => initialFood ??
+    choices.find((food) => food.id === initial?.foodId && (!initial || matchesFood(initial, food))));
   const [mode, setMode] = useState<Mode>(() => coachDate ? "meal-photo" : initial && !selected ? "manual" : "lookup");
   const [query, setQuery] = useState(initialQuery);
   const [showAll, setShowAll] = useState(preferAll);
@@ -52,6 +57,12 @@ export function MealEditor({ owner, meal, initial, initialFood, initialGrams, in
   const [unit, setUnit] = useState("");
   const [values, setValues] = useState<Partial<Values>>(() =>
     initial ? { calories: initial.calories, protein: initial.protein, carbs: initial.carbs, fat: initial.fat } : {});
+  // A one-food template is saved under its own name, which stays when only the amount changes.
+  const [savedName, setSavedName] = useState(() => initial && selected ? initial.name : undefined);
+  // Corrected numbers are edited by hand but keep their link to the food, for the recent list.
+  const [keptFoodId, setKeptFoodId] = useState(() => selected ? undefined : initial?.foodId);
+  const [editingFood, setEditingFood] = useState<Food>();
+  const [removingFood, setRemovingFood] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [reviewingPhoto, setReviewingPhoto] = useState(false);
@@ -74,6 +85,8 @@ export function MealEditor({ owner, meal, initial, initialFood, initialGrams, in
 
   function setManual(next: "manual" | "personal") {
     setMode(next);
+    setEditingFood(undefined);
+    setKeptFoodId(undefined);
     setReviewingPhoto(false);
     setName(foodQuery.slice(0, 100));
     setValues({});
@@ -83,16 +96,46 @@ export function MealEditor({ owner, meal, initial, initialFood, initialGrams, in
 
   function choose(food: Food, lastGrams?: number) {
     setSelected(food);
+    setSavedName(undefined);
+    setKeptFoodId(undefined);
+    setRemovingFood(false);
     setReviewingPhoto(false);
     setUnit("");
     setAmount(queryGrams ?? (lastGrams === undefined ? "" : String(lastGrams)));
     setError("");
   }
 
+  function editFood(food: Food) {
+    setEditingFood(food);
+    setName(food.name);
+    setValues({ ...food.per100g });
+    setReviewingPhoto(false);
+    setError("");
+    setMode("personal");
+  }
+
+  async function removeFood(food: Food) {
+    if (busy || !onRemoveFood) return;
+    setBusy(true); setError("");
+    try {
+      await onRemoveFood(food.id);
+      setSelected(undefined); setRemovingFood(false);
+    } catch (reason) { setError(errorText(reason)); }
+    finally { setBusy(false); }
+  }
+
+  function leaveForm() {
+    setReviewingPhoto(false); setRemovingFood(false); setError("");
+    setMode(coachDate ? "meal-photo" : "lookup");
+    if (editingFood) { setEditingFood(undefined); return; }
+    setSelected(undefined);
+  }
+
   async function save(event: FormEvent) {
     event.preventDefault();
     if (busy || choosing || photo) return;
-    const nutrition = { calories: values.calories ?? 0, protein: values.protein ?? 0, carbs: values.carbs ?? 0, fat: values.fat ?? 0 };
+    // Blank calories follow from the macros, as on the iPhone. A typed 0 stays 0.
+    const nutrition = { calories: values.calories ?? macroCalories(values), protein: values.protein ?? 0, carbs: values.carbs ?? 0, fat: values.fat ?? 0 };
     if (mode === "lookup" && (!selected || !computed)) return setError("请输入有效的食物克数。");
     if (mode !== "lookup" && !name.trim()) return setError("请输入食物名称。");
     if (reviewingPhoto && (nutrients.some(({ key }) => values[key] === undefined) || (mode === "manual" && grams === undefined))) {
@@ -102,20 +145,22 @@ export function MealEditor({ owner, meal, initial, initialFood, initialGrams, in
     setError("");
     try {
       if (mode === "personal") {
-        if (myFoods.some((food) => food.name.trim().toLowerCase() === name.trim().toLowerCase())) {
+        if (myFoods.some((food) => food.id !== editingFood?.id && food.name.trim().toLowerCase() === name.trim().toLowerCase())) {
           setError("我的食物库里已有这个名称。可以加上品牌或口味来区分。");
           return;
         }
-        const food = { kind: "food", id: crypto.randomUUID(), name: name.trim(), per100g: nutrition } as const;
+        const food = { kind: "food", id: editingFood?.id ?? crypto.randomUUID(), name: name.trim(), per100g: nutrition } as const;
         await onSaveFood(food);
-        choose({ ...food, aliases: [] });
+        if (editingFood) setSelected({ ...food, aliases: [] });
+        else choose({ ...food, aliases: [] });
+        setEditingFood(undefined);
         setMode("lookup");
         return;
       }
       if (mode === "lookup" && selected && computed) {
-        await onLog({ type: "meal", meal, name: selected.name, foodId: selected.id, grams, ...computed });
+        await onLog({ type: "meal", meal, name: savedName ?? selected.name, foodId: selected.id, grams, ...computed });
       } else {
-        await onLog({ type: "meal", meal, name, ...(grams !== undefined ? { grams } : {}), ...nutrition });
+        await onLog({ type: "meal", meal, name, ...(keptFoodId ? { foodId: keptFoodId } : {}), ...(grams !== undefined ? { grams } : {}), ...nutrition });
       }
     } catch (reason) {
       setError(errorText(reason));
@@ -167,11 +212,19 @@ export function MealEditor({ owner, meal, initial, initialFood, initialGrams, in
           </div>
         </> : <fieldset className="form-fields" disabled={busy}>
           <button type="button" className="text-button food-back"
-            onClick={() => { setSelected(undefined); setReviewingPhoto(false); setMode(coachDate ? "meal-photo" : "lookup"); setError(""); }}>
-            <ArrowLeft size={17} />{coachDate ? "返回拍照" : "返回食物库"}</button>
+            onClick={leaveForm}>
+            <ArrowLeft size={17} />{editingFood ? "返回" : coachDate ? "返回拍照" : "返回食物库"}</button>
           {mode === "lookup" && selected ? <>
-            <div className="food-selected"><div><h3>{selected.name}</h3><small>{displayNumber(selected.per100g.calories)} 千卡／100 g</small></div>
+            <div className="food-selected"><div><h3>{savedName ?? selected.name}</h3><small>{displayNumber(selected.per100g.calories)} 千卡／100 g</small></div>
               {selected.source ? <a className="text-button" href={selected.source} target="_blank" rel="noopener noreferrer">数据来源</a> : <small>我的食物</small>}</div>
+            {onRemoveFood && personal.some(({ id }) => id === selected.id) && <div className="nutrition-links">{removingFood ? <>
+              <small className="muted">删除后不能再搜到，已有的饮食记录不变。</small>
+              <button type="button" className="button outline small" onClick={() => setRemovingFood(false)}>取消</button>
+              <button type="button" className="button outline small" onClick={() => void removeFood(selected)}>确认删除</button>
+            </> : <>
+              <button type="button" className="button outline small" onClick={() => editFood(selected)}><Pencil size={15} aria-hidden="true" /> 编辑食物</button>
+              <button type="button" className="button outline small" onClick={() => setRemovingFood(true)}><Trash2 size={15} aria-hidden="true" /> 删除食物</button>
+            </>}</div>}
             {available.length > 0 && <label>份量单位<select value={portion ? unit : ""} onChange={(event) => {
               const key = event.target.value;
               const next = available.find(({ name }) => portionKey(name) === key);
@@ -204,14 +257,14 @@ export function MealEditor({ owner, meal, initial, initialFood, initialGrams, in
                 max={mode === "personal" ? key === "calories" ? 1000 : 100 : key === "calories" ? maxFoodGrams * 10 : 20000}
                 required={mode === "personal" || reviewingPhoto}
                 value={values[key] ?? ""} onChange={(event) => setValues({ ...values, [key]: event.target.value === "" ? undefined : Number(event.target.value) })}
-                placeholder={mode === "manual" ? "0" : undefined} /></label>)}</div>
+                placeholder={mode !== "manual" ? undefined : key === "calories" ? String(macroCalories(values)) : "0"} /></label>)}</div>
           </>}
         </fieldset>}
         {error && <p className="inline-error" role="alert">{error}</p>}
       </div>
       {!choosing && !photo && <div className="dialog-footer">
         <button className="button primary" disabled={busy || (mode === "lookup" && !computed)}>
-          {busy ? "保存中…" : mode === "personal" ? "保存到食物库" : initial ? "保存修改" : "添加到" + meal}
+          {busy ? "保存中…" : mode === "personal" ? editingFood ? "保存食物" : "保存到食物库" : initial ? "保存修改" : "添加到" + meal}
         </button>
       </div>}
     </form>;
@@ -240,7 +293,7 @@ export function CoachMealPhoto({ request: { owner, id, date, meal, fromCoach }, 
 
   return <MealEditor owner={owner} meal={meal} coachDate={date} fromCoach={fromCoach} close={() => { }}
     personal={store.rows.filter((item) => item.kind === "food")} recent={store.recentMeals}
-    savedPortions={store.rows.filter((item) => item.kind === "food-portions")} onSaveFood={save} onSavePortions={save}
+    savedPortions={store.rows.filter((item) => item.kind === "food-portions")} onSaveFood={save} onRemoveFood={(id) => store.remove("food", id)} onSavePortions={save}
     onLog={async (entry) => {
       await store.save({ kind: "nutrition", date, id, entry }, undefined, owner);
       if (active.current) onSaved(entry);

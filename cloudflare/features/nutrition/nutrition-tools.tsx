@@ -22,9 +22,11 @@ export type NutritionTool = keyof typeof toolNames;
 type Props = {
   tool: NutritionTool; date: string; owner?: string; rows: readonly LibraryRow[];
   logs?: readonly TrainingEntry[]; carbTraining?: CarbTrainingWeek;
-  save: (item: LibraryItem) => Promise<void>; openGoals: () => void; close: () => void;
+  save: (item: LibraryItem, revision?: string | null) => Promise<unknown>; openGoals: () => void; close: () => void;
 };
 type Work = (job: () => Promise<void>) => void;
+/** `revision` names the copy the form was filled from, or null when nothing was saved yet. */
+type Accept = (item: LibraryItem, revision?: string | null) => void;
 const macroLabels = { protein: "蛋白质", carbs: "碳水", fat: "脂肪" } as const;
 const macroFields = ["protein", "carbs", "fat"] as const;
 
@@ -36,7 +38,7 @@ export function NutritionTools(props: Props) {
     setError(""); setBusy(true);
     void job().then(props.close, (reason) => { setError(errorText(reason)); setBusy(false); });
   };
-  const accept = (item: LibraryItem) => work(() => props.save(item));
+  const accept: Accept = (item, revision) => work(async () => { await props.save(item, revision); });
   return <Dialog title={toolNames[props.tool]} onClose={() => { if (!busy) props.close(); }} className="nutrition-tool">
     <div className="dialog-body feature-stack">
       {props.tool === "exercise" ? <ExerciseEnergy {...props} busy={busy} accept={accept} />
@@ -61,8 +63,10 @@ function PlanningForm({ children, busy, enabled, onSubmit, clear, saveLabel = "�
   </form>;
 }
 
-function CarbCycleSettings({ rows, date, carbTraining, busy, accept, openGoals }: Props & { busy: boolean; accept: (item: LibraryItem) => void }) {
-  const plan: NutritionPlanningItem = rows.find((row) => row.kind === "nutrition-plan") ?? { kind: "nutrition-plan" };
+function CarbCycleSettings({ rows, date, carbTraining, busy, accept, openGoals }: Props & { busy: boolean; accept: Accept }) {
+  const [stored] = useState(() => rows.find((row) => row.kind === "nutrition-plan"));
+  const plan: NutritionPlanningItem = stored ?? { kind: "nutrition-plan" };
+  const revision = stored?.updated ?? null;
   const saved = plan.carbCycle;
   const base = plannedTargetForDate(rows, date, null);
   const linked = carbGramsFromTarget(base.carbs);
@@ -105,8 +109,8 @@ function CarbCycleSettings({ rows, date, carbTraining, busy, accept, openGoals }
 
   const canSave = parsed.success && (!automatic || hasTraining);
   return <PlanningForm busy={busy} enabled={canSave} saveLabel="保存碳循环" clearLabel="停用碳循环"
-    onSubmit={() => { if (canSave) accept({ ...plan, carbCycle: parsed.data }); }}
-    clear={saved ? () => accept({ ...plan, carbCycle: undefined }) : undefined}>
+    onSubmit={() => { if (canSave) accept({ ...plan, carbCycle: parsed.data }, revision); }}
+    clear={saved ? () => accept({ ...plan, carbCycle: undefined }, revision) : undefined}>
     <section className="card nutrition-cycle-base" aria-label="当日营养目标">
       <Target size={20} aria-hidden="true" />
       <div><strong>当日营养目标</strong><small>{base.calories > 0
@@ -170,10 +174,12 @@ function CarbCycleSettings({ rows, date, carbTraining, busy, accept, openGoals }
   </PlanningForm>;
 }
 
-function PlanTargets({ tool, date, rows, busy, accept }: Props & { busy: boolean; accept: (item: LibraryItem) => void }) {
-  const savedTarget = rows.find((row) => row.kind === "targets");
+function PlanTargets({ tool, date, rows, busy, accept }: Props & { busy: boolean; accept: Accept }) {
+  const [savedTarget] = useState(() => rows.find((row) => row.kind === "targets"));
+  const [storedPlan] = useState(() => rows.find((row) => row.kind === "nutrition-plan"));
   const base = savedTarget?.values ?? emptyNutrition;
-  const plan: NutritionPlanningItem = rows.find((row) => row.kind === "nutrition-plan") ?? { kind: "nutrition-plan" };
+  const plan: NutritionPlanningItem = storedPlan ?? { kind: "nutrition-plan" };
+  const revision = storedPlan?.updated ?? null;
   const [calories, setCalories] = useState(base.calories ? String(base.calories) : "");
   const [ratios, setRatios] = useState(() => macroRatios(base));
   const [stages, setStages] = useState(() => plan.cut ?? [{ date, calories: base.calories }]);
@@ -183,7 +189,7 @@ function PlanTargets({ tool, date, rows, busy, accept }: Props & { busy: boolean
   }
 
   if (tool === "cut") return <PlanningForm busy={busy} enabled={stages.length > 0 && cutStagesSchema.safeParse(stages).success}
-    onSubmit={() => accept({ ...plan, cut: stages })} clear={plan.cut?.length ? () => accept({ ...plan, cut: undefined }) : undefined}>
+    onSubmit={() => accept({ ...plan, cut: stages }, revision)} clear={plan.cut?.length ? () => accept({ ...plan, cut: undefined }, revision) : undefined}>
     <p className="muted">设置各阶段的起始日和每日热量。系统沿用当前的宏量营养比例。</p>
     {stages.map((stage, index) => <div className="nutrition-stage-editor" key={index}>
       <label>第 {index + 1} 阶段起始日<input type="date" required value={stage.date}
@@ -201,7 +207,7 @@ function PlanTargets({ tool, date, rows, busy, accept }: Props & { busy: boolean
 
   const next = splitCalories(Number(calories), ratios, base.water);
   return <PlanningForm busy={busy} enabled={ratioTotal === 100 && Number(calories) >= 1200 && Number(calories) <= 20000}
-    onSubmit={() => accept({ ...savedTarget, kind: "targets", values: next })}>
+    onSubmit={() => accept({ ...savedTarget, kind: "targets", values: next }, savedTarget?.updated ?? null)}>
     <label>每日热量（千卡）<input type="number" required min={1200} max={20000} value={calories}
       onChange={(event) => setCalories(event.target.value)} /></label>
     <div className="field-grid">{macroFields.map((nutrient) => <label key={nutrient}>{macroLabels[nutrient]}（%）
@@ -213,7 +219,7 @@ function PlanTargets({ tool, date, rows, busy, accept }: Props & { busy: boolean
   </PlanningForm>;
 }
 
-function ExerciseEnergy({ date, owner, rows, logs, busy, accept }: Props & { busy: boolean; accept: (item: LibraryItem) => void }) {
+function ExerciseEnergy({ date, owner, rows, logs, busy, accept }: Props & { busy: boolean; accept: Accept }) {
   const workouts = logs?.filter((log) => log.kind === "log" && log.owner === owner && log.data.date === date) ?? [];
   const saved = rows.find((row) => row.kind === "nutrition-energy" && row.id === date);
   const [selected, setSelected] = useState<Record<string, string>>(() => Object.fromEntries(

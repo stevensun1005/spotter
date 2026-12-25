@@ -28,6 +28,7 @@ registerHooks({ resolve(specifier, context, next) {
   return next(url, context);
 } });
 const { POST } = await import("../app/api/library/route.ts");
+const { estimateCoachMeal } = await import("../features/nutrition/coach-meal-inference.ts");
 const { saveCoachMeal } = await import("../features/nutrition/coach-meal-save.ts");
 
 const origin = "https://coach-meal.test";
@@ -94,4 +95,43 @@ test("coach refuses invalid portions and an account switch before inserting a me
   await assert.rejects(saveCoachMeal(source), { status: 403 });
   assert.equal(row(), undefined);
   assert.equal(row(runtime.owner), undefined);
+});
+
+const plate = { name: "火锅", grams: 500, calories: 700, protein: 40, carbs: 50, fat: 35, estimate: "普通份量" };
+const estimate = (...content) => estimateCoachMeal(async () => ({ stop_reason: "tool_use", content: [{ type: "tool_use", name: "prepare_meal_log", input: { meal: "加餐", ...plate } }] }),
+  { messages: content.map((text) => ({ role: "user", content: text })), date: "2026-12-25" }, new AbortController().signal);
+
+test("a meal is dated by when it was eaten", async () => {
+  for (const [text, date] of [
+    ["大前天晚饭吃了火锅，记一下", "2026-12-22"], ["三天前晚饭吃了火锅，记一下", "2026-12-22"], ["前天晚饭吃了火锅，记一下", "2026-12-23"],
+    ["周三晚饭吃了火锅，记一下", "2026-12-23"], ["上周五晚饭吃了火锅，记一下", "2026-12-18"], ["24号晚饭吃了火锅，记一下", "2026-12-24"], ["12月1日晚饭吃了火锅，记一下", "2026-12-01"],
+    ["昨天晚饭吃了火锅，今天补记", "2026-12-24"], ["今天帮我记一下，昨天晚饭吃了火锅", "2026-12-24"],
+    ["今天中午吃了昨天剩的披萨，记一下", "2026-12-25"], ["午饭吃了昨晚买的面包，记一下", "2026-12-25"], ["午饭吃了前几天买的面包，记一下", "2026-12-25"], ["昨天晚饭吃了前天做的红烧肉，记一下", "2026-12-24"],
+    ["今天晚饭吃了火锅，明天不吃了，记一下", "2026-12-25"],
+  ]) {
+    const action = await estimate(text);
+    assert.equal(action.kind, "ready", text);
+    assert.equal(action.date, date, text);
+  }
+});
+
+test("a day that cannot be placed is asked for once", async () => {
+  for (const text of ["前几天晚饭吃了火锅，记一下", "上周晚饭吃了火锅，记一下", "12月26日晚饭吃了火锅，记一下", "吃了昨天做的晚饭，记一下"]) {
+    const action = await estimate(text);
+    assert.equal(action.kind, "needs", text);
+    assert.match(action.question, /哪天/);
+    const answered = await estimate(text, "昨天");
+    assert.equal(answered.kind, "ready", text);
+    assert.equal(answered.date, "2026-12-24", text);
+  }
+});
+
+test("several meals are logged one at a time", async () => {
+  const report = "早餐吃了两个鸡蛋，晚饭吃了火锅，记一下";
+  const action = await estimate(report);
+  assert.equal(action.kind, "needs");
+  assert.match(action.question, /先记哪一餐/);
+  const answered = await estimate(report, "先记早餐");
+  assert.equal(answered.kind, "ready");
+  assert.equal(answered.meal, "早餐");
 });

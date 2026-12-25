@@ -7,7 +7,7 @@ import { useLibrary } from "@/features/library/use-library";
 import { emptyNutrition, nutritionValues, type LibraryItem, type LibraryRow, type NutritionValues } from "@/features/library/model";
 import { SettingsLink, SettingsRows } from "@/features/settings/settings-hub";
 import { errorText } from "@/shared/client";
-import { offsetDate } from "@/shared/dates";
+import { offsetDate, shortDate } from "@/shared/dates";
 import { displayNumber } from "@/shared/ui";
 import { NutritionGoalEstimator, type NutritionGoalDraft } from "./nutrition-goal-estimator";
 import { splitCalories } from "./nutrition-planning";
@@ -15,7 +15,8 @@ import { useNutritionPreferences } from "./nutrition-preferences";
 
 export type NutritionPlanner = "carbCycle" | "cut" | "calories";
 export type TargetsRow = Extract<LibraryRow, { kind: "targets" }>;
-export type SaveTargets = (item: Extract<LibraryItem, { kind: "targets" }>, revision?: string | null) => Promise<void>;
+/** Returns the revision of the saved targets. */
+export type SaveTargets = (item: Extract<LibraryItem, { kind: "targets" }>, revision?: string | null) => Promise<string>;
 
 const macroFields = [
   { id: "protein", label: "蛋白质", unit: "g", tint: "#bb723d" },
@@ -71,12 +72,16 @@ function TargetTemplates({ owner, values, onApply }: { owner: string; values: Nu
   </section>;
 }
 
-export function NutritionGoalsSettings({ owner, enabled, readyToEdit, today, targets, trainingDays, onSaveTargets, onBody, onWeight = onBody, onPlanning }: {
+export function NutritionGoalsSettings({ owner, enabled, readyToEdit, today, targets: current, cutStage, trainingDays, onSaveTargets, onBody, onWeight = onBody, onPlanning }: {
   owner: string; enabled: boolean; readyToEdit: boolean; today: string; targets?: TargetsRow;
+  /** The cut stage in effect today. It replaces the calories saved here. */
+  cutStage?: { date: string; calories: number };
   /** Training days per week seen in recent workouts, used until the person has their own number. */
   trainingDays?: number;
   onSaveTargets: SaveTargets; onBody: () => void; onWeight?: () => void; onPlanning?: (tool: NutritionPlanner) => void;
 }) {
+  // The copy this form was filled from. Saving names its revision, so a change made on another device is not overwritten.
+  const [targets, setTargets] = useState(current);
   // The estimate uses the current weight, four weeks of weigh-ins and a body-fat reading no older than 90 days.
   const body = useLibrary(enabled, undefined, { since: offsetDate(today, -bodyFatMaxAgeDays) });
   const { weightKg } = readBodyInputs(body.rows, today);
@@ -114,8 +119,9 @@ export function NutritionGoalsSettings({ owner, enabled, readyToEdit, today, tar
     }
     setBusy(true); setFeedback(undefined);
     try {
-      await onSaveTargets({ kind: "targets", values: next, targetWeightKg: targetWeight ? Number(targetWeight) : undefined,
-        preference }, targets?.updated ?? null);
+      const item = { kind: "targets", values: next, targetWeightKg: targetWeight ? Number(targetWeight) : undefined, preference } as const;
+      const updated = await onSaveTargets(item, targets?.updated ?? null);
+      setTargets({ ...item, updated });
       setValues(next);
       if (estimated) setDraft(estimated);
       setFeedback({ message: "已保存营养目标。" });
@@ -161,6 +167,10 @@ export function NutritionGoalsSettings({ owner, enabled, readyToEdit, today, tar
       </fieldset>
       {manual && <button className="button primary nutrition-goal-save" disabled={!enabled || !readyToEdit || busy}><Check size={17} aria-hidden="true" />{busy ? "保存中…" : "保存"}</button>}
       {feedback && <p className={feedback.warning ? "inline-error" : "muted"} role={feedback.warning ? "alert" : "status"}>{feedback.message}</p>}
+      {cutStage && <section className="card padded feature-stack" role="note">
+        <p>减脂规划正在生效：{shortDate(cutStage.date)}起每天 {displayNumber(cutStage.calories)} 千卡。它会替换这里保存的热量，三大营养素按比例换算。</p>
+        {onPlanning && <button type="button" className="button outline small" onClick={() => onPlanning("cut")}><TrendingDown size={16} aria-hidden="true" /> 修改或停用减脂规划</button>}
+      </section>}
       {!enabled && <p className="muted"><Scale size={16} aria-hidden="true" /> 登录后可保存个人目标。</p>}
       {enabled && !readyToEdit && <p className="muted" role="status">请读取云端目标后再编辑。</p>}
     </form>

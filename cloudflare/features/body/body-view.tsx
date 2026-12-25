@@ -2,6 +2,8 @@
 
 import { useState, type FormEvent } from "react";
 import { Line, LineChart, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from "recharts";
+import { Trash2 } from "lucide-react";
+import { ClientError, errorText } from "@/shared/client";
 import { useLibrary } from "@/features/library/use-library";
 import { circumferenceMeasurements, compositionMeasurements, measurements, type BodyMetric } from "./measurements";
 import { readBodyInputs, type AnatomyVariant } from "./profile";
@@ -15,6 +17,9 @@ export function BodyView({ enabled, today, onProfileSaved }: {
   const [date, setDate] = useState(today);
   const [value, setValue] = useState("");
   const [id, setId] = useState("");
+  // Kept until the reading is stored, so a retry after a lost reply cannot add it twice.
+  const [newId, setNewId] = useState(() => crypto.randomUUID());
+  const [removing, setRemoving] = useState("");
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
   const profileRow = body.rows.find((row) => row.kind === "body-profile");
@@ -33,11 +38,23 @@ export function BodyView({ enabled, today, onProfileSaved }: {
     if (busy) return;
     setBusy(true); setStatus("");
     try {
-      await body.save({ kind: "nutrition", id: id || crypto.randomUUID(), date, entry: metric === "weight"
+      await body.save({ kind: "nutrition", id: id || newId, date, entry: metric === "weight"
         ? { type: "weight", kg: Number(value) } : { type: "measurement", metric, value: Number(value) } });
-      setValue(""); setId(""); setStatus("已保存到云端");
+      setValue(""); setId(""); setNewId(crypto.randomUUID()); setStatus("已保存到云端");
     } catch (error) { setStatus(error instanceof Error ? error.message : "无法保存，请重试。"); }
     finally { setBusy(false); }
+  }
+  async function remove(row: typeof rows[number]) {
+    if (busy) return;
+    setBusy(true); setStatus("");
+    try {
+      await body.remove("nutrition", row.id, row.updated);
+      if (id === row.id) { setId(""); setValue(""); }
+      setRemoving(""); setStatus("已删除 " + row.date + " 的记录");
+    } catch (error) {
+      if (error instanceof ClientError && error.status === 409) { void body.load(); setStatus("这条记录已在另一处变更，已重新读取。请核对后再删除。"); }
+      else setStatus(errorText(error));
+    } finally { setBusy(false); }
   }
   return <div className="feature-stack">
     <BodyProfileForm {...bodyInputs} today={today} revision={profileRow?.updated} enabled={enabled && !body.loading && !body.error}
@@ -48,7 +65,7 @@ export function BodyView({ enabled, today, onProfileSaved }: {
     <section className="card padded feature-stack">
       <div className="section-head"><h2>记录身体测量</h2></div>
       <form className="form-fields" onSubmit={save}>
-        <label>测量项目<select value={metric} onChange={(e) => { setMetric(e.target.value as BodyMetric); setValue(""); setId(""); setStatus(""); }}>
+        <label>测量项目<select value={metric} onChange={(e) => { setMetric(e.target.value as BodyMetric); setValue(""); setId(""); setNewId(crypto.randomUUID()); setRemoving(""); setStatus(""); }}>
           <option value="weight">{measurements.weight.name}</option>
           <optgroup label="身体成分">{Object.entries(compositionMeasurements).map(([key, item]) => <option key={key} value={key}>{item.name}</option>)}</optgroup>
           <optgroup label="围度">{Object.entries(circumferenceMeasurements).map(([key, item]) => <option key={key} value={key}>{item.name}</option>)}</optgroup>
@@ -80,7 +97,13 @@ export function BodyView({ enabled, today, onProfileSaved }: {
         </ResponsiveContainer></div>
         {[...rows].reverse().slice(0, 30).map((row) => <div key={row.id} className="list-line">
           <div><strong>{showValue(row.value)}</strong><small>{row.date}</small></div>
-          <button className="button outline small" disabled={busy} onClick={() => { setId(row.id); setDate(row.date); setValue(String(row.value)); setStatus("正在编辑 " + row.date + " 的记录"); }}>编辑</button>
+          {removing === row.id ? <div className="nutrition-row-actions">
+            <button type="button" className="button outline small" disabled={busy} onClick={() => void remove(row)}>确认删除</button>
+            <button type="button" className="button subtle small" disabled={busy} onClick={() => setRemoving("")}>取消</button>
+          </div> : <div className="nutrition-row-actions">
+          <button type="button" className="button outline small" disabled={busy} onClick={() => { setRemoving(""); setId(row.id); setDate(row.date); setValue(String(row.value)); setStatus("正在编辑 " + row.date + " 的记录"); }}>编辑</button>
+            <button type="button" className="icon-button" aria-label={"删除 " + row.date + " 的" + details.name} disabled={busy} onClick={() => setRemoving(row.id)}><Trash2 size={16} aria-hidden="true" /></button>
+          </div>}
         </div>)}
       </>}
     </section>

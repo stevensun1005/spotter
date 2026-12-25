@@ -1,25 +1,36 @@
-import { dateSchema, offsetDate } from "@/shared/dates";
+import { dateSchema } from "@/shared/dates";
+import { futureDay, spokenDay, spokenDays, spokenNumber, spokenNumeral, vagueDay } from "@/shared/spoken";
 import { maxFoodGrams } from "./foods";
 import type { ProteinProduct } from "@/features/training/protein";
 import { milkFor } from "@/features/ai-coach/protein-photo-workflow";
 
-const quantities: Record<string, number> = { 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10, 半: 0.5 };
-const amount = "(\\d+(?:\\.\\d+)?|[一二两三四五六七八九十半])";
-const cups = new RegExp(amount + "\\s*杯", "u");
-const sharedCups = new RegExp("(?:每次|每天|各|都)(?:都|各)?\\s*(?:喝了?)?\\s*" + amount + "\\s*杯", "u");
-const scoops = new RegExp(amount + "\\s*勺", "u");
+const amount = "(" + spokenNumeral + ")";
+// 半 after the unit adds half of it: 一杯半. 一杯半脱脂牛奶 is one cup of semi-skimmed milk.
+const cups = new RegExp(amount + "\\s*(?:大|小|满)?杯(半(?!脱))?", "gu");
+const scoops = new RegExp(amount + "\\s*(?:大|小|满|平)?勺(半(?!脱))?", "u");
 const grams = new RegExp(amount + "\\s*(?:克|g)(?!(?:[a-z]|\\s*(?:的)?(?:牛奶|牛乳|水)))", "iu");
 const milliliters = new RegExp(amount + "\\s*(?:m\\s*l|毫升)", "iu");
-const relativeDay = /前天|昨天|昨日|今天|今日|\d{4}-\d{2}-\d{2}/gu;
-const unsupportedDay = /昨晚|前晚|前几天|上周|上月|明天|后天|\d{1,2}\s*[月日号]/u;
-const noLogging = /[?？]|(?:要不要|是否|怎么样|怎么喝|几杯|怎么算|多少|可以吗|好吗|吗$|不想喝|没喝|不喝|别记|不要记|不用记|已经记|喝过了吗)/u;
+const each = /各|每次|都/u;
+const timesOfDay = /早上|早晨|今早|上午|中午|下午|傍晚|晚上|今晚|昨晚|前晚|睡前|(?:训)?练前|(?:训)?练后|运动前|运动后/gu;
+const noLogging = /[?？]|(?:要不要|是否|还是|哪[个款种]|什么|为啥|怎么|多久|推荐|增加|能不能|可不可以|会不会|会胖|是不是|有没有|该不该|几杯|多少|可以吗|好吗|吗$|(?:打算|准备|想要?)喝|没喝|没有喝|不喝|忘记喝|忘了喝|记得|别记|不要记|不用记|已经记|喝过了吗)/u;
+const otherPeople = /(?<![和跟与同])(?:他|她|朋友|同事|教练|老婆|老公|对象|搭子|室友|妈妈?|爸爸?|孩子|儿子|女儿)[^,，。;；]{0,6}喝/u;
+const unclearDay = (text: string) => vagueDay.test(text) || futureDay.test(text);
+const drank = /喝(?:了|完)|刚喝|饮用/u;
+const logs = new RegExp("(?<![忘日笔标])记(?!得|住|忆|性|者)|录(?!像|音|取|制)|(?:帮我|给我|再|多)\\s*加|加\\s*" + spokenNumeral + "\\s*[杯勺]", "u");
 const nameKey = (name: string) => name.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
 
+/** Whether one message on its own says that the person drank a protein shake or asks to log one. */
 export function isSavedProteinCommand(message: string) {
   const note = message.normalize("NFKC").trim().replace(/[。.！!]$/u, "");
-  return !noLogging.test(note) && !/(?:仓库|入库)/u.test(note) &&
-    /(?:喝(?:了|完了)|饮用(?:了)?|(?:帮我|给我)?(?:记|加|录)(?:录|一下|入)?)/u.test(note) &&
-    /蛋白粉|乳清|\bwhey\b/i.test(note);
+  return !noLogging.test(note) && !otherPeople.test(note) && !/(?:仓库|入库)/u.test(note) &&
+    (drank.test(note) || logs.test(note)) && /蛋白粉|乳清|\bwhey\b/i.test(note);
+}
+
+/** Whether a message answers the question asked about a shake: its day, amount or liquid. */
+export function answersProteinQuestion(message: string) {
+  const reply = message.normalize("NFKC").trim();
+  return reply.length <= 40 && !noLogging.test(reply) && (reply.search(spokenDays) >= 0 || unclearDay(reply) || reply.search(cups) >= 0 ||
+    scoops.test(reply) || grams.test(reply) || milliliters.test(reply) || /奶|水|脂|%/u.test(reply));
 }
 
 export function selectSavedProtein(products: readonly ProteinProduct[], text: string, selected?: string) {
@@ -33,31 +44,52 @@ export function selectSavedProtein(products: readonly ProteinProduct[], text: st
 
 type Serving = { day: string; cups: number };
 type Recipe = { servings: Serving[]; powderGrams: number; liquidMl: number; mixer: ProteinProduct["mixer"]; estimated: boolean };
-const numeric = (value?: string) => value === undefined ? undefined : quantities[value] ?? Number(value);
+const numeric = (match: RegExpMatchArray | null) => match ? spokenNumber(match[1]) + (match[2] ? 0.5 : 0) : undefined;
+
+/** Cups in one part of the message that belongs to a single day. */
+function cupsIn(text: string) {
+  const found = [...text.matchAll(cups)].filter((match, index) =>
+    !index || !/^\s*的?[^,，。]{0,4}(?:奶|水)/u.test(text.slice((match.index ?? 0) + match[0].length)));
+  if (!found.length) return;
+  const first = numeric(found[0]) ?? 1;
+  if (found.length === 1) {
+    // 早上和晚上各喝了一杯
+    const times = new Set([...text.slice(0, found[0].index).matchAll(timesOfDay)].map(([time]) => time)).size;
+    return times > 1 && each.test(text) ? first * times : first;
+  }
+  // 早上喝了一杯，晚上又喝了一杯
+  return found.slice(1).reduce((total, match, index) => {
+    const between = text.slice((found[index].index ?? 0) + found[index][0].length, match.index);
+    return total + (/又|再|还/u.test(between) || between.search(timesOfDay) >= 0 ? numeric(match) ?? 1 : 0);
+  }, first);
+}
 
 export function interpretSavedProtein(text: string, today: string, product: ProteinProduct): Recipe | string {
   const note = text.normalize("NFKC");
-  const matches = [...note.matchAll(relativeDay)];
-  const remaining = note.replace(relativeDay, "");
-  if (unsupportedDay.test(remaining)) return "请告诉我喝蛋白粉的日期，例如「昨天」或「2026-11-23」。";
+  const matches = [...note.matchAll(spokenDays)];
+  const remaining = note.replace(spokenDays, "");
+  // The client adds the answer to the question below as a last part of its own. It then names the day for everything before it.
+  const last = matches.at(-1);
+  const answer = last && /^[。.！!\s]*$/u.test(note.slice((last.index ?? 0) + last[0].length)) && /[,，]\s*(?:是|就是)?\s*$/u.test(note.slice(0, last.index))
+    ? last : undefined;
+  if (unclearDay(remaining) && !answer) return "请告诉我喝蛋白粉的日期，例如「昨天」或「2026-11-23」。";
   const byDay = new Map<string, number>();
-  const defaultCups = numeric(remaining.match(matches.length > 1 ? sharedCups : cups)?.[1]) ?? 1;
-  matches.forEach((match, index) => {
-    const label = match[0];
-    const day = label === "前天" ? offsetDate(today, -2)
-      : label === "昨天" || label === "昨日" ? offsetDate(today, -1)
-      : label === "今天" || label === "今日" ? today : label;
-    const clause = note.slice((match.index ?? 0) + label.length, matches[index + 1]?.index);
-    byDay.set(day, numeric(clause.match(cups)?.[1]) ?? defaultCups);
-  });
-  if (!matches.length) byDay.set(today, defaultCups);
+  if (answer && (unclearDay(remaining) || matches.length === 1)) byDay.set(spokenDay(answer, today), cupsIn(remaining) ?? 1);
+  else if (!matches.length) byDay.set(today, cupsIn(note) ?? 1);
+  else {
+    const found = matches.map((match, index) => ({ day: spokenDay(match, today),
+      cups: cupsIn(note.slice(match.index, matches[index + 1]?.index)) }));
+    // 昨天和今天各喝了一杯半: the amount after the last day holds for the days before it.
+    const shared = matches.length === 1 ? cupsIn(note) : each.test(remaining) ? found.at(-1)?.cups : undefined;
+    for (const { day, cups } of found) byDay.set(day, (byDay.get(day) ?? 0) + (cups ?? (byDay.has(day) ? 0 : shared ?? 1)));
+  }
   const servings = Array.from(byDay, ([day, cups]) => ({ day, cups }));
   if (servings.length > 3 || servings.some(({ day, cups }) => !dateSchema.safeParse(day).success || day > today || cups <= 0 || cups > 10)) {
     return "请核对日期和杯数。一次可记三个已过去的日期，每天最多十杯。";
   }
-  const overrideGrams = numeric(note.match(grams)?.[1]);
-  const powderGrams = overrideGrams ?? product.scoopGrams * (numeric(note.match(scoops)?.[1]) ?? 1);
-  const liquidMl = numeric(note.match(milliliters)?.[1]) ?? product.cupMl;
+  const overrideGrams = numeric(note.match(grams));
+  const powderGrams = overrideGrams ?? product.scoopGrams * (numeric(note.match(scoops)) ?? 1);
+  const liquidMl = numeric(note.match(milliliters)) ?? product.cupMl;
   const water = /(?:用|加|兑|冲)(?:\s*\d+(?:\.\d+)?\s*(?:m\s*l|毫升)\s*)?(?:清|纯)?水|(?:清|纯)?水(?:冲|泡)/iu.test(note);
   const milkFat = note.match(/(\d+(?:\.\d+)?)\s*%\s*(?:牛奶|牛乳)|(?:牛奶|牛乳)\s*(\d+(?:\.\d+)?)\s*%/u);
   const specifiedFat = /全脂(?:奶|牛奶|牛乳)/u.test(note) ? 3.25 : milkFat ? Number(milkFat[1] ?? milkFat[2]) : undefined;
