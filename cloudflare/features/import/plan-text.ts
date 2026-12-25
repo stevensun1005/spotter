@@ -78,7 +78,7 @@ function readSets(line: string) {
 // 每个动作3组12次 and 热身2组15次 describe the training without naming a movement.
 // 冲刺30秒，慢跑90秒，8组 alternates two efforts, and 胸肌 每周2次 16组 is a weekly amount.
 const notAName = /\d\s*(?:秒|分钟|min(?:ute)?s?\b|sec(?:ond)?s?\b)|(?:每|一)(?:周|天|日|个?月)\s*$/i;
-const notAMove = /^(?:第\s*[\d一二两三四五六七八九十]+\s*[周天]|增肌|减脂|塑形|力量期?|目标(?:次数)?|备注|注意|注：|新手|初学者?|进阶者?|(?:每个|每项|所有|全部|其他|其它|其余|以上|各个?)的?(?:动作|练习)?|第|动作|热身|正式组|训练)$|^(?:备注|注意)(?:事项)?(?:[：:，,\s]|$)/u;
+const notAMove = /^(?:组数|次数|组次|第\s*[\d一二两三四五六七八九十]+\s*[周天]|增肌|减脂|塑形|力量期?|目标(?:次数)?|备注|注意|注：|新手|初学者?|进阶者?|(?:每个|每项|所有|全部|其他|其它|其余|以上|各个?)的?(?:动作|练习)?|第|动作|热身|正式组|训练)$|^(?:备注|注意)(?:事项)?(?:[：:，,\s]|$)/u;
 
 // 共18组 and 6组动作 count the whole training.
 const wholeAmount = /共\s*\d+\s*组|\d+\s*组动作/g;
@@ -98,12 +98,16 @@ const loadOfOneHand = new RegExp("(" + weightText + ")\\s*" + oneHand, "gi");
 // 60-70kg starts at 60. In 4×8-60kg the first number is the repetitions, in RPE8 - 60kg the effort and in 休息 90 - 60kg the rest.
 const weightRange = new RegExp("(?<![\\d.]|" + by + "\\s*|RPE\\s*[：:]?\\s*|" + restWord + "\\s*[：:]?\\s*)(\\d+(?:\\.\\d+)?)" + range + "\\d+(?:\\.\\d+)?\\s*(kg|lbs?|公斤|千克|磅)", "gi");
 
+// 1-1.5分钟 and 1.5-2分钟 start at the first number.
+const minuteRange = new RegExp("(?<![\\d.])(?:(\\d{1,2})" + range + "\\d{1,2}\\.\\d|(\\d{1,2}\\.\\d)" + range + "\\d{1,2}(?:\\.\\d)?)\\s*(?:" + minuteUnit + ")", "gi");
+
 /** Writes 1分30秒 and 1.5分钟 as seconds, and the tempo 30X1 as 3-0-X-1, which would otherwise be 30 sets. */
 const plainLine = (line: string) => line
   .replace(loadOfOneHand, "$1")
   .replace(weightRange, "$1$2")
   .replace(dashRest, (text, count, pause) => holds.test(line) ? text : count + "次 休息" + pause)
   .replace(minutesAndSeconds, (_, minute, second) => asSeconds(Number(minute), Number(second)))
+  .replace(minuteRange, (_, whole, part) => asSeconds(Number(whole ?? part)))
   .replace(partMinutes, (_, minute) => asSeconds(Number(minute)))
   .replace(/((?:tempo|节奏|节拍)\s*[:：=]?\s*)(\d)(\d)x(\d)(?!\d)/gi, "$1$2-$3-X-$4");
 
@@ -140,6 +144,8 @@ function readMove(written: string): { move: Move; partly: boolean } | undefined 
     name = inside[1] + (aboutWeight.test(note) ? "" : "（" + note + "）");
     weight = [inside[3], inside[4]];
   }
+  // 引体向上 +10kg and 引体向上 自重+10kg add the weight to the body.
+  if (weight) name = name.replace(/\s*(?:自重|体重|(?<=\s)负重)?\s*[+＋]\s*$/, "") || name;
   // 每只20kg and 每侧20kg are about the weight, and sideCue keeps them.
   if (weight) name = name.replace(/\s*(?:每只手|单只手?|每[手只]|(?<=\s)(?:每侧|每边|单侧|单边))\s*$/, "") || name;
   // 深蹲 RPE8 4×8 names the effort before the sets.
@@ -212,6 +218,29 @@ function readRow(line: string, table: Table) {
 // - 卧推, 1）卧推, ① 卧推, 1️⃣ 卧推, 一、卧推, 动作1：卧推 and ✅ 卧推
 const listMark = /^(?:\[[ xX✓]?\](?=\s)|[\s#*>•·●○■□▪▫▸►▶◆◇★☆✅✔☑🔹🔸\ufe0f-]+|[（(]?\d{1,2}[.)）、](?!\d)\s*|\d\ufe0f?\u20e3\s*|[\u2460-\u2473]\s*|[（(]?[一二三四五六七八九十]{1,3}[）)、.]\s*|动作\s*[\d一二三四五六七八九十]{0,2}\s*[：:]\s*)+/u;
 
+const plainRow = (row: string) => row.trim().replace(/\*\*/g, "").replace(listMark, "").replace(/^\||\|$/g, "").trim();
+const field = /^(?:(组数|组次|sets?)|(次数|reps?)|(重量|负重|weight|load)|(组间休息|休息(?:时间)?|间歇|rest)|(RPE)|(节奏|tempo))\s*[：:]\s*(\S.*)$/i;
+
+/** Puts 组数：4, 次数：8 and 重量：60kg, written under the name of a movement, on the line of that name. */
+function joinFields(rows: string[]) {
+  const lines: string[] = [];
+  for (let index = 0; index < rows.length; index++) {
+    const name = plainRow(rows[index]);
+    const found: (string | undefined)[] = [];
+    let next = index + 1;
+    for (; next < rows.length; next++) {
+      const written = field.exec(plainRow(rows[next]));
+      if (!written) break;
+      written.slice(1, 7).forEach((label, column) => { if (label) found[column] = written[7]; });
+    }
+    const [sets, reps, weight, rest, rpe, tempo] = found;
+    const line = sets && /\p{L}/u.test(name) && !field.test(name) && [name, reps ? sets.replace(/\s*(?:组|sets?)$/i, "") + "组 × " + reps : sets, weight, rest && "休息" + rest, rpe && "RPE " + rpe, tempo && "节奏 " + tempo]
+      .filter(Boolean).join(" ");
+    if (line && readMove(line)) { lines.push(line); index = next - 1; } else lines.push(rows[index]);
+  }
+  return lines;
+}
+
 /** Reads a plan written as plain lines. `unread` holds the lines that did not, or only partly, become a movement, the title or the length. */
 export function readPlanText(raw: string) {
   const exercises: Move[] = [];
@@ -219,8 +248,8 @@ export function readPlanText(raw: string) {
   const partlyRead: string[] = [];
   let table: Table | undefined;
   let before: number | undefined;
-  for (const row of plainDigits(raw).split("\n")) {
-    const line = row.trim().replace(/\*\*/g, "").replace(listMark, "").replace(/^\||\|$/g, "").trim();
+  for (const row of joinFields(plainDigits(raw).split("\n"))) {
+    const line = plainRow(row);
     // A Markdown table also has a ruler and a header row.
     if (line.includes("|") && !/\d/.test(line.replace(/\d+\s*RM/gi, ""))) {
       const header = readHeader(line);
