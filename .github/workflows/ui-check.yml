@@ -1,0 +1,24 @@
+# 临时：只在本分支用合成账号给模拟器界面截图，收尾时删除。
+name: UI check (temporary)
+on:
+  push:
+    branches: [claude/project-thread-0elnnh]
+permissions:
+  contents: read
+concurrency:
+  group: ui-check
+  cancel-in-progress: true
+jobs:
+  shots:
+    if: contains(github.event.head_commit.message, '[ui]')
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - run: .github/ui-check/run.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ui
+          path: work/ui-check/out
+          retention-days: 2
