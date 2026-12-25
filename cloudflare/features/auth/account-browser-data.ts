@@ -14,6 +14,10 @@ export function workoutActivityKey(owner: string) {
   return `spotter-workout-activity:${owner}`;
 }
 
+export function seenAppointmentsKey(owner: string) {
+  return `spotter-seen-appointments:${owner}`;
+}
+
 /** The account that the newest page in this browser is signed in to. All tabs share the login, but each keeps its own page. */
 export const signedInAccountKey = "spotter:signed-in-account";
 
@@ -35,7 +39,7 @@ export function clearDeletedAccountBrowserData(owner: string, browser: Pick<Wind
   if (!owner) return;
   try {
     const local = browser.localStorage;
-    const accountKeys = [workoutDraftsKey(owner), workoutDraftSyncKey(owner), workoutActivityKey(owner), `spotter:nutrition-cache:${owner}`,
+    const accountKeys = [workoutDraftsKey(owner), workoutDraftSyncKey(owner), workoutActivityKey(owner), seenAppointmentsKey(owner), `spotter:nutrition-cache:${owner}`,
       `spotter:workout-reminder:${owner}`, `spotter:workout-reminder-delivered:${owner}`,
       `spotter:anthropic-sharing:v1:${owner}`, `spotter:nutrition-preferences:${owner}`,
       `spotter:account-workout:${encodeURIComponent(owner)}`];

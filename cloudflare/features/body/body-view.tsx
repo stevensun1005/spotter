@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Line, LineChart, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from "recharts";
-import { Trash2 } from "lucide-react";
+import { ArrowLeft, Trash2 } from "lucide-react";
 import { ClientError, errorText } from "@/shared/client";
 import { offsetDate } from "@/shared/dates";
 import { useLibrary } from "@/features/library/use-library";
@@ -13,9 +13,12 @@ import { bodyNumber, BodyProfileForm } from "./profile-form";
 const rowsPerPage = 30;
 const spans = [["近三个月", 92], ["近半年", 183], ["近一年", 366], ["全部", Infinity]] as const;
 
-export function BodyView({ enabled, today, revision, onProfileSaved }: {
+export function BodyView({ enabled, today, revision, onGoals, onProfileSaved }: {
   /** Changes when the page may be behind the account, as after returning to the tab. */
-  enabled: boolean; today: string; revision: number; onProfileSaved?: (sex: AnatomyVariant | undefined) => void;
+  enabled: boolean; today: string; revision: number;
+  /** Back to 营养目标, when its form asked for these numbers. */
+  onGoals?: () => void;
+  onProfileSaved?: (sex: AnatomyVariant | undefined) => void;
 }) {
   const body = useLibrary(enabled, undefined, true);
   const { load } = body;
@@ -87,6 +90,7 @@ export function BodyView({ enabled, today, revision, onProfileSaved }: {
     } finally { setBusy(false); }
   }
   return <div className="feature-stack">
+    {onGoals && <button type="button" className="settings-back" onClick={onGoals}><ArrowLeft size={18} aria-hidden="true" />返回营养目标</button>}
     <BodyProfileForm {...bodyInputs} today={today} revision={profileRow?.updated} enabled={enabled && !body.loading && !body.error}
       save={async (values) => {
         await body.save({ kind: "body-profile", values }, profileRow?.updated ?? null);

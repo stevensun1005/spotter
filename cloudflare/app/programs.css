@@ -23,8 +23,6 @@
 .program-phases > span { padding: 5px 8px; border: 1px solid var(--line, #dce6d5); border-radius: 7px; color: var(--ink, #4c604a); font-size: .875rem; background: var(--soft, #f8faf5); }
 .program-form { display: grid; gap: 20px; }
 .program-form-section { display: grid; gap: 13px; padding: 17px; border: 1px solid var(--stroke); border-radius: 13px; background: var(--card); min-width: 0; }
-.program-form-footer { flex-wrap: wrap; }
-.program-form-footer > .inline-error { flex: 1 1 100%; margin: 0; }
 .program-form-section h3 { font-size: 1.05rem; }
 .program-form-section > .muted { margin-top: -5px; }
 .program-form .form-fields label, .program-rules-form label { font-size: .9rem; }

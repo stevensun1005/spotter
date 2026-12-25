@@ -3,12 +3,14 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ArrowLeft, Camera, Pencil, Plus, Search, Trash2, WandSparkles } from "lucide-react";
 import { Dialog, displayNumber } from "@/shared/ui";
+import { useUnsaved } from "@/shared/unsaved";
 import { errorText } from "@/shared/client";
 import { shortDate } from "@/shared/dates";
 import type { FoodPortions, MealEntry, PersonalFood } from "@/features/library/model";
 import { useLibrary } from "@/features/library/use-library";
 import { foods, matchesFood, maxFoodGrams, scaleNutrition, searchFoods, type Food } from "./foods";
 import { FoodPhoto } from "./food-photo";
+import { roundNutrition } from "./meal-estimate";
 import { commonMealFoods, splitFoodQuery, type RecentMealFood } from "./recent-foods";
 import { PortionEditor } from "./portion-editor";
 import { portionGrams, portionKey } from "./portions";
@@ -61,7 +63,8 @@ export function MealEditor({ owner, meal, initial, initialFood, initialGrams, in
   const [amount, setAmount] = useState(() => String(initialGrams ?? initial?.grams ?? ""));
   const [unit, setUnit] = useState("");
   const [values, setValues] = useState<Partial<Values>>(() =>
-    initial ? { calories: initial.calories, protein: initial.protein, carbs: initial.carbs, fat: initial.fat } : {});
+    initial ? { calories: roundNutrition(initial.calories), protein: roundNutrition(initial.protein),
+      carbs: roundNutrition(initial.carbs), fat: roundNutrition(initial.fat) } : {});
   // A one-food template is saved under its own name, which stays when only the amount changes.
   const [savedName, setSavedName] = useState(() => initial && selected ? initial.name : undefined);
   // Corrected numbers are edited by hand but keep their link to the food, for the recent list.
@@ -77,6 +80,11 @@ export function MealEditor({ owner, meal, initial, initialFood, initialGrams, in
   const [error, setError] = useState("");
   const [reviewingPhoto, setReviewingPhoto] = useState(false);
   const coachHeading = useRef<HTMLHeadingElement>(null);
+  // The typed fields as the form opened.
+  const typed = (name: string, amount: string, values: Partial<Values>) => JSON.stringify([name.trim(), amount, values]);
+  const [opened, setOpened] = useState(() => typed(name, amount, values));
+  const { leave, question } = useUnsaved({ busy, close, text: "填写的食物还没有保存，关闭会放弃。",
+    changed: () => (mode === "manual" || mode === "personal") && (reviewingPhoto || typed(name, amount, values) !== opened) });
 
   useEffect(() => { coachHeading.current?.focus({ preventScroll: true }); }, []);
 
@@ -103,6 +111,7 @@ export function MealEditor({ owner, meal, initial, initialFood, initialGrams, in
     setName(foodQuery.slice(0, 100));
     setValues({});
     setAmount(queryGrams ?? "");
+    setOpened(typed(foodQuery.slice(0, 100), queryGrams ?? "", {}));
     setPhotoEstimate(undefined);
     setError("");
   }
@@ -137,6 +146,7 @@ export function MealEditor({ owner, meal, initial, initialFood, initialGrams, in
     setEditingFood(food);
     setName(food.name);
     setValues({ ...food.per100g });
+    setOpened(typed(food.name, amount, food.per100g));
     setReviewingPhoto(false);
     setError("");
     setMode("personal");
@@ -268,7 +278,7 @@ export function MealEditor({ owner, meal, initial, initialFood, initialGrams, in
             }}><option value="">克</option>{available.map((item) => <option key={portionKey(item.name)} value={portionKey(item.name)}>
               {item.name}（每份 {displayNumber(item.grams)} g）
             </option>)}</select></label>}
-            {portion ? <><label>吃了多少（{portion.name}）<input type="number" inputMode="decimal" required
+            {portion ? <><label>吃了几份（每份 {portion.name}）<input type="number" inputMode="decimal" required
               min={0.1 / portion.grams} max={maxFoodGrams / portion.grams} step="any" value={amount} onChange={(event) => setAmount(event.target.value)} /></label>
               <p className="muted" role="status">{grams === undefined ? "份量超出可记录范围" : "折合 " + displayNumber(grams) + " g"}</p></> : weightInput(true)}
             {ready ? <PortionEditor key={selected.id} portions={available} save={async (next) => {
@@ -299,9 +309,9 @@ export function MealEditor({ owner, meal, initial, initialFood, initialGrams, in
         {error && <p className="inline-error" role="alert">{error}</p>}
       </div>
       {!choosing && !photo && <div className="dialog-footer">
-        <button className="button primary" disabled={busy || (mode === "lookup" && !computed)}>
+        {question || <button className="button primary" disabled={busy || (mode === "lookup" && !computed)}>
           {busy ? "保存中…" : mode === "personal" ? editingFood ? "保存食物" : "保存到食物库" : initial ? "保存修改" : "添加到" + meal}
-        </button>
+        </button>}
       </div>}
     </form>;
   if (coachDate) {
@@ -311,7 +321,7 @@ export function MealEditor({ owner, meal, initial, initialFood, initialGrams, in
     </section>;
   }
   return <Dialog title={photo ? "拍照加常用食物" : (initial ? "编辑" : "添加") + meal + (day ? " · " + shortDate(day) : "")}
-    className="food-dialog" onClose={() => { if (!busy) close(); }}>{form}</Dialog>;
+    className="food-dialog" onClose={leave}>{form}</Dialog>;
 }
 
 export type CoachMealRequest = { owner: string; id: string; date: string; meal: MealEntry["meal"]; fromCoach?: boolean };

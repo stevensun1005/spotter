@@ -16,7 +16,7 @@ async function copiedRecordId(source: string, destination: string) {
   return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join("-");
 }
 
-function CopySelection({ enabled, from, to, onReload }: { enabled: boolean; from: string; to: string; onReload: () => void }) {
+function CopySelection({ enabled, from, to, onReload, onBusy }: { enabled: boolean; from: string; to: string; onReload: () => void; onBusy?: (busy: boolean) => void }) {
   const source = useLibrary(enabled, from);
   const [omitted, setOmitted] = useState(new Set<string>());
   const [busy, setBusy] = useState(false);
@@ -27,7 +27,7 @@ function CopySelection({ enabled, from, to, onReload }: { enabled: boolean; from
 
   async function copy() {
     if (busy) return;
-    setBusy(true);
+    setBusy(true); onBusy?.(true);
     setFeedback(undefined);
     try {
       const records = await Promise.all(selected.map(async ({ id, entry }) => ({
@@ -39,7 +39,7 @@ function CopySelection({ enabled, from, to, onReload }: { enabled: boolean; from
       setFeedback({ warning: true, message: errorText(reason, "复制未完成，可以重试。") });
     } finally {
       onReload();
-      setBusy(false);
+      setBusy(false); onBusy?.(false);
     }
   }
 
@@ -61,12 +61,14 @@ function CopySelection({ enabled, from, to, onReload }: { enabled: boolean; from
   </>;
 }
 
-export function NutritionCopy({ enabled, date, today, onReload }: { enabled: boolean; date: string; today: string; onReload: () => void }) {
+export function NutritionCopy({ enabled, date, today, onReload, onBusy }: {
+  enabled: boolean; date: string; today: string; onReload: () => void; onBusy?: (busy: boolean) => void;
+}) {
   const [from, setFrom] = useState(() => date > today ? today : offsetDate(date, -1));
   return <div className="feature-stack">
     <div className="form-fields"><label>来源日期<input type="date" value={from} max={today} onChange={(event) => setFrom(event.target.value)} /></label></div>
     {from === date && <p className="muted">请选择其他日期。</p>}
-    {enabled && from && from !== date && from <= today && <CopySelection key={from} enabled={enabled} from={from} to={date} onReload={onReload} />}
+    {enabled && from && from !== date && from <= today && <CopySelection key={from} enabled={enabled} from={from} to={date} onReload={onReload} onBusy={onBusy} />}
     {!enabled && <p className="muted">登录后可以复制饮食记录。</p>}
   </div>;
 }

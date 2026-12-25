@@ -10,6 +10,7 @@ import { cardioMinutes } from "@/features/training/cardio";
 import { errorText } from "@/shared/client";
 import { sameJson } from "@/shared/same-json";
 import { Dialog } from "@/shared/ui";
+import { useUnsaved } from "@/shared/unsaved";
 
 export function EditLog({ original, today, cancel, save }: {
   original: Session; today: string; cancel: () => void; save: (next: Session) => Promise<void>;
@@ -17,12 +18,7 @@ export function EditLog({ original, today, cancel, save }: {
   const [data, setData] = useState(original);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
-  const [leaving, setLeaving] = useState(false);
-  function leave() {
-    if (pending) return;
-    if (sameJson(data, original)) cancel();
-    else setLeaving(true);
-  }
+  const { leave, question } = useUnsaved({ busy: pending, close: cancel, changed: () => !sameJson(data, original) });
   const editSet = (move: number, row: number, values: Partial<SetLine>) =>
     setData((session) => changeSet(session, move, row, (line) => ({ ...line, ...values })));
   function renameMove(move: number, name: string) {
@@ -59,9 +55,9 @@ export function EditLog({ original, today, cancel, save }: {
     finally { setPending(false); }
   }
 
-  return <Dialog title="编辑训练记录" onClose={leave}><form className="dialog-body form-fields" onSubmit={submit}
+  return <Dialog title="编辑训练记录" onClose={leave}><form onSubmit={submit}
     onInvalidCapture={({ target }) => { const move = (target as HTMLElement).closest("details"); if (move) move.open = true; }}>
-    <fieldset disabled={pending} className="form-fields">
+    <fieldset disabled={pending} className="feature-fields dialog-body form-fields" style={{ border: 0, margin: 0 }}>
       <label>训练名称<input required maxLength={100} value={data.plan.title}
         onChange={(event) => setData({ ...data, plan: { ...data.plan, title: event.target.value } })} /></label>
       <div className="field-grid">
@@ -96,15 +92,12 @@ export function EditLog({ original, today, cancel, save }: {
         }><Plus size={16} /> 加一组</button>
       </details>)}
     </fieldset>
-    {error && <p className="inline-error" role="alert">{error}</p>}
-    {leaving && <p role="alert">改动还没有保存，关闭会放弃这次修改。</p>}
-    <div className="exercise-toolbar">{leaving ? <>
-      <button className="button outline" type="button" onClick={cancel}>放弃并关闭</button>
-      {/* The key keeps this from turning into the submit button below while it is being pressed. */}
-      <button key="continue" className="button primary" type="button" onClick={() => setLeaving(false)}>继续编辑</button>
-    </> : <>
-      <button className="button outline" disabled={pending} type="button" onClick={leave}>取消</button>
-      <button key="save" className="button primary" disabled={pending} type="submit">{pending ? "正在保存" : "保存修改"}</button>
-    </>}</div>
+    <div className="dialog-footer">
+      {error && <p className="dialog-notice inline-error" role="alert">{error}</p>}
+      {question || <>
+        <button className="button outline" disabled={pending} type="button" onClick={leave}>取消</button>
+        <button className="button primary" disabled={pending} type="submit">{pending ? "正在保存" : "保存修改"}</button>
+      </>}
+    </div>
   </form></Dialog>;
 }

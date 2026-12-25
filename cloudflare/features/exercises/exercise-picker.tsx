@@ -52,7 +52,8 @@ export function ExercisePicker({ onUse, close, title, prior, names, allowBlank =
   function configure(choice: ExerciseChoice, item?: CatalogEntry) {
     const move = pickedMove(choice, item);
     const station = !prior ? undefined : !item ? "unknown" : sameReplacementStation(previous, item, prior.station) ? "same" : "changed";
-    if (station === "changed" && prior && (prior.station || prior.block) && item) {
+    // A group whose moves name no station stays together only when the new move names none either.
+    if (station === "changed" && prior?.station && item) {
       const gear = replacementEquipment(item).map(replacementGearLabel);
       if (item.machine && item.machine !== "none") gear.push(item.name);
       move.station = (gear.join(" · ") || "自重").slice(0, 60);

@@ -1,8 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { CalendarCheck, Check, MessageSquareText, RefreshCw, ShieldCheck } from "lucide-react";
 import { Dialog } from "@/shared/ui";
+import { useUnsaved } from "@/shared/unsaved";
 import type { ProgramPreview } from "@/features/programs/model";
 import { CoachActualContent, CoachProgramContent } from "./coaching-content";
 import { coachingError, coachingRequest } from "./coaching-client";
@@ -17,7 +18,10 @@ function AssignmentCalendarPreview({ value, today }: { value: ProgramPreview; to
   const rows = expanded ? value.items : value.items.slice(0, 12);
   const past = value.items.filter((item) => item.status === "new" && item.date < today).length;
   const taken = value.items.filter((item) => item.status === "new" && item.reason.includes("当天已有")).length;
-  return <section className="coach-calendar-preview feature-stack">
+  // It stands below the whole programme, so without this nothing seems to happen.
+  const section = useRef<HTMLElement>(null);
+  useEffect(() => { section.current?.scrollIntoView({ block: "start" }); }, []);
+  return <section className="coach-calendar-preview feature-stack" ref={section}>
     <h3>接收前核对你的日历</h3>
     <div className="coach-preview-counts"><div><strong>{value.counts.new}</strong><span>新增</span></div><div><strong>{value.counts.update}</strong><span>更新</span></div><div><strong>{value.counts.custom + value.counts.protected}</strong><span>保留原内容</span></div><div><strong>{value.counts.blocked + value.counts.deleted + value.counts.unchanged}</strong><span>无需写入／跳过</span></div></div>
     {past > 0 && <p className="coach-notice">其中 {past} 节的日期已过，会加到过去的日期。接收后可在计划里点「移动或顺延」改日期。</p>}
@@ -40,7 +44,6 @@ export function CoachingAssignmentDialog({ value, today, close, changed, saved }
   const [feedback, setFeedback] = useState("");
   const [feedbackDirty, setFeedbackDirty] = useState(false);
   const dirtyRef = useRef(false);
-  const [discard, setDiscard] = useState(false);
 
   const load = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
@@ -62,12 +65,12 @@ export function CoachingAssignmentDialog({ value, today, close, changed, saved }
   }, [feedbackDirty]);
 
   async function act(task: () => Promise<void>) {
-    setBusy(true); setError(""); setNotice(""); setDiscard(false);
+    setBusy(true); setError(""); setNotice("");
     try { await task(); }
     catch (reason) { setError(coachingError(reason)); }
     finally { setBusy(false); }
   }
-  function leave() { if (!busy) { if (feedbackDirty) setDiscard(true); else close(); } }
+  const { leave, question } = useUnsaved({ busy, close, changed: () => feedbackDirty, text: "反馈还没有提交，关闭会放弃这次填写的内容。" });
   const assignment = detail?.assignment ?? value;
   const student = assignment.viewerRole === "student";
   const active = Boolean(detail?.relationshipActive);
@@ -93,15 +96,25 @@ export function CoachingAssignmentDialog({ value, today, close, changed, saved }
         {student && active && assignment.status === "accepted" ? <form className="feature-stack coach-feedback" onSubmit={(event) => { event.preventDefault(); void act(async () => {
           await coachingRequest({ action: "feedback", assignmentId: assignment.id, note: feedback });
           dirtyRef.current = false; setFeedbackDirty(false); await load(); changed(); setNotice("反馈已发给这位教练。");
-        }); }}><label>发给教练的训练反馈<textarea rows={4} maxLength={1500} disabled={busy} value={feedback} onChange={(event) => { setFeedback(event.target.value); dirtyRef.current = true; setFeedbackDirty(true); setDiscard(false); }} placeholder="本次训练的感受、遇到的问题，或希望教练调整的内容。" /></label><p className="muted">只有你主动提交的这段反馈会发给教练，个人训练备注不会自动分享。</p><button className="button outline small coach-self-start" disabled={busy || !feedbackDirty}><MessageSquareText size={16} />{busy ? "正在提交…" : "提交给教练"}</button></form>
+        }); }}><label>发给教练的训练反馈<textarea rows={4} maxLength={1500} disabled={busy} value={feedback} onChange={(event) => { setFeedback(event.target.value); dirtyRef.current = true; setFeedbackDirty(true); }} placeholder="本次训练的感受、遇到的问题，或希望教练调整的内容。" /></label><p className="muted">只有你主动提交的这段反馈会发给教练，个人训练备注不会自动分享。</p><button className="button outline small coach-self-start" disabled={busy || !feedbackDirty}><MessageSquareText size={16} />{busy ? "正在提交…" : "提交给教练"}</button></form>
           : !student && active && assignment.status === "accepted" && <section className="coach-message"><h3>学员主动提交的反馈</h3><p>{detail.feedback?.note || "学员尚未提交反馈。"}</p>{detail.feedback && <small className="muted">最近更新 {new Date(detail.feedback.updatedAt).toLocaleString("zh-CN")}</small>}</section>}
-        {decision && <section className="coach-notice feature-stack" role="alert"><p>{decision === "decline" ? "婉拒后，这份下发内容不会加入你的日历。" : "撤回后，学员不能再接收这份尚未确认的计划。"}</p><div className="coach-toolbar"><button className="button outline small" type="button" disabled={busy} onClick={() => void act(async () => { await coachingRequest({ action: decision, assignmentId: assignment.id }); setDecision(undefined); setPreview(undefined); await load(); changed(); if (decision === "decline") saved(); setNotice(decision === "decline" ? "已婉拒这份计划。" : "已撤回这份计划。"); })}>确认{decision === "decline" ? "婉拒" : "撤回"}</button><button className="button subtle small" type="button" disabled={busy} onClick={() => setDecision(undefined)}>继续查看</button></div></section>}
       </>}
-      {error && <div className="feature-stack"><p className="inline-error" role="alert">{error}</p>{!detail && <button type="button" className="button outline small coach-self-start" disabled={busy || loading} onClick={() => void load()}>重新读取</button>}</div>}
-      {notice && <p className="coach-notice" role="status">{notice}</p>}
-      {discard && <section className="coach-notice feature-stack" role="alert"><p>反馈还未提交，关闭会放弃本次修改。</p><div className="coach-toolbar"><button type="button" className="button outline small" onClick={close}>放弃修改并关闭</button><button type="button" className="button subtle small" onClick={() => setDiscard(false)}>继续填写</button></div></section>}
+      {!detail && error && <button type="button" className="button outline small coach-self-start" disabled={busy || loading} onClick={() => void load()}>重新读取</button>}
     </div>
     <div className="dialog-footer coach-assignment-actions">
+      {error && <p className="dialog-notice inline-error" role="alert">{error}</p>}
+      {notice && <p className="dialog-notice" role="status">{notice}</p>}
+      {question || (decision ? <Fragment key="decision">
+        <p className="dialog-notice" role="alert">{decision === "decline" ? "婉拒后，这份下发内容不会加入你的日历。" : "撤回后，学员不能再接收这份尚未确认的计划。"}</p>
+        <button className="button outline" type="button" disabled={busy} onClick={() => setDecision(undefined)}>继续查看</button>
+        <button className="button primary" type="button" disabled={busy} onClick={() => void act(async () => {
+          await coachingRequest({ action: decision, assignmentId: assignment.id });
+          setDecision(undefined); setPreview(undefined);
+          await load(); changed();
+          if (decision === "decline") saved();
+          setNotice(decision === "decline" ? "已婉拒这份计划。" : "已撤回这份计划。");
+        })}>确认{decision === "decline" ? "婉拒" : "撤回"}</button>
+      </Fragment> : <>
       <button type="button" className="button outline" disabled={busy} onClick={leave}>关闭</button>
       {detail && active && assignment.status === "pending" && (student ? <>
         <button type="button" className="button subtle" disabled={busy || loading} onClick={() => setDecision("decline")}>婉拒计划</button>
@@ -116,6 +129,7 @@ export function CoachingAssignmentDialog({ value, today, close, changed, saved }
         })}><CalendarCheck size={17} />{busy ? "正在接收…" : writable ? "确认接收并写入 " + writable + " 节" : assignment.kind === "program" ? "确认接收并保留周期" : "确认接收"}</button></>
           : <button type="button" className="button primary" disabled={busy || loading} onClick={() => void act(async () => { setDecision(undefined); setPreview(await coachingRequest<CoachingAcceptPreview>({ action: "preview", assignmentId: assignment.id })); })}><Check size={17} />{busy ? "正在核对…" : "预览日历并接收"}</button>}
       </> : <button type="button" className="button subtle" disabled={busy || loading} onClick={() => setDecision("cancel")}>撤回待接收计划</button>)}
+      </>)}
     </div>
   </Dialog>;
 }

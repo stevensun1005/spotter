@@ -2,11 +2,15 @@
 
 import { useRef, useState, type FormEvent } from "react";
 import { Check, Copy, Plus, Trash2 } from "lucide-react";
+import type { ZodIssue } from "zod";
 import { errorText } from "@/shared/client";
+import { sameJson } from "@/shared/same-json";
 import { Dialog } from "@/shared/ui";
+import { useUnsaved } from "@/shared/unsaved";
 import { weekdayIndex, weekdays } from "@/shared/dates";
 import { PlanFields } from "@/features/plans/plan-fields";
 import { cleanPlan, type Plan } from "@/features/plans/model";
+import { planProblem } from "@/features/plans/plan-problem";
 import { startPlan } from "@/features/plans/new-plan";
 import { buildProgram } from "./builder";
 import type { CoachingRules, Program } from "./model";
@@ -15,18 +19,32 @@ export type ProgramTemplate = { id: string; plan: Plan };
 type Slot = { day: number; templateId: string; plan: Plan };
 
 export function programError(reason: unknown) {
-  if (reason && typeof reason === "object" && "issues" in reason) return "请检查周期名称、日期、周次、阶段范围及每节训练的动作或视频。";
-  return errorText(reason);
+  if (!reason || typeof reason !== "object" || !("issues" in reason) || !Array.isArray(reason.issues)) return errorText(reason);
+  const issues = reason.issues as ZodIssue[];
+  const issue = issues.find(({ code, message }) => code === "custom" && message.includes("。")) ?? issues[0];
+  const session = issue?.path[0] === "sessions" && typeof issue.path[1] === "number" ? "第 " + (issue.path[1] + 1) + " 节训练：" : "";
+  if (issue?.code === "custom" && issue.message.includes("。")) return session + issue.message;
+  return session ? session + "请检查训练名称、日期、动作和视频链接。" : "请检查周期名称、日期、周次、阶段范围及每节训练的动作或视频。";
 }
 
 /** The same clean-up as saving one plan: empty lines are dropped, and the message names the day to correct. */
 function checkedPlan(day: string, plan: Plan): Plan {
-  const { success, data } = cleanPlan(snapshot(plan));
+  const { success, data, error } = cleanPlan(snapshot(plan));
   if (success) return data;
   const problem = !plan.title.trim() ? "请填写训练名称。"
     : !plan.video && !plan.exercises.some((move) => move.name.trim()) ? "请至少添加一个动作或视频。"
-    : "请检查动作的组数、次数、重量和视频链接。";
+    : planProblem(plan, error.issues);
   throw new Error(day + "：" + problem);
+}
+
+/** A new phase takes the weeks that are still free, or the second half of the last phase. Phases must not overlap. */
+function addPhase(phases: Program["phases"], weeks: number): Program["phases"] {
+  const next = { id: crypto.randomUUID(), name: "新阶段", toWeek: weeks, color: "lilac" as const };
+  const last = phases.at(-1);
+  if (!last || last.toWeek < weeks) return [...phases, { ...next, fromWeek: (last?.toWeek ?? 0) + 1 }];
+  if (last.fromWeek >= last.toWeek) return [...phases, { ...next, fromWeek: weeks }];
+  const half = Math.floor((last.fromWeek + last.toWeek) / 2);
+  return [...phases.slice(0, -1), { ...last, toWeek: half }, { ...next, fromWeek: half + 1 }];
 }
 
 const snapshot = (plan: Plan): Plan => ({ ...structuredClone(plan), templateId: undefined, shared: false });
@@ -46,6 +64,9 @@ export function CreateProgram({ today, templates, close, save }: {
   const [editDay, setEditDay] = useState<number | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const entered = JSON.stringify([title, startDate, weeks, slots, phases, weightPerWeek, repsPerWeek, deloadWeeks, deloadPercent]);
+  const [opened] = useState(entered);
+  const { leave, question } = useUnsaved({ busy, close, changed: () => entered !== opened, text: "这个周期还没有创建，关闭会放弃填写的内容。" });
   const built = useRef<{ input: string; program: Program }>(undefined);
   const dayLabel = (day: number) => "第 " + day + " 天 · 周" + weekdays[(weekdayIndex(startDate || today) + day - 1) % 7];
 
@@ -76,7 +97,7 @@ export function CreateProgram({ today, templates, close, save }: {
     <div className="dialog-footer"><button className="button primary" type="button" onClick={() => setEditDay(null)}><Check size={17} /> 完成编辑</button></div>
   </Dialog>;
 
-  return <Dialog title="新建训练周期" onClose={close} className="program-create-dialog">
+  return <Dialog title="新建训练周期" onClose={leave} className="program-create-dialog">
     <form className="program-form" onSubmit={(event) => void submit(event)}>
       <fieldset className="feature-fields dialog-body program-form" disabled={busy} style={{ border: 0, margin: 0 }}>
         <section className="program-form-section form-fields">
@@ -113,7 +134,7 @@ export function CreateProgram({ today, templates, close, save }: {
         </section>
 
         <section className="program-form-section form-fields">
-          <div className="section-head"><h3>训练阶段</h3><button className="button subtle small" type="button" disabled={phases.length >= 12} onClick={() => setPhases((current) => [...current, { id: crypto.randomUUID(), name: "新阶段", fromWeek: Math.min(weeks, (current.at(-1)?.toWeek ?? 0) + 1), toWeek: weeks, color: "lilac" }])}><Plus size={15} /> 添加阶段</button></div>
+          <div className="section-head"><h3>训练阶段</h3><button className="button subtle small" type="button" disabled={phases.length >= 12} onClick={() => setPhases((current) => addPhase(current, weeks))}><Plus size={15} /> 添加阶段</button></div>
           {phases.map((phase, index) => <div className="program-phase-row" key={phase.id}>
             <label>阶段名称<input required maxLength={80} value={phase.name} onChange={(event) => setPhases((current) => current.map((item, i) => i === index ? { ...item, name: event.target.value } : item))} /></label>
             <label>起始周<input required type="number" min={1} max={weeks} value={phase.fromWeek || ""} onChange={(event) => setPhases((current) => current.map((item, i) => i === index ? { ...item, fromWeek: Number(event.target.value) } : item))} /></label>
@@ -123,7 +144,7 @@ export function CreateProgram({ today, templates, close, save }: {
         </section>
 
         <details className="program-form-section form-fields"><summary>进阶与减量（可选）</summary>
-          <p className="muted">仅按你填写的规则计算。未知重量保持 0，不推算 1RM。</p>
+          <p className="muted">仅按你填写的规则计算，不推算 1RM。没填重量的动作和辅助动作的助力不变。减量周的训练名称会加上「（减量）」，之后开练不会用它的重量当起点。</p>
           <div className="program-progress-controls">
             <label>每周增加重量（动作原单位）<input required type="number" min={-100} max={100} step="any" value={weightPerWeek} onChange={(event) => setWeightPerWeek(event.target.value)} /></label>
             <label>每周增加次数<input required type="number" min={-50} max={50} step={1} value={repsPerWeek} onChange={(event) => setRepsPerWeek(event.target.value)} /></label>
@@ -134,7 +155,7 @@ export function CreateProgram({ today, templates, close, save }: {
           <p className="muted">进阶改变重量时，该节改用计算后的固定重量，原百分比负荷目标不再沿用。</p>
         </details>
       </fieldset>
-      <div className="dialog-footer program-form-footer">{error && <p className="inline-error" role="alert">{error}</p>}<button className="button outline" type="button" disabled={busy} onClick={close}>取消</button><button className="button primary" disabled={busy || !slots.length}><Check size={17} />{busy ? "正在保存" : "创建周期草稿"}</button></div>
+      <div className="dialog-footer">{error && <p className="dialog-notice inline-error" role="alert">{error}</p>}{question || <><button className="button outline" type="button" disabled={busy} onClick={leave}>取消</button><button className="button primary" disabled={busy || !slots.length}><Check size={17} />{busy ? "正在保存" : "创建周期草稿"}</button></>}</div>
     </form>
   </Dialog>;
 }
@@ -144,7 +165,8 @@ export function CoachingRulesForm({ value, close, save }: { value: CoachingRules
   const [avoid, setAvoid] = useState(value.avoid.join("\n"));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  return <Dialog title="我的编排偏好" onClose={close} className="program-edit-dialog">
+  const { leave, question } = useUnsaved({ busy, close, changed: () => !sameJson({ ...rules, avoid }, { ...value, avoid: value.avoid.join("\n") }) });
+  return <Dialog title="我的编排偏好" onClose={leave} className="program-edit-dialog">
     <form onSubmit={(event) => {
       event.preventDefault(); setBusy(true); setError("");
       void save({ ...rules, avoid: avoid.split(/\n/).map((item) => item.trim()).filter(Boolean) }).catch((reason) => setError(programError(reason))).finally(() => setBusy(false));
@@ -155,9 +177,8 @@ export function CoachingRulesForm({ value, close, save }: { value: CoachingRules
         <label>进阶习惯<textarea rows={3} maxLength={2000} value={rules.progression} onChange={(event) => setRules({ ...rules, progression: event.target.value })} placeholder="写下何时加重、增加次数或安排减量周。" /></label>
         <label>可用器械<textarea rows={3} maxLength={1000} value={rules.equipment} onChange={(event) => setRules({ ...rules, equipment: event.target.value })} placeholder="例如：GoodLife、哑铃、可调凳、绳索。" /></label>
         <label>需要避开的动作（每行一个，最多 50 个）<textarea rows={4} value={avoid} onChange={(event) => setAvoid(event.target.value)} /></label>
-        {error && <p className="inline-error" role="alert">{error}</p>}
       </fieldset>
-      <div className="dialog-footer"><button className="button outline" type="button" disabled={busy} onClick={close}>取消</button><button className="button primary" disabled={busy}><Check size={17} />{busy ? "正在保存" : "保存偏好"}</button></div>
+      <div className="dialog-footer">{error && <p className="dialog-notice inline-error" role="alert">{error}</p>}{question || <><button className="button outline" type="button" disabled={busy} onClick={leave}>取消</button><button className="button primary" disabled={busy}><Check size={17} />{busy ? "正在保存" : "保存偏好"}</button></>}</div>
     </form>
   </Dialog>;
 }

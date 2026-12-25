@@ -49,12 +49,16 @@ export function NutritionTools(props: Props) {
   </Dialog>;
 }
 
-function PlanningForm({ children, busy, enabled, onSubmit, clear, saveLabel = "保存规划", clearLabel = "停用规划" }: {
-  children: ReactNode; busy: boolean; enabled: boolean; onSubmit: () => void; clear?: () => void; saveLabel?: string; clearLabel?: string;
+const wholeCalories = (value: number) => Number.isInteger(value) && value >= 1200 && value <= 20000;
+const caloriesRule = "每日热量要填 1200 到 20000 之间的整数。";
+
+function PlanningForm({ children, busy, enabled, problem, onSubmit, clear, saveLabel = "保存规划", clearLabel = "停用规划" }: {
+  children: ReactNode; busy: boolean; enabled: boolean; /** Why it cannot be saved yet. */ problem?: string; onSubmit: () => void; clear?: () => void; saveLabel?: string; clearLabel?: string;
 }) {
   return <form className="form-fields" onSubmit={(event) => { event.preventDefault(); onSubmit(); }}>
     <fieldset className="form-fields" disabled={busy}>
       {children}
+      {!enabled && problem && <p className="muted" role="status">{problem}</p>}
       <div className="exercise-toolbar">
         {clear && <button className="button outline" type="button" onClick={clear}>{clearLabel}</button>}
         <button className="button primary" type="submit" disabled={!enabled}>{saveLabel}</button>
@@ -180,15 +184,17 @@ function PlanTargets({ tool, date, rows, busy, accept }: Props & { busy: boolean
   const base = savedTarget?.values ?? emptyNutrition;
   const plan: NutritionPlanningItem = storedPlan ?? { kind: "nutrition-plan" };
   const revision = storedPlan?.updated ?? null;
-  const [calories, setCalories] = useState(base.calories ? String(base.calories) : "");
+  const [calories, setCalories] = useState(base.calories ? String(Math.round(base.calories)) : "");
   const [ratios, setRatios] = useState(() => macroRatios(base));
-  const [stages, setStages] = useState(() => plan.cut ?? [{ date, calories: base.calories }]);
+  const [stages, setStages] = useState(() => plan.cut ?? [{ date, calories: Math.round(base.calories) }]);
   const ratioTotal = ratios.protein + ratios.carbs + ratios.fat;
   function updateStage(index: number, update: Partial<typeof stages[number]>) {
     setStages(stages.map((stage, position) => position === index ? { ...stage, ...update } : stage));
   }
 
-  if (tool === "cut") return <PlanningForm busy={busy} enabled={stages.length > 0 && cutStagesSchema.safeParse(stages).success}
+  const cutProblem = stages.some(({ date }) => !date) ? "请选好每个阶段的起始日。" : stages.some((stage) => !wholeCalories(stage.calories)) ? caloriesRule
+    : new Set(stages.map(({ date }) => date)).size < stages.length ? "两个阶段的起始日不能相同。" : undefined;
+  if (tool === "cut") return <PlanningForm busy={busy} enabled={stages.length > 0 && cutStagesSchema.safeParse(stages).success} problem={cutProblem}
     onSubmit={() => accept({ ...plan, cut: stages }, revision)} clear={plan.cut?.length ? () => accept({ ...plan, cut: undefined }, revision) : undefined}>
     <p className="muted">设置各阶段的起始日和每日热量。系统沿用当前的宏量营养比例。</p>
     {stages.map((stage, index) => <div className="nutrition-stage-editor" key={index}>
@@ -201,12 +207,12 @@ function PlanTargets({ tool, date, rows, busy, accept }: Props & { busy: boolean
     </div>)}
     {stages.length < 8 && <button className="button outline" type="button" onClick={() => {
       const last = stages.at(-1);
-      setStages([...stages, { date: offsetDate(last?.date || date, 14), calories: last?.calories || base.calories }]);
+      setStages([...stages, { date: offsetDate(last?.date || date, 14), calories: last?.calories || Math.round(base.calories) }]);
     }}><Plus size={16} /> 添加阶段</button>}
   </PlanningForm>;
 
   const next = splitCalories(Number(calories), ratios, base.water);
-  return <PlanningForm busy={busy} enabled={ratioTotal === 100 && Number(calories) >= 1200 && Number(calories) <= 20000}
+  return <PlanningForm busy={busy} enabled={ratioTotal === 100 && wholeCalories(Number(calories))} problem={wholeCalories(Number(calories)) ? undefined : caloriesRule}
     onSubmit={() => accept({ ...savedTarget, kind: "targets", values: next }, savedTarget?.updated ?? null)}>
     <label>每日热量（千卡）<input type="number" required min={1200} max={20000} value={calories}
       onChange={(event) => setCalories(event.target.value)} /></label>

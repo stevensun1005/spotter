@@ -168,7 +168,9 @@ export function defaultCatalogMove(choice: ExerciseChoice, item?: CatalogEntry, 
   const reps = timed ? 0 : item?.distance ? 1 : prior?.reps || 10;
   return {
     ...moveBlank(), ...(prior ? { sets: prior.sets, restSeconds: prior.restSeconds, unit: prior.unit,
-      block: prior.block, station: prior.station, sourceSlot: prior.sourceSlot,
+      block: prior.block, station: prior.station,
+      // 「A2 坐姿划船」 names its place in the superset. The new name does not, so the place moves to its own field.
+      sourceSlot: prior.sourceSlot ?? parsePlanMove(prior.name).sourceSlot,
       repsMax: !timed && !item?.distance && prior.repsMax && prior.repsMax >= reps ? prior.repsMax : undefined } : {}),
     ...choice, reps, seconds: timed ? prior?.seconds || 30 : 0,
   };

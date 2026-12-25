@@ -23,6 +23,13 @@ function push(entry: Entry) {
 
 const scrollAfterRender = (top = 0) => requestAnimationFrame(() => window.scrollTo({ top }));
 
+/** Back was used for something else than leaving, such as closing a dialog. The entry comes back and the page stays where it was. */
+function stay(entry: Entry, at = scrolled) {
+  window.history.pushState(entry, "");
+  shown = entry;
+  scrollAfterRender(at);
+}
+
 /** Closes the top dialog the way Escape does, so an unsaved form still asks first. */
 function closeTopDialog() {
   const top = [...document.querySelectorAll<HTMLDialogElement>("dialog:modal")].at(-1);
@@ -77,14 +84,15 @@ export function usePageHistory<Page extends AppPage>({ view, setting }: Page, ac
         // A tab opens at its top. The settings list keeps its place.
         if (pressed) scrollAfterRender(next.spotterPage.view === "settings" ? next.spotterScroll : 0);
         if (!left || !detail || next.spotterStep === detail || !details.has(detail)) return;
-        if (closeTopDialog()) { push(left); return; }
+        if (closeTopDialog()) { stay(left); return; }
+        const at = scrolled;
         details.get(detail)?.();
         scrollAfterRender(next.spotterScroll);
         // A detail with unsaved changes asks first and stays open.
-        window.setTimeout(() => { if (details.has(detail)) push(left); });
+        window.setTimeout(() => { if (details.has(detail)) stay(left, at); });
         return;
       }
-      if (closeTopDialog()) { push(left ?? { spotterPage: page.current, spotterFrom: next.spotterPage }); return; }
+      if (closeTopDialog()) { stay(left ?? { spotterPage: page.current, spotterFrom: next.spotterPage }); return; }
       page.current = next.spotterPage;
       showPage(next.spotterPage);
       scrollAfterRender(next.spotterScroll);

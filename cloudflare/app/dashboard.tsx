@@ -117,7 +117,7 @@ const completedPageSize = 30;
 const missedPageSize = 5;
 const orphanDraftSync = "草稿已在其他设备删除，完成后另存为一次打卡";
 const signedOut = "登录已过期";
-const trialSync = "试用训练，登录后才会保存记录";
+const trialSync = "试用训练，不会保存";
 const demoUser = { id: "demo", name: "我" };
 const demoPartner = { id: "demo-partner", name: "搭子" };
 
@@ -212,6 +212,8 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
   const homeNutritionShortcuts = orderedNutritionShortcuts.filter((shortcut) => nutritionPreferences.homeShortcuts.includes(shortcut));
   const [nutritionShortcut, setNutritionShortcut] = useState<NutritionShortcut>();
   const [nutritionStartDate, setNutritionStartDate] = useState<string>();
+  // 营养目标 sends people to 身体数据 for their height or weight. Coming back from there opens the form again.
+  const [goals, setGoals] = useState<"waiting" | "open">();
   const nutritionToggle = useRef<HTMLButtonElement>(null);
   const focusNutritionToggle = useRef(false);
   const [assistantMode, setAssistantMode] = useState<PlanAssistantMode>("coach");
@@ -271,6 +273,7 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
   const activity = useMemo(() => makeWorkoutActivity(workoutActivityKey(viewer?.id ?? "demo")), [viewer?.id]);
   const draftSync = useMemo(() => makeDraftSync(workoutDraftSyncKey(viewer?.id ?? "demo")), [viewer?.id]);
   const [sync, setSync] = useState("正在保存");
+  const [friendInvite, setFriendInvite] = useState<string>();
   // This browser was signed in and never signed out, so the sample data needs an explanation.
   const [lapsed, setLapsed] = useState(false);
   useEffect(() => {
@@ -286,7 +289,12 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
 
   useEffect(() => {
     const openFriendInvite = () => {
-      if (/^#friend-invite=[a-f0-9]{32}$/i.test(window.location.hash)) setView("friends");
+      const code = /^#friend-invite=([a-f0-9]{32})$/i.exec(window.location.hash)?.[1];
+      if (!code) return;
+      setFriendInvite(code.toLowerCase());
+      setView("friends");
+      // Left in the address, the code would open the dialog again on every visit, and each Back would lead to it.
+      window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
     };
     openFriendInvite();
     window.addEventListener("hashchange", openFriendInvite);
@@ -367,6 +375,8 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
     setOverlay((value) => value?.kind === "log" && value.log.owner === record.owner && value.log.id === record.id
       ? { ...value, log: record } : value);
     setToast("打卡已同步到云端");
+    // The protein shake of a workout is in the food diary too.
+    if (record.data.proteinShake) setDiaryRevision((value) => value + 1);
     void refresh();
   }, [viewer?.id, refresh]);
   const { pending: pendingCheckins, enqueue: enqueueCheckin, has: hasQueuedCheckin, retry: retryCheckin, discard: discardQueuedCheckin } =
@@ -627,6 +637,8 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
     if (next === "plans" && view !== "plans") setPlanStatus("pending");
     setWarning("");
     setFriendFocus(undefined);
+    setNutritionShortcut(undefined);
+    setGoals(goals === "waiting" && view === "body" && next === "nutrition" ? "open" : undefined);
     if (next === "stats" && view !== "stats") setStatsTab("overview");
     window.scrollTo({ top: 0 });
   };
@@ -639,9 +651,9 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
     setSettingsPage(page.setting);
   });
   function openNutrition(shortcut?: NutritionShortcut) {
+    go("nutrition");
     setNutritionShortcut(shortcut);
     setNutritionStartDate(undefined);
-    go("nutrition");
   }
   function toggleNutrition(collapsed: boolean) {
     focusNutritionToggle.current = true;
@@ -946,7 +958,7 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
       if (!queued) {
         setState((value) => ({ ...value, entries: [record,
           ...value.entries.filter((entry) => entry.owner !== me.id || entry.id !== id)] }));
-        if (viewer) void refresh();
+        if (viewer) { void refresh(); if (record.data.proteinShake) setDiaryRevision((value) => value + 1); }
       }
       setToast(demo ? "试用训练已完成，没有保存。登录后可以记录" : queued
         ? cloud === signedOut ? "打卡已在本机保存，重新登录后自动同步" : navigator.onLine ? "打卡已在本机保存，正在同步" : "离线打卡已保存，联网后自动同步"
@@ -976,6 +988,7 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
     setState((value) => ({ ...value, entries: value.entries.map((item) => item.id === log.id && item.owner === me.id ? next : item) }));
     setOverlay((value) => value?.kind === "log" && value.log.id === log.id && value.log.owner === me.id ? { ...value, log: next } : value);
     setToast("训练记录已更新");
+    if (log.data.proteinShake || next.data.proteinShake) setDiaryRevision((value) => value + 1);
     void refresh();
   }
 
@@ -1040,7 +1053,7 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
         loadHistory={loadHistory}
         update={(data) => updateSession(overlay.id, overlay.data, data)} lastRecorded={lastRecorded(overlay.id, overlay.data)}
         finish={(endedAt) => void finishSession(overlay.id, overlay.data, endedAt)} error={warning} pending={busy}
-        sync={cloud === signedOut ? "登录已过期，训练先保存在这个浏览器里" : sync} />{exerciseDialog}{toastNotice}</OwnMoves.Provider></AnatomySubject.Provider>;
+        trial={demo} sync={cloud === signedOut ? "登录已过期，训练先保存在这个浏览器里" : sync} />{exerciseDialog}{toastNotice}</OwnMoves.Provider></AnatomySubject.Provider>;
     }
     return <TrainingNotice loading={!draftsReady || cloud === "正在连接" || Boolean(routeDraft)}
       unavailable={!recordsLoaded} signIn={demo ? signInPath("/training/" + trainingNav.id) : undefined} onRetry={() => void refresh()} finished={Boolean(completedWorkout)} onBack={trainingNav.leave}
@@ -1112,7 +1125,7 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
             <PairToday me={me} partner={partner} partnerName={partnerName} partnerHidden={room?.partnerTrainingShared === false}
               myToday={myToday} partnerToday={partnerToday} latestPartner={latestPartner} today={today} partnerLastDay={partnerLastDay}
               signedIn={!demo} loading={buddyStatus === "loading"} unavailable={buddyStatus === "offline"} busy={busy}
-              sentCheer={sentCheer} receivedCheer={receivedCheer} invitation={room?.invitation} onInvitation={() => open({ kind: "invitation" })} onShowLog={(log) => open({ kind: "log", log })}
+              sentCheer={sentCheer} receivedCheer={receivedCheer} invitation={room?.invitation} appointments={room?.appointments} onInvitation={() => open({ kind: "invitation" })} onShowLog={(log) => open({ kind: "log", log })}
               onConnect={() => open({ kind: "pair" })}
               onPartnerHistory={showBuddy}
               onCheer={() => {
@@ -1210,11 +1223,11 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
         </section></PlanSections>}
         {view === "plans" && library.error && <button className="button outline small" onClick={() => void library.load()}>{library.error}</button>}
         {view === "nutrition" && <NutritionView key={viewer?.id ?? "guest"} enabled={Boolean(viewer)} owner={viewer?.id} today={today}
-          records={ownNutritionLogs} initialDate={nutritionStartDate} initialShortcut={nutritionShortcut} revision={diaryRevision} onMealPhoto={openMealPhoto}
+          records={ownNutritionLogs} initialDate={nutritionStartDate} initialShortcut={nutritionShortcut} initialGoals={goals === "open"} revision={diaryRevision} onMealPhoto={openMealPhoto}
           proteinProducts={proteinProducts} onProteinWarehouse={() => { go("settings"); openSetting("proteinWarehouse"); }}
-          onBack={() => go("today")} onBody={() => go("body")}
+          onBack={() => go("today")} onBody={() => { go("body"); setGoals("waiting"); }}
           onDevices={() => { go("settings"); openSetting("watches"); }} />}
-        {view === "body" && <BodyView enabled={Boolean(viewer)} today={today} revision={diaryRevision} onProfileSaved={(sex) => {
+        {view === "body" && <BodyView enabled={Boolean(viewer)} today={today} revision={diaryRevision} onGoals={goals === "waiting" ? () => go("nutrition") : undefined} onProfileSaved={(sex) => {
           setState((current) => ({ ...current, me: { ...current.me, anatomyVariant: sex } }));
           void refresh();
         }} />}
@@ -1279,6 +1292,7 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
         </div>}
         {view === "friends" && <FriendsView key={(viewer?.id ?? "guest") + ":" + (friendFocus?.id ?? "friends")} enabled={Boolean(viewer)} owner={viewer?.id}
           today={today} partnerId={partner?.id} initialFriendId={friendFocus?.id} initialDate={friendFocus?.date} remarks={contactRemarks} onChanged={() => void refresh()} invitationWaiting={Boolean(room?.invitation)}
+          inviteCode={friendInvite} onInviteOpened={viewer ? () => setFriendInvite(undefined) : undefined}
           openOwnLog={(id) => { const log = logs.find((entry) => entry.id === id && entry.owner === viewer?.id); if (log) open({ kind: "log", log }); }} />}
 
         <CoachSheet size={coachSheet} inlineOpen={assistantPage} mode={assistantMode} onModeChange={changeAssistantMode}
@@ -1425,7 +1439,7 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
       buddy={{ id: partner.id, name: partnerName ?? partner.name }} onClose={close} onChanged={() => void refresh()} />}
     {overlay?.kind === "pair" && <Dialog title="搭子空间" onClose={close}>
       <div className="dialog-body form-fields">
-        {viewer && !partner && <p className="muted">双方同意后会连接搭子，可以查看彼此的训练。饮食默认不共享，需要时各自在「设置 → 账号 → 好友分享设置」打开。</p>}
+        {viewer && !partner && <p className="muted">双方同意后会连接搭子，可以查看彼此的训练。饮食默认不共享，需要时各自在「设置 → 权限与隐私 → 好友分享设置」打开。</p>}
         {viewer && !partner && <BuddyFinder key={viewer.id} owner={viewer.id} onConnected={() => { void refresh(); setToast("搭子已连接"); }} onChanged={() => void refresh()} />}
         {demo ? <><p className="muted">登录训练搭子后，你可以创建搭子空间，也可以输入对方的邀请码。</p><a className="button primary" href={signInPath()}><LogIn size={18} /> 登录</a></> :
           partner ? <div className="partner-row"><span className="avatar lilac">{avatar(partner.name)}</span><div><strong>{partnerName}</strong><small>可以查看彼此的打卡和训练详情。</small></div><span className="state-tag checked">已连接</span></div> :

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, Clipboard, Dumbbell, Heart, Link, Lock, Pencil, Search, UserRoundPlus, Utensils } from "lucide-react";
 import { Anatomy } from "@/features/exercises/anatomy";
 import { exerciseMuscles } from "@/features/exercises/guidance";
@@ -151,9 +151,7 @@ function SharingSwitch({ title, description, checked, disabled, change }: {
 function SharingSettings({ friend, busy, save }: {
   friend: Friend; busy: boolean; save: (sharing: Partial<Friend["sharing"]>) => void;
 }) {
-  const [sharing, setSharing] = useState(friend.sharing);
-  const switched = (["training", "nutrition", "nutritionDetails"] as const).filter((key) => sharing[key] !== friend.sharing[key]);
-
+  const { sharing } = friend;
   return <section className="card padded feature-stack friend-sharing">
     <div className="friend-record-heading"><span className="tile lilac"><Lock size={18} aria-hidden="true" /></span><h2>我分享给{friend.name}</h2></div>
     <div className="friend-share-option friend-share-locked">
@@ -166,19 +164,17 @@ function SharingSettings({ friend, busy, save }: {
         <span className="state-tag checked"><Lock size={12} aria-hidden="true" /> 搭子可见</span>
       </div>
       <SharingSwitch title="饮食记录与详情" description="是否记录饮食，以及餐次、食物、克数和营养" checked={sharing.nutrition} disabled={busy}
-        change={(checked) => setSharing({ ...sharing, nutrition: checked, nutritionDetails: checked })} />
+        change={(checked) => save({ nutrition: checked, nutritionDetails: checked })} />
     </> : <>
       <SharingSwitch title="训练详情" description="已完成的动作、组数、重量和次数" checked={sharing.training} disabled={busy}
-        change={(checked) => setSharing({ ...sharing, training: checked })} />
+        change={(checked) => save({ training: checked })} />
       <SharingSwitch title="饮食记录状态" description="当天有没有记录餐食" checked={sharing.nutrition} disabled={busy}
-        change={(checked) => setSharing({ ...sharing, nutrition: checked, nutritionDetails: checked && sharing.nutritionDetails })} />
+        change={(checked) => save(checked ? { nutrition: true } : { nutrition: false, nutritionDetails: false })} />
       <SharingSwitch title="饮食详情" description={sharing.nutrition ? "餐次、食物、克数和营养" : "先开启饮食记录状态"}
         checked={sharing.nutritionDetails} disabled={busy || !sharing.nutrition}
-        change={(checked) => setSharing({ ...sharing, nutritionDetails: checked })} />
+        change={(checked) => save({ nutritionDetails: checked })} />
     </>}
-    {!friend.buddy && <p className="muted">朋友圈开启时，普通好友可按以上范围查看你的记录。</p>}
-    <button className="button primary" type="button" disabled={busy || !switched.length}
-      onClick={() => save(Object.fromEntries(switched.map((key) => [key, sharing[key]])))}>保存分享范围</button>
+    <p className="muted">开关会立即生效。{!friend.buddy && "朋友圈开启时，普通好友可按以上范围查看你的记录。"}</p>
   </section>;
 }
 
@@ -376,7 +372,8 @@ function FriendRequests({ state, busy, respond, safety }: {
     {!state.incoming.length && !state.outgoing.length && <p className="empty-copy">暂无待处理的申请。</p>}
     {state.incoming.length > 0 && <section className="feature-stack">
       <h3>收到的申请</h3>
-      <p className="muted">接受后，双方可按各自的权限查看共享记录。</p>
+      {state.incoming.some((item) => item.kind !== "buddy") && <p className="muted">接受好友申请后，双方可按各自的权限查看共享记录。</p>}
+      {state.incoming.some((item) => item.kind === "buddy") && <p className="muted">接受搭子申请后，你们可以看到彼此的训练记录和动作详情。「关闭朋友圈」对搭子不起作用，「仅显示最近 3 天」仍然有效。饮食默认不共享。每人只能有一位搭子。</p>}
       <ul className="friend-people-list">{state.incoming.map((item) => <li className="friend-person-line with-actions" key={item.id}>
         <span className="avatar lime" aria-hidden="true">{avatar(item.name)}</span><span><strong>{item.name}</strong>{item.kind === "buddy" && <small className="muted"> 搭子申请</small>}</span>
         <div className="friend-dialog-actions">{safety?.(item)}<button className="button outline small" type="button" disabled={busy} onClick={() => respond(item.id, "decline")}>拒绝</button>
@@ -480,13 +477,15 @@ function RemarkEditor({ nickname, remark, save, close, onSaved }: {
   </Dialog>;
 }
 
-export function FriendsView({ enabled, owner, today, initialFriendId, initialDate, sharingOnly = false, onChanged, openOwnLog, remarks, invitationWaiting, partnerId }: {
+export function FriendsView({ enabled, owner, today, initialFriendId, initialDate, sharingOnly = false, onChanged, openOwnLog, remarks, invitationWaiting, partnerId, inviteCode, onInviteOpened }: {
   enabled: boolean; owner?: string; today: string; initialFriendId?: string; initialDate?: string; sharingOnly?: boolean; onChanged?: () => void;
   remarks?: ContactRemarks;
   openOwnLog?: (id: string) => void;
   invitationWaiting?: boolean;
   /** The current training partner, as the dashboard knows it. */
   partnerId?: string;
+  /** From an invite link. The page keeps its own copy from then on. */
+  inviteCode?: string; onInviteOpened?: () => void;
 }) {
   const sharingView = useRef<HTMLDivElement>(null);
   const listUrl = sharingOnly ? endpoint : endpoint + "?" + new URLSearchParams({ today });
@@ -517,15 +516,14 @@ export function FriendsView({ enabled, owner, today, initialFriendId, initialDat
   const social = useFriendResource<SocialState>(socialUrl, loadAttempt);
   const feed = useFriendResource<Feed>(feedUrl, loadAttempt);
 
+  const inviteOpened = useEffectEvent(() => onInviteOpened?.());
   useEffect(() => {
-    if (sharingOnly) return;
-    const inviteLink = /^#friend-invite=([a-f0-9]{32})$/i.exec(window.location.hash);
-    if (inviteLink) {
-      setJoinCode(inviteLink[1].toLowerCase());
-      setInviteOpen(true);
-      setInviteTab("code");
-    }
-  }, [sharingOnly]);
+    if (!inviteCode) return;
+    setJoinCode(inviteCode);
+    setInviteOpen(true);
+    setInviteTab("code");
+    inviteOpened();
+  }, [inviteCode]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -628,9 +626,6 @@ export function FriendsView({ enabled, owner, today, initialFriendId, initialDat
       if (body.action === "join") {
         setJoinCode("");
         setInviteOpen(false);
-        if (/^#friend-invite=[a-f0-9]{32}$/i.test(window.location.hash)) {
-          window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
-        }
       }
       if (body.action === "remove") {
         setRemoveOpen(false);
@@ -639,7 +634,15 @@ export function FriendsView({ enabled, owner, today, initialFriendId, initialDat
       if (body.action === "join" || body.action === "remove" || body.action === "share") onChanged?.();
       setStatus(message);
     } catch (reason) {
-      setError(errorText(reason));
+      // The friend may be gone already, when only the answer was lost.
+      const fresh = body.action === "remove" ? await request<FriendList>(listUrl, { signal: AbortSignal.timeout(12000) }).catch(() => undefined) : undefined;
+      if (fresh) setFriends(fresh);
+      if (body.action === "remove" && fresh && !fresh.friends.some(({ id }) => id === body.id)) {
+        setRemoveOpen(false);
+        back();
+        onChanged?.();
+        setStatus(message);
+      } else setError(errorText(reason));
     } finally {
       setBusy(false);
     }
@@ -721,8 +724,7 @@ export function FriendsView({ enabled, owner, today, initialFriendId, initialDat
   if (sharingOnly) return <div className="feature-stack" ref={sharingView}>
     {friend ? <>
       <button className="text-button friend-back" type="button" onClick={back} disabled={busy}><ArrowLeft size={17} aria-hidden="true" /> 返回好友名单</button>
-      <SharingSettings key={[friend.id, friend.buddy, friend.sharing.training, friend.sharing.nutrition, friend.sharing.nutritionDetails].join(":")}
-        friend={friend} busy={busy}
+      <SharingSettings friend={friend} busy={busy}
         save={(sharing) => void mutate({ action: "share", id: friend.id, sharing }, "分享范围已保存。")} />
       {feedback}
     </> : <>{privacy}{feedback}{friendList}</>}
@@ -755,7 +757,7 @@ export function FriendsView({ enabled, owner, today, initialFriendId, initialDat
       {day?.data?.restricted
         ? <section className="card padded"><p className="friend-private"><Lock size={15} aria-hidden="true" /> 这一天的记录未开放查看。</p></section>
         : day?.data && <FriendDailyRecords data={day.data} />}
-      {remarkOpen && remarks && <RemarkEditor key={friend.id} nickname={friend.name} remark={remark}
+      {remarkOpen && remarks && <RemarkEditor nickname={friend.name} remark={remark}
         save={(next) => remarks.save(friend.id, next)}
         close={() => setRemarkOpen(false)} onSaved={(next) => setStatus(next ? "备注已保存。" : "备注已移除。")} />}
       {!removeOpen && feedback}

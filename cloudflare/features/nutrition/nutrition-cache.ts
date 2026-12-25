@@ -8,7 +8,7 @@ const clearEvent = "spotter:nutrition-cache-cleared";
 const cacheKey = (owner: string) => `spotter:nutrition-cache:${owner}`;
 type CacheDay = { date: string; rows: LibraryRow[] };
 
-const cacheable = (row: LibraryRow) => row.kind === "targets" || row.kind === "nutrition-plan" ||
+const cacheable = (row: LibraryRow) => row.kind === "targets" || row.kind === "nutrition-plan" || row.kind === "nutrition-energy" ||
   (row.kind === "nutrition" && (row.entry.type === "meal" || row.entry.type === "water"));
 
 function readCache(owner: string): CacheDay[] {

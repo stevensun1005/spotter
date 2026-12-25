@@ -51,6 +51,7 @@ function PersonalExerciseDemo({ name }: { name: string }) {
 export function ExerciseDetail({ close, ...props }: ExerciseDetailProps) {
   const { choice, profiles } = props;
   const [variantId, setVariantId] = useState<string>();
+  const [busy, setBusy] = useState(false);
   const { data } = useCatalogue();
   const families = useMemo(() => data && catalogFamilies(data.rows), [data]);
   const personalBase = profiles.find((profile) => customNameKey(profile.name) === customNameKey(choice.name))?.versionOf;
@@ -62,10 +63,10 @@ export function ExerciseDetail({ close, ...props }: ExerciseDetailProps) {
     : choice;
   const selected = family && item ? variantDetails(item, family) : undefined;
 
-  return <Dialog title={family?.title ?? choice.name} className="exercise-dialog" onClose={close}>
+  return <Dialog title={family?.title ?? choice.name} className="exercise-dialog" onClose={() => { if (!busy) close(); }}>
     {family && item && selected && <div className="exercise-variant-picker">
       <label><span>选择变式</span>
-        <select value={item.id} onChange={(event) => setVariantId(event.currentTarget.value)}>
+        <select value={item.id} disabled={busy} onChange={(event) => setVariantId(event.currentTarget.value)}>
           <FamilyVariantOptions variants={family.variants} family={family} />
         </select>
       </label>
@@ -74,12 +75,12 @@ export function ExerciseDetail({ close, ...props }: ExerciseDetailProps) {
         {selected.tip}
       </p>
     </div>}
-    <ExerciseVariantContent key={current.catalogueId ?? current.name} {...props} choice={current} item={item} data={data} />
+    <ExerciseVariantContent key={current.catalogueId ?? current.name} {...props} choice={current} item={item} data={data} busy={busy} setBusy={setBusy} />
   </Dialog>;
 }
 
-function ExerciseVariantContent({ choice, select, profiles, names, logs, owner, save, addToPlan, item, data, maxFormula, sex, canSeePersonalDemo, ready }: Omit<ExerciseDetailProps, "close"> & {
-  item: CatalogEntry | undefined; data: ReturnType<typeof useCatalogue>["data"];
+function ExerciseVariantContent({ choice, select, profiles, names, logs, owner, save, addToPlan, item, data, maxFormula, sex, canSeePersonalDemo, ready, busy, setBusy }: Omit<ExerciseDetailProps, "close"> & {
+  busy: boolean; setBusy: (value: boolean) => void; item: CatalogEntry | undefined; data: ReturnType<typeof useCatalogue>["data"];
 }) {
   const { name, catalogueId } = choice;
   const profile = profiles.find((item) => customNameKey(item.name) === customNameKey(name)) ?? blankProfile(name);
@@ -113,7 +114,6 @@ function ExerciseVariantContent({ choice, select, profiles, names, logs, owner, 
   const [url, setUrl] = useState("");
   const [version, setVersion] = useState("");
   const [addingVideo, setAddingVideo] = useState(false);
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const history = tab === "guide" || tab === "versions" ? [] : exerciseHistory(name, logs, owner, catalogueId, maxFormula,
     exact ? [exact.name, exact.en] : []);

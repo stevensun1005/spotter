@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { offsetDate } from "@/shared/dates";
-import { planSchema, type Plan } from "@/features/plans/model";
+import { recordsAssistance } from "@/features/exercises/move-name";
+import { planSchema, type Move, type Plan } from "@/features/plans/model";
+import { isDeload } from "@/features/training/load-progression";
 import { programSchema, type Program, type ProgramPhase } from "./model";
 
 export type ProgramProgression = { weightPerWeek: number; repsPerWeek: number; deloadWeeks: number[]; deloadPercent: number };
@@ -20,6 +22,15 @@ function snapshot(plan: Plan, programId: string, sessionId: string, phaseId: str
   return planSchema.parse({ ...source, date, week, day, shared: false, programId, programSessionId: sessionId, phaseId });
 }
 
+/** Zero is the unknown load, and the number of an assisted move is the help, so more of it would make the move easier. Neither progresses. */
+export const progressesWeight = (move: Move) => move.weight > 0 && !recordsAssistance(move);
+
+function progressedLoad(move: Move, weight: number, factor: number, progresses: boolean): Partial<Move> {
+  if (!progressesWeight(move) || !progresses && factor === 1) return {};
+  const next = Math.max(0, Math.round(weight * factor * 100) / 100);
+  return { weight: next, fixedLoad: true, ...(next !== move.weight ? { loadPercent: undefined } : {}) };
+}
+
 export function buildProgram(input: BuildProgramInput): Program {
   const id = input.id ?? crypto.randomUUID();
   const progression = progressionSchema.parse(input.progression ?? {});
@@ -37,13 +48,12 @@ export function buildProgram(input: BuildProgramInput): Program {
       const factor = progression.deloadWeeks.includes(week) ? progression.deloadPercent / 100 : 1;
       const changed: Plan = { ...plan, exercises: plan.exercises.map((move) => ({
         ...move,
-        // Zero is the existing unknown-load value. No progression may invent a load for it.
-        weight: move.weight === 0 ? 0 : Math.max(0, Math.round((move.weight + progression.weightPerWeek * (week - 1)) * factor * 100) / 100),
         reps: move.seconds > 0 ? move.reps : Math.max(0, move.reps + progression.repsPerWeek * (week - 1)),
         ...(move.repsMax === undefined || move.seconds > 0 ? {} : { repsMax: Math.max(1, move.repsMax + progression.repsPerWeek * (week - 1)) }),
-        ...((progression.weightPerWeek !== 0 && week > 1) || factor !== 1 ? { loadPercent: undefined } : {}),
-        ...(move.weight > 0 && (progression.weightPerWeek !== 0 || factor !== 1) ? { fixedLoad: true as const } : {}),
+        ...progressedLoad(move, move.weight + progression.weightPerWeek * (week - 1), factor, progression.weightPerWeek !== 0),
       })) };
+      // The title is how a light week is recognised later, so the next workout does not start from its weights.
+      if (progression.deloadWeeks.includes(week) && !isDeload(changed.title)) changed.title = changed.title.slice(0, 95) + "（减量）";
       return { id: sessionId, week, day, phaseId, plan: snapshot(changed, id, sessionId, phaseId, date, week, day) };
     });
   });

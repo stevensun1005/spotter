@@ -109,16 +109,17 @@ function previewItems(program: ProgramRecord, current: ProgramState): ProgramPre
   const links = new Map(current.links.map((link) => [link.session_id, link.payload]));
   const sameDay = new Map(current.others.map(({ date, title }) => [date, title]));
   const active = new Set(current.entries.filter(({ kind }) => kind === "draft" || kind === "log").map(({ payload }) => JSON.parse(payload).planId));
-  return [...program.sessions].sort((a, b) => a.week - b.week || a.day - b.day).map((session) => {
+  const items = [...program.sessions].sort((a, b) => a.week - b.week || a.day - b.day).map((session): ProgramPreviewItem => {
     const existing = entries.get(session.id);
     const parsed = existing?.kind === "plan" ? planSchema.safeParse(JSON.parse(existing.payload)) : undefined;
     const plan = parsed?.success ? parsed.data : undefined;
-    const canonical = plan ? JSON.stringify(plan) : null;
+    // Sharing one session with the training partner does not change the training.
+    const canonical = plan ? JSON.stringify({ ...plan, shared: false }) : null;
     const link = links.get(session.id);
     const written = link === undefined ? undefined : JSON.parse(link) as Plan;
     // 移动或顺延 changes only the date. Such a plan still follows its cycle and keeps the day that the person chose,
     // until the cycle itself moves to other days.
-    const moved = Boolean(plan && written && plan.date !== written.date && JSON.stringify({ ...written, date: plan.date }) === canonical);
+    const moved = Boolean(plan && written && plan.date !== written.date && JSON.stringify({ ...written, shared: false, date: plan.date }) === canonical);
     const date = moved && plan && written?.date === session.plan.date ? plan.date : session.plan.date;
     let status: ProgramStatus;
     let reason: string;
@@ -126,8 +127,8 @@ function previewItems(program: ProgramRecord, current: ProgramState): ProgramPre
       status = "protected"; reason = "已有进行中或已完成训练，保持原记录。";
     } else if (existing && existing.kind !== "plan") {
       status = "deleted"; reason = "此编号已删除或用于其他记录，不自动恢复。";
-    } else if (blocked(current.schedule, date)) {
-      status = "blocked"; reason = "该日期已设为不安排训练。";
+    } else if (blocked(current.schedule, date) && plan?.date !== date) {
+      status = "blocked"; reason = "该日期已设为不安排训练。" + (plan ? "日历上仍是 " + plan.date + " 的原计划，请单独移动。" : "");
     } else if (!existing) {
       const title = sameDay.get(date);
       status = "new"; reason = "将新增到日历。" + (title === undefined ? "" : "当天已有「" + title + "」。");
@@ -140,6 +141,16 @@ function previewItems(program: ProgramRecord, current: ProgramState): ProgramPre
     }
     return { id: session.id, title: session.plan.title, date, week: session.week, day: session.day, status, reason };
   });
+  // Weeks that were put off can lie on the days of the weeks added after them.
+  const finished = new Set(current.entries.flatMap(({ kind, payload }) => kind === "log" ? [JSON.parse(payload).planId as string] : []));
+  const own = new Map(items.flatMap((item) => {
+    const entry = entries.get(item.id);
+    if (entry?.kind !== "plan" || finished.has(item.id)) return [];
+    const kept = JSON.parse(entry.payload) as Plan;
+    return [item.status === "unchanged" || item.status === "update" ? [item.date, item.title] as const : [kept.date, kept.title] as const];
+  }));
+  return items.map((item) => item.status === "new" && own.has(item.date) && !sameDay.has(item.date)
+    ? { ...item, reason: item.reason + "当天已有「" + own.get(item.date) + "」。" } : item);
 }
 function entrySnapshot(current: ProgramState) {
   return current.entries.map(({ id, kind, updated, payload }) => ({ id, kind, updated, payload: kind === "plan" ? payload : null }));
@@ -199,10 +210,11 @@ async function commitProgramState(owner: string, id: string, revision: string, p
   if (preview.token !== previewToken) throw changed();
   await verifyReviewed?.(program);
   const allowed = new Map(preview.items.filter(({ status }) => status === "new" || status === "update").map(({ id, date }) => [id, date]));
+  const shared = new Set(current.entries.filter(({ kind, payload }) => kind === "plan" && JSON.parse(payload).shared === true).map(({ id }) => id));
   const items = program.sessions.filter(({ id }) => allowed.has(id)).map((session) => {
     const plan = desiredPlan(program, session);
     // The link keeps the day of the cycle, so a moved plan is still recognised as moved.
-    return { id: session.id, payload: JSON.stringify({ ...plan, date: allowed.get(session.id) }), link: JSON.stringify(plan) };
+    return { id: session.id, payload: JSON.stringify({ ...plan, date: allowed.get(session.id), shared: shared.has(session.id) }), link: JSON.stringify(plan) };
   });
   const now = new Date().toISOString();
   const nonce = crypto.randomUUID();

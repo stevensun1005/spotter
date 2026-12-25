@@ -13,6 +13,8 @@ export type Pair = {
   partnerTrainingShared?: boolean;
   /** The next training invitation from the partner that still needs an answer. */
   invitation?: { id: string; startsAt: number };
+  /** Dates that are still ahead: agreed, invited by the person, declined or cancelled. Soonest first. */
+  appointments?: { id: string; startsAt: number; status: "pending" | "accepted" | "declined" | "cancelled" }[];
 };
 type EntryBase = { id: string; owner: string; updated: string };
 export type PlanEntry = EntryBase & { kind: "plan"; data: Plan };

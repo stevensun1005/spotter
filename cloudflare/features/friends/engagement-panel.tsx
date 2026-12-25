@@ -5,6 +5,7 @@ import { CalendarPlus, ChevronRight, Heart } from "lucide-react";
 import { errorText } from "@/shared/client";
 import { Dialog } from "@/shared/ui";
 import type { WorkoutAppointment } from "./appointments";
+import { rememberCalledOff } from "./seen-appointments";
 
 const endpoint = "/api/friends/engagement";
 const status = { pending: "待确认", accepted: "已约好", declined: "已婉拒", cancelled: "已取消" };
@@ -69,6 +70,10 @@ export function EngagementDialog({ kind, title, owner, buddy, onClose, openOwnLo
     );
     return () => controller.abort();
   }, [owner, attempt]);
+
+  useEffect(() => {
+    if (kind === "appointments" && data) rememberCalledOff(owner, data.appointments);
+  }, [kind, owner, data]);
 
   async function mutate(body: object, message: string) {
     if (busy) return false;
@@ -155,7 +160,7 @@ export function EngagementDialog({ kind, title, owner, buddy, onClose, openOwnLo
                 {workout.title}<ChevronRight size={14} aria-hidden="true" />
               </button>
             : <span key={workout.id}>{workout.title}</span>)}
-        </article>) : <p className="empty-copy">这段时间还没有收到加油。</p>}
+        </article>) : <p className="empty-copy">还没有好友给你的打卡加油。搭子在首页给你的加油不列在这里。</p>}
       </>}
     </div>
   </Dialog>;

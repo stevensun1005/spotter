@@ -4,6 +4,8 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ComponentProps,
 import { Check, CirclePlay, ExternalLink, X } from "lucide-react";
 
 export const displayNumber = (value: number) => new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 1 }).format(value);
+/** Body weight is entered with two decimals. */
+export const kilograms = (value: number) => new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 2 }).format(value);
 
 export const avatar = (name: string) => Array.from(name.trim())[0]?.toUpperCase() || "我";
 

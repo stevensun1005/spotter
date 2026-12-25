@@ -115,6 +115,42 @@ test("an unanswered training invitation reaches the partner's home page and leav
   assert.equal((await load("sam")).room.invitation, undefined);
 });
 
+test("both sides see on the home page what became of a training date", async (t) => {
+  const db = database(t);
+  db.pair("alex", "sam");
+  const change = async (owner, body) => {
+    signIn(owner);
+    assert.equal((await engage(request("/api/friends/engagement", { expectedOwner: owner, ...body }))).status, 200);
+  };
+  const shown = async (owner, tag) => {
+    const { status, tag: next, room } = await load(owner, tag);
+    return { status, tag: next, appointments: room?.appointments?.map(({ id, status }) => [id, status]) };
+  };
+  const [first, second] = [randomUUID(), randomUUID()];
+  const startsAt = Date.now() + 86_400_000;
+  await change("alex", { action: "propose", id: first, partner: "sam", startsAt, note: "" });
+  assert.deepEqual((await shown("alex")).appointments, [[first, "pending"]]);
+  assert.equal((await shown("sam")).appointments, undefined, "an invitation to answer is room.invitation");
+
+  await change("sam", { action: "accept", id: first });
+  const agreed = await shown("sam");
+  assert.deepEqual([agreed.appointments, (await shown("alex")).appointments], [[[first, "accepted"]], [[first, "accepted"]]]);
+  assert.equal((await shown("sam", agreed.tag)).status, 304);
+
+  // The other person has to notice without opening anything.
+  await change("alex", { action: "cancel", id: first });
+  const cancelled = await shown("sam", agreed.tag);
+  assert.deepEqual([cancelled.status, cancelled.appointments], [200, [[first, "cancelled"]]]);
+
+  await change("sam", { action: "propose", id: second, partner: "alex", startsAt: startsAt + 3_600_000, note: "" });
+  assert.deepEqual((await shown("sam")).appointments, [[first, "cancelled"], [second, "pending"]], "a later date does not hide the cancelled one");
+  await change("alex", { action: "decline", id: second });
+  assert.deepEqual((await shown("sam")).appointments, [[first, "cancelled"], [second, "declined"]]);
+  assert.deepEqual((await shown("alex")).appointments, [[first, "cancelled"]], "the person who declined knows already");
+  db.sqlite.prepare("UPDATE buddy_workout_appointments SET status = 'accepted', starts_at = ?").run(Date.now() - 1);
+  assert.equal((await shown("sam")).appointments, undefined);
+});
+
 test("a plan from a coach shows on the learner's home page until it is answered", async (t) => {
   const db = database(t);
   const state = async (owner, tag) => {

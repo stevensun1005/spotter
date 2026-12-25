@@ -29,6 +29,13 @@ const currentPair = "EXISTS (SELECT 1 FROM members a INNER JOIN members b ON a.r
 export const waitingInvitation = "FROM buddy_workout_appointments WHERE recipient = ? AND room = ? AND status = 'pending' " +
   "AND starts_at > ? ORDER BY starts_at, id LIMIT 1";
 
+/**
+ * What became of the dates they arranged: agreed ones, the owner's own invitations and those that were called off.
+ * An invitation the owner has to answer is not among them. Binds: room, owner, owner, now, owner.
+ */
+export const upcomingAppointments = "FROM buddy_workout_appointments WHERE room = ? AND (sender = ? OR recipient = ?) AND starts_at > ? " +
+  "AND (status IN ('accepted', 'cancelled') OR sender = ?) ORDER BY starts_at, id LIMIT 20";
+
 export async function workoutAppointments(db: D1Database, owner: string, now = Date.now()) {
   const { results } = await db.prepare(
     "SELECT s.id, s.sender, s.recipient, s.starts_at AS startsAt, s.note, s.status FROM buddy_workout_appointments s " +

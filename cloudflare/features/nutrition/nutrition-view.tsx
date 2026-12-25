@@ -5,7 +5,7 @@ import {
   Apple, ArrowLeft, BarChart3, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CupSoda, Flame,
   Mic, Pencil, Plus, Scale, Settings2, Share2, Trash2, Utensils, WandSparkles,
 } from "lucide-react";
-import { Dialog, displayNumber } from "@/shared/ui";
+import { Dialog, displayNumber, kilograms } from "@/shared/ui";
 import { errorText } from "@/shared/client";
 import { dateSchema, offsetDate, shortDate } from "@/shared/dates";
 import { useLibrary } from "@/features/library/use-library";
@@ -64,9 +64,11 @@ function MeasureEditor({ shortcut, day, save, close }: {
   </Dialog>;
 }
 
-export function NutritionView({ enabled, today, owner = "", records = [], initialDate = today, initialShortcut, revision = 0, onBack, onBody, onDevices, onSaved, onMealPhoto,
+export function NutritionView({ enabled, today, owner = "", records = [], initialDate = today, initialShortcut, initialGoals = false, revision = 0, onBack, onBody, onDevices, onSaved, onMealPhoto,
   proteinProducts = [], onProteinWarehouse }: {
   enabled: boolean; today: string; owner?: string; records?: TrainingEntry[]; initialDate?: string; initialShortcut?: NutritionShortcut;
+  /** Opens 营养目标 at once, after its form sent the person to 身体数据. */
+  initialGoals?: boolean;
   /** Changes when the day may have been edited elsewhere, for example after coming back to this tab. */
   revision?: number;
   onBack: () => void; onBody: () => void; onDevices?: () => void; onSaved?: () => void;
@@ -74,7 +76,8 @@ export function NutritionView({ enabled, today, owner = "", records = [], initia
   proteinProducts?: readonly ProteinProduct[]; onProteinWarehouse?: () => void;
 }) {
   const [date, setDate] = useState(initialDate);
-  const [sheet, setSheet] = useState<Sheet | undefined>(() => initialShortcut ? { kind: "record", shortcut: initialShortcut, id: crypto.randomUUID() } : undefined);
+  const [sheet, setSheet] = useState<Sheet | undefined>(() => initialGoals ? { kind: "settings", page: "goals" }
+    : initialShortcut ? { kind: "record", shortcut: initialShortcut, id: crypto.randomUUID() } : undefined);
   const [toolsExpanded, setToolsExpanded] = useState(true);
   // What the date field shows while it is open. A date that is still being typed is not a day yet.
   const [chosenDate, setChosenDate] = useState<string>();
@@ -172,7 +175,7 @@ export function NutritionView({ enabled, today, owner = "", records = [], initia
       entry.grams === undefined ? "" : displayNumber(entry.grams) + " g",
       displayNumber(entry.calories) + " 千卡", "蛋白质 " + displayNumber(entry.protein) + " g",
       "碳水 " + displayNumber(entry.carbs) + " g", "脂肪 " + displayNumber(entry.fat) + " g",
-    ].filter(Boolean).join(" · ") : entry.type === "water" ? displayNumber(entry.ml) + " ml" : displayNumber(entry.kg) + " kg";
+    ].filter(Boolean).join(" · ") : entry.type === "water" ? displayNumber(entry.ml) + " ml" : kilograms(entry.kg) + " kg";
     return <div className="list-line nutrition-row" key={id}>
       <span className="tile mint"><Icon size={18} aria-hidden="true" /></span>
       <div><strong>{name}</strong><small>{detail}</small>{sourceWorkoutId && <small>训练打卡同步</small>}</div>
@@ -268,7 +271,8 @@ export function NutritionView({ enabled, today, owner = "", records = [], initia
       preferAll={preferences.foodSearch === "all"} personal={personal} recent={store.recentMeals} savedPortions={portions}
       close={close} onSaveFood={keep} onSavePortions={keep} onRemoveFood={(id) => store.remove("food", id)} onLog={async (entry) => {
         await persist({ kind: "nutrition", date, id: sheet.id, entry, proteinProductId: sheet.proteinProductId }, sheet.revision); close();
-      }} /> : <MeasureEditor key={sheet.id} shortcut={sheet.shortcut} day={(sheet.date ?? date) === today ? undefined : sheet.date ?? date} close={close} save={async (value) => {
+      }} /> : <MeasureEditor key={sheet.id} shortcut={sheet.shortcut} day={(sheet.date ?? date) === today ? undefined : sheet.date ?? date}
+      close={sheet.date ? () => openSettings("goals") : close} save={async (value) => {
         await persist({ kind: "nutrition", date: sheet.date ?? date, id: sheet.id, entry: sheet.shortcut === "饮水" ? { type: "water", ml: value } : { type: "weight", kg: value } });
         if (sheet.date) openSettings("goals"); else close();
       }} />)}

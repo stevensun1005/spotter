@@ -1,5 +1,5 @@
 import type { Membership } from "@/features/pair/server";
-import { waitingInvitation } from "@/features/friends/appointments";
+import { upcomingAppointments, waitingInvitation } from "@/features/friends/appointments";
 import { friendDateLimited } from "@/features/friends/server";
 
 // Raise this when the same stored data starts to produce a different response.
@@ -15,7 +15,7 @@ export type StateRevision = { shared: string; own: string };
 /**
  * Identifies everything GET /api/workout depends on without reading the training records.
  * `own` is the caller's newest write, `shared` covers the rest: the pair, the partner's visible records, templates,
- * body profiles, an unanswered training invitation, plans from a coach that wait for an answer, the date and the requested scope. Every write to `entries` stamps `updated` and deletions leave a row.
+ * body profiles, the next training invitation, the arranged dates, plans from a coach that wait for an answer, the date and the requested scope. Every write to `entries` stamps `updated` and deletions leave a row.
  */
 export async function stateRevision(db: D1Database, me: { id: string; name: string }, member: Membership | null,
   today: string, scope: string): Promise<StateRevision> {
@@ -26,9 +26,11 @@ export async function stateRevision(db: D1Database, me: { id: string; name: stri
     "(SELECT updated FROM entries WHERE owner = ? AND kind NOT IN ('draft', 'deleted-draft') ORDER BY updated DESC LIMIT 1) AS partner, " +
     "(SELECT COUNT(*) || ' ' || MAX(updated) FROM personal_library WHERE owner = ? AND kind = 'template') AS templates, " +
     "(SELECT GROUP_CONCAT(owner || ' ' || updated) FROM personal_library WHERE kind = 'body-profile' AND owner IN (?, ?)) AS profiles, " +
-    "(SELECT id " + waitingInvitation + ") AS invitation, (" + waitingCoachPlans + ") AS coachPlans, " +
+    "(SELECT id " + waitingInvitation + ") AS invitation, " +
+    "(SELECT group_concat(id || ' ' || status || ' ' || starts_at) FROM (SELECT id, status, starts_at " + upcomingAppointments + ")) AS appointments, (" + waitingCoachPlans + ") AS coachPlans, " +
     friendDateLimited("?") + " AS recentOnly"
-  ).bind(me.id, partner, me.id, me.id, partner, me.id, member?.connectionId ?? "", Date.now(), me.id, me.id, partner)
+  ).bind(me.id, partner, me.id, me.id, partner, me.id, member?.connectionId ?? "", Date.now(),
+    member?.connectionId ?? "", me.id, me.id, Date.now(), me.id, me.id, me.id, partner)
     .first<{ own: string | null } & Record<string, unknown>>();
   const { own, ...rest } = row ?? { own: null };
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(

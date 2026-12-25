@@ -3,12 +3,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CalendarDays, CalendarPlus, Check, ChevronLeft, ClipboardList, Copy, Download, Dumbbell, Pencil, Plus, RefreshCw, Settings2, SlidersHorizontal, Trash2, Upload } from "lucide-react";
 import { ClientError } from "@/shared/client";
+import { sameJson } from "@/shared/same-json";
 import { DateInput, Dialog } from "@/shared/ui";
+import { useUnsaved } from "@/shared/unsaved";
 import { offsetDate, shortDate } from "@/shared/dates";
 import { cleanPlan, type Plan } from "@/features/plans/model";
+import { planProblem } from "@/features/plans/plan-problem";
 import { useBackStep } from "@/features/navigation/page-history";
 import { PlanFields } from "@/features/plans/plan-fields";
-import { copyProgram, copyProgramWeek, moveProgram } from "./builder";
+import { copyProgram, copyProgramWeek, moveProgram, progressesWeight } from "./builder";
 import { programSchema, type CoachingRules, type Program, type ProgramPreview, type ProgramRecord } from "./model";
 import { CoachingRulesForm, CreateProgram, programError, type ProgramTemplate } from "./program-form";
 import { ProgramPreviewDialog } from "./program-preview";
@@ -242,11 +245,13 @@ export function ProgramView({ enabled, active = true, today, templates, saved }:
 
 function SessionEditor({ value, close, save }: { value: Plan; close: () => void; save: (plan: Plan) => void }) {
   const [plan, setPlan] = useState(() => ({ ...structuredClone(value), templateId: undefined, shared: false }));
+  const [opened] = useState(plan);
   const [error, setError] = useState("");
-  return <Dialog title={value.date + " · 编辑训练"} onClose={close} className="program-edit-dialog">
-    <form onSubmit={(event) => { event.preventDefault(); const checked = cleanPlan({ ...plan, date: value.date, shared: false }); if (!checked.success) { setError("请填写有效训练名称、动作或视频，并核对数值。"); return; } save(checked.data); }}>
-      <div className="dialog-body"><p className="program-notice" style={{ marginBottom: 14 }}>这里只修改周期草稿。日期由所在周次和训练日确定，保存并确认排期后才更新日历。</p><PlanFields template fixWeights value={plan} change={(next) => setPlan({ ...next, templateId: undefined, shared: false })} />{error && <p className="inline-error" role="alert">{error}</p>}</div>
-      <div className="dialog-footer"><button className="button outline" type="button" onClick={close}>取消</button><button className="button primary"><Check size={17} />完成编辑</button></div>
+  const { leave, question } = useUnsaved({ close, changed: () => !sameJson(plan, opened) });
+  return <Dialog title={value.date + " · 编辑训练"} onClose={leave} className="program-edit-dialog">
+    <form onSubmit={(event) => { event.preventDefault(); const checked = cleanPlan({ ...plan, date: value.date, shared: false }); if (!checked.success) { setError(planProblem(plan, checked.error.issues)); return; } save(checked.data); }}>
+      <div className="dialog-body"><p className="program-notice" style={{ marginBottom: 14 }}>这里只修改周期草稿。日期由所在周次和训练日确定，保存并确认排期后才更新日历。</p><PlanFields template fixWeights value={plan} change={(next) => setPlan({ ...next, templateId: undefined, shared: false })} /></div>
+      <div className="dialog-footer">{error && <p className="dialog-notice inline-error" role="alert">{error}</p>}{question || <><button className="button outline" type="button" onClick={leave}>取消</button><button className="button primary"><Check size={17} />完成编辑</button></>}</div>
     </form>
   </Dialog>;
 }
@@ -295,10 +300,10 @@ function AdjustProgramForm({ program, week, close, apply }: { program: Program; 
         const weightValue = Number(weight);
         const repsValue = Number(reps);
         if (!weight.trim() || !reps.trim() || !Number.isFinite(weightValue) || !Number.isInteger(repsValue)) throw new Error("请填写有效数值。");
-        const reweighted = weightValue !== (mode === "delta" ? 0 : 100);
         const changed = { ...program, sessions: program.sessions.map((item) => item.week < from || item.week > to ? item : {
           ...item, plan: { ...item.plan, exercises: item.plan.exercises.map((move) => {
-            const nextWeight = move.weight > 0 ? Math.round((mode === "delta" ? move.weight + weightValue : move.weight * weightValue / 100) * 100) / 100 : 0;
+            const reweighted = weightValue !== (mode === "delta" ? 0 : 100) && progressesWeight(move);
+            const nextWeight = reweighted ? Math.round((mode === "delta" ? move.weight + weightValue : move.weight * weightValue / 100) * 100) / 100 : move.weight;
             const nextReps = move.seconds > 0 ? move.reps : move.reps > 0 ? move.reps + repsValue : 0;
             const nextMax = move.seconds > 0 ? move.repsMax : move.repsMax === undefined || nextReps === 0 ? undefined : move.repsMax + repsValue;
             if (nextWeight < 0 || nextWeight > 2000 || nextReps < 0 || nextReps > 999 || nextMax !== undefined && (nextMax < nextReps || nextMax > 999)) throw new Error("调整后部分动作超出有效范围，请缩小改动数值。");
@@ -310,7 +315,7 @@ function AdjustProgramForm({ program, week, close, apply }: { program: Program; 
         apply(changed);
       } catch (reason) { setError(programError(reason)); }
     }}>
-      <div className="dialog-body form-fields"><p className="muted">只调整选定周次的周期草稿。未知重量保持 0；计时动作不增加次数。</p>
+      <div className="dialog-body form-fields"><p className="muted">只调整选定周次的周期草稿。没填重量的动作和辅助动作的助力不变；计时动作不增加次数。</p>
         <div className="field-grid"><label>开始周<input type="number" min={1} max={program.weeks} value={from || ""} onChange={(event) => setFrom(Number(event.target.value))} /></label><label>结束周<input type="number" min={from || 1} max={program.weeks} value={to || ""} onChange={(event) => setTo(Number(event.target.value))} /></label></div>
         <label>重量调整方式<select value={mode} onChange={(event) => { const next = event.target.value as "delta" | "percent"; setMode(next); setWeight(next === "percent" ? "80" : "0"); }}><option value="delta">增加或减少固定重量</option><option value="percent">保留原重量的比例</option></select></label>
         <div className="field-grid"><label>{mode === "delta" ? "重量变化（动作原单位）" : "保留比例（%）"}<input required type="number" step="any" min={mode === "percent" ? 0 : -2000} max={mode === "percent" ? 200 : 2000} value={weight} onChange={(event) => setWeight(event.target.value)} /></label>
@@ -328,6 +333,7 @@ function ImportProgramForm({ close, save }: { close: () => void; save: (program:
   const [checked, setChecked] = useState<Program | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const { leave, question } = useUnsaved({ changed: () => Boolean(text.trim()), busy, close, text: "周期还没有保存，关闭会放弃粘贴的内容。" });
   function check() {
     setError(""); setChecked(null);
     try {
@@ -339,7 +345,7 @@ function ImportProgramForm({ close, save }: { close: () => void; save: (program:
       setChecked(copyProgram(program));
     } catch (reason) { setError(reason instanceof SyntaxError ? "无法读取 JSON，请检查内容是否完整。" : programError(reason)); }
   }
-  return <Dialog title="导入周期草稿" onClose={close} className="program-edit-dialog">
+  return <Dialog title="导入周期草稿" onClose={leave} className="program-edit-dialog">
     <div className="dialog-body feature-stack">
       <p className="muted">导入已导出的周期，或粘贴你的 AI Agent 生成的周期 JSON。会保存为新的私人草稿，核对排期后才写入日历。</p>
       <label className="form-fields">选择 JSON 文件<input type="file" accept=".json,application/json" onChange={(event) => {
@@ -353,10 +359,10 @@ function ImportProgramForm({ close, save }: { close: () => void; save: (program:
       {checked && <div className="program-notice"><strong>{checked.title}</strong><p>{checked.startDate} 开始 · {checked.weeks} 周 · {checked.sessions.length} 节训练。文件中的编排偏好保留在原文件，不覆盖你当前的偏好。</p></div>}
       {error && <p className="inline-error" role="alert">{error}</p>}
     </div>
-    <div className="dialog-footer"><button className="button outline" type="button" disabled={busy} onClick={close}>取消</button><button className="button primary" type="button" disabled={!checked || busy} onClick={() => {
+    <div className="dialog-footer">{question || <><button className="button outline" type="button" disabled={busy} onClick={leave}>取消</button><button className="button primary" type="button" disabled={!checked || busy} onClick={() => {
       if (!checked) return;
       setBusy(true); setError("");
       void save(checked).catch((reason) => setError(programError(reason))).finally(() => setBusy(false));
-    }}><Upload size={16} />{busy ? "正在保存" : "保存为新周期草稿"}</button></div>
+    }}><Upload size={16} />{busy ? "正在保存" : "保存为新周期草稿"}</button></>}</div>
   </Dialog>;
 }
