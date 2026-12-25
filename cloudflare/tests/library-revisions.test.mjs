@@ -138,3 +138,38 @@ test("the cut stage in effect is the latest one that has started", () => {
   assert.equal(cutStageForDate(rows, day).calories, 1700);
   assert.equal(cutStageForDate(rows, "2026-11-30"), undefined);
 });
+
+test("an open exercise page does not write over a note that was saved on another device", async (t) => {
+  const { save, rows } = setup(t);
+  const profile = (values) => ({ kind: "exercise", item: { name: "杠杆推胸", pinned: false, note: "", videos: [], ...values } });
+  const first = await save(profile({ pinned: true }), null);
+  assert.equal(first.status, 200);
+  // The iPhone app sends no revision. A save in the same millisecond would get the same stamp.
+  await new Promise((resolve) => setTimeout(resolve, 2));
+  const phone = await save(profile({ pinned: true, note: "座椅第 4 档" }));
+  assert.equal(phone.status, 200);
+  const stale = await save(profile({ pinned: false }), first.updated);
+  assert.equal(stale.status, 409);
+  assert.match(stale.error, /已在另一处变更/);
+  assert.equal((await save(profile({ pinned: true }), null)).status, 409, "a page that knew of no saved profile");
+  const saved = async () => (await rows()).find(({ kind }) => kind === "exercise")?.item
+    ?? (await (await GET(request("/api/library"))).json()).rows.find(({ kind }) => kind === "exercise").item;
+  assert.equal((await saved()).note, "座椅第 4 档");
+  assert.equal((await save(profile({ pinned: false, note: "座椅第 4 档" }), phone.updated)).status, 200);
+  assert.equal((await saved()).pinned, false);
+});
+
+test("correcting a weight from an old page neither brings back a deleted reading nor replaces a newer one", async (t) => {
+  const { save, post } = setup(t);
+  const reading = (id, kg) => ({ kind: "nutrition", id, date: day, entry: { type: "weight", kg } });
+  const readings = async () => (await (await GET(request("/api/library?section=body"))).json()).rows
+    .flatMap((row) => row.kind === "nutrition" ? [row.entry.kg] : []);
+  const [mistyped, other] = [crypto.randomUUID(), crypto.randomUUID()];
+  const first = await save(reading(mistyped, 171));
+  const second = await save(reading(other, 70));
+  assert.equal((await post({ action: "remove", kind: "nutrition", id: mistyped, revision: first.updated })).status, 200);
+  assert.equal((await save(reading(other, 72.5), second.updated)).status, 200);
+  assert.equal((await save(reading(mistyped, 71), first.updated)).status, 409);
+  assert.equal((await save(reading(other, 71), second.updated)).status, 409);
+  assert.deepEqual(await readings(), [72.5]);
+});

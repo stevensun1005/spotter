@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Line, LineChart, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from "recharts";
 import { Trash2 } from "lucide-react";
 import { ClientError, errorText } from "@/shared/client";
@@ -11,14 +11,24 @@ import { bodyNumber, BodyProfileForm } from "./profile-form";
 
 const rowsPerPage = 30;
 
-export function BodyView({ enabled, today, onProfileSaved }: {
-  enabled: boolean; today: string; onProfileSaved?: (sex: AnatomyVariant | undefined) => void;
+export function BodyView({ enabled, today, revision, onProfileSaved }: {
+  /** Changes when the page may be behind the account, as after returning to the tab. */
+  enabled: boolean; today: string; revision: number; onProfileSaved?: (sex: AnatomyVariant | undefined) => void;
 }) {
   const body = useLibrary(enabled, undefined, true);
+  const { load } = body;
+  const shownRevision = useRef(revision);
+  useEffect(() => {
+    if (shownRevision.current === revision) return;
+    shownRevision.current = revision;
+    void load(undefined, true);
+  }, [load, revision]);
   const [metric, setMetric] = useState<BodyMetric>("weight");
   const [date, setDate] = useState(today);
   const [value, setValue] = useState("");
   const [id, setId] = useState("");
+  // The copy that the form was filled from. A reading that was changed or deleted elsewhere is not written over.
+  const [editedRevision, setEditedRevision] = useState("");
   // Kept until the reading is stored, so a retry after a lost reply cannot add it twice.
   const [newId, setNewId] = useState(() => crypto.randomUUID());
   const [removing, setRemoving] = useState("");
@@ -47,10 +57,12 @@ export function BodyView({ enabled, today, onProfileSaved }: {
     setBusy(true); setStatus("");
     try {
       await body.save({ kind: "nutrition", id: id || newId, date, entry: metric === "weight"
-        ? { type: "weight", kg: Number(value) } : { type: "measurement", metric, value: Number(value) } });
+        ? { type: "weight", kg: Number(value) } : { type: "measurement", metric, value: Number(value) } }, id ? editedRevision : undefined);
       stopEditing(); setNewId(crypto.randomUUID()); setStatus("已保存到云端");
-    } catch (error) { setStatus(errorText(error)); }
-    finally { setBusy(false); }
+    } catch (error) {
+      if (id && error instanceof ClientError && error.status === 409) { stopEditing(); setStatus("这条记录已在另一处变更，已重新读取。请核对后再修改。"); }
+      else setStatus(errorText(error));
+    } finally { setBusy(false); }
   }
   async function remove(row: typeof rows[number]) {
     if (busy) return;
@@ -109,7 +121,7 @@ export function BodyView({ enabled, today, onProfileSaved }: {
             <button type="button" className="button outline small" disabled={busy} onClick={() => void remove(row)}>确认删除</button>
             <button type="button" className="button subtle small" disabled={busy} onClick={() => setRemoving("")}>取消</button>
           </div> : <div className="nutrition-row-actions">
-          <button type="button" className="button outline small" disabled={busy} onClick={() => { setRemoving(""); setId(row.id); setDate(row.date); setValue(String(row.value)); setStatus("正在编辑 " + row.date + " 的记录"); }}>编辑</button>
+          <button type="button" className="button outline small" disabled={busy} onClick={() => { setRemoving(""); setId(row.id); setEditedRevision(row.updated); setDate(row.date); setValue(String(row.value)); setStatus("正在编辑 " + row.date + " 的记录"); }}>编辑</button>
             <button type="button" className="icon-button" aria-label={"删除 " + row.date + " 的" + details.name} disabled={busy} onClick={() => setRemoving(row.id)}><Trash2 size={16} aria-hidden="true" /></button>
           </div>}
         </div>)}

@@ -10,7 +10,8 @@ export type TrainingBlock = {
   rounds: number;
 };
 
-export const defaultRest = (plan: Plan) => plan.defaultRestSeconds ?? 30;
+/** `usual` is the default rest from the settings of the account. */
+export const defaultRest = (plan: Plan, usual = 30) => plan.defaultRestSeconds ?? usual;
 
 export function isWarmupMove(move: Pick<Move, "name" | "block" | "sourceSlot">) {
   const slot = move.sourceSlot ?? parsePlanMove(move.name).sourceSlot ?? "";
@@ -72,6 +73,21 @@ export function restFor(plan: Plan, from: SetPosition, to: SetPosition): { secon
     ? Math.max(...block.moves.map((move) => plan.exercises[move].restSeconds ?? fallback))
     : (plan.exercises[from.move].restSeconds ?? fallback);
   return { seconds, kind: block === next && block.moves.length > 1 ? "轮间休息" : "组间休息" };
+}
+
+type RestPreferences = { defaultRest: number; warmupRest: number | null; transitionRest: number | null };
+
+/** The rest after a finished set. The personal settings apply where neither the plan nor this workout says how long. */
+export function restAfterSet(plan: Plan, from: SetPosition, to: SetPosition, preferences: RestPreferences,
+  { override, warmup }: { override?: number; warmup?: boolean } = {}): ReturnType<typeof restFor> {
+  const pause = restFor({ ...plan, defaultRestSeconds: override ?? defaultRest(plan, preferences.defaultRest) }, from, to);
+  if (override !== undefined || plan.defaultRestSeconds !== undefined || pause.kind === "换站") return pause;
+  const { warmupRest, transitionRest } = preferences;
+  const prescribed = plan.exercises[from.move].restSeconds !== undefined;
+  if (warmup && warmupRest !== null && !prescribed) return { ...pause, seconds: warmupRest };
+  // The rest of a superset counts for its rounds, so it says nothing about the step from A1 to A2.
+  const nextMove = pause.kind === "换动作" || pause.kind === "组间休息" && from.move !== to.move && !prescribed;
+  return nextMove && transitionRest !== null ? { kind: "换动作", seconds: transitionRest } : pause;
 }
 
 export function blockTitle(block: TrainingBlock) {

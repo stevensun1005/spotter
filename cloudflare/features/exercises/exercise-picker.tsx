@@ -110,7 +110,7 @@ export function ExercisePicker({ onUse, close, title, prior, names, allowBlank =
         {prior && <section className="replacement-chooser">
           <p className="muted">替换「{parsePlanMove(prior.name).name}」{prior.station ? " · " + prior.station : ""}</p>
           <div className="segmented" role="group" aria-label="动作替换范围">
-            <button type="button" aria-pressed={mode === "suggested"} onClick={() => setMode("suggested")}>GoodLife 建议</button>
+            <button type="button" aria-pressed={mode === "suggested"} onClick={() => setMode("suggested")}>按器械建议</button>
             <button type="button" aria-pressed={mode === "catalogue"} onClick={() => setMode("catalogue")}>全部动作</button>
           </div>
           {mode === "suggested" && <>

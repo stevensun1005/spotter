@@ -86,6 +86,9 @@ export function EngagementDialog({ kind, title, owner, buddy, onClose, openOwnLo
       return true;
     } catch (reason) {
       setError(errorText(reason));
+      // The invitation was answered or cancelled elsewhere, or the answer was lost.
+      setAttempt((value) => value + 1);
+      onChanged?.();
       return false;
     } finally { setBusy(false); }
   }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { CalendarDays, ChevronRight, Plus, X } from "lucide-react";
 import { Dialog } from "@/shared/ui";
 import { errorText } from "@/shared/client";
@@ -45,11 +45,13 @@ export function ScheduleSettings({ settings, restDay, close, save }: {
 }
 
 type MoveOptions = Pick<MoveChoice, "date" | "shift" | "nextAvailable">;
-export function MovePlan({ item, settings, today, close, inspect, save }: {
+/** `item` is the plan as it is now. When an answer is lost, its new date shows that the move went through. */
+export function MovePlan({ item, settings, today, close, inspect, save, moved }: {
   item: PlannedWorkout; settings: Schedule; today: string; close: () => void;
   inspect: (choice: MoveOptions) => Promise<MovePreview>;
-  save: (choice: MoveOptions, token: string) => Promise<void>;
+  save: (choice: MoveOptions, token: string) => Promise<void>; moved: (date: string) => void;
 }) {
+  const confirmed = useRef<string>(undefined);
   const [date, setDate] = useState(() => offsetDate(item.data.date, 1));
   const [shift, setShift] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -62,8 +64,12 @@ export function MovePlan({ item, settings, today, close, inspect, save }: {
     catch (reason) { setError(errorText(reason)); }
     finally { setBusy(false); }
   }
+  useEffect(() => {
+    if (!busy && error && confirmed.current === item.data.date) { confirmed.current = undefined; moved(item.data.date); }
+  }, [busy, error, item.data.date, moved]);
   async function confirm() {
     if (!review) return;
+    confirmed.current = review.result.changes.find(({ id }) => id === item.id)?.date;
     setBusy(true); setError("");
     try { await save(review.choice, review.result.token); close(); }
     catch (reason) {

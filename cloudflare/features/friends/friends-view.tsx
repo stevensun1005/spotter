@@ -41,7 +41,8 @@ function useFriendDay(id: string | undefined, date: string, revision: number) {
     );
     return () => abort.abort();
   }, [id, date, revision]);
-  return state?.id === id && state?.date === date && state?.revision === revision ? state : undefined;
+  // What was read before stays on screen until the new answer is here.
+  return state?.id === id && state?.date === date && (state.revision === revision || state.data) ? state : undefined;
 }
 
 function setText(set: SharedWorkout["exercises"][number]["sets"][number], unit: string) {
@@ -147,11 +148,10 @@ function SharingSwitch({ title, description, checked, disabled, change }: {
 }
 
 function SharingSettings({ friend, busy, save }: {
-  friend: Friend; busy: boolean; save: (sharing: Friend["sharing"]) => void;
+  friend: Friend; busy: boolean; save: (sharing: Partial<Friend["sharing"]>) => void;
 }) {
   const [sharing, setSharing] = useState(friend.sharing);
-  const changed = sharing.training !== friend.sharing.training || sharing.nutrition !== friend.sharing.nutrition ||
-    sharing.nutritionDetails !== friend.sharing.nutritionDetails;
+  const switched = (["training", "nutrition", "nutritionDetails"] as const).filter((key) => sharing[key] !== friend.sharing[key]);
 
   return <section className="card padded feature-stack friend-sharing">
     <div className="friend-record-heading"><span className="tile lilac"><Lock size={18} aria-hidden="true" /></span><h2>我分享给{friend.name}</h2></div>
@@ -176,7 +176,8 @@ function SharingSettings({ friend, busy, save }: {
         change={(checked) => setSharing({ ...sharing, nutritionDetails: checked })} />
     </>}
     {!friend.buddy && <p className="muted">朋友圈开启时，普通好友可按以上范围查看你的记录。</p>}
-    <button className="button primary" type="button" disabled={busy || !changed} onClick={() => save(sharing)}>保存分享范围</button>
+    <button className="button primary" type="button" disabled={busy || !switched.length}
+      onClick={() => save(Object.fromEntries(switched.map((key) => [key, sharing[key]])))}>保存分享范围</button>
   </section>;
 }
 
@@ -215,7 +216,7 @@ function useFriendResource<T>(url: string | undefined, revision: number) {
     );
     return () => abort.abort();
   }, [url, revision]);
-  const result = state?.url === url && (state?.revision === undefined || state.revision === revision) ? state : undefined;
+  const result = state?.url === url && (state?.revision === undefined || state.revision === revision || state.data) ? state : undefined;
   return {
     data: result?.data,
     error: result?.error,
@@ -318,12 +319,12 @@ const privacyOptions = [
 ] as const;
 
 function SocialPrivacy({ preferences, busy, save }: {
-  preferences: SocialPreferences; busy: boolean; save: (preferences: SocialPreferences) => void;
+  preferences: SocialPreferences; busy: boolean; save: (preferences: Partial<SocialPreferences>) => void;
 }) {
   return <section className="card padded feature-stack friend-privacy">
     <div className="friend-record-heading"><span className="tile lilac"><Lock size={18} aria-hidden="true" /></span><h2>朋友圈权限</h2></div>
     {privacyOptions.map(({ key, label, description }) => <SharingSwitch title={label} description={description} checked={preferences[key]} disabled={busy}
-      key={key} change={(checked) => save({ ...preferences, [key]: checked })} />)}
+      key={key} change={(checked) => save({ [key]: checked })} />)}
   </section>;
 }
 
@@ -478,11 +479,13 @@ function RemarkEditor({ nickname, remark, save, close, onSaved }: {
   </Dialog>;
 }
 
-export function FriendsView({ enabled, owner, today, initialFriendId, initialDate, sharingOnly = false, onChanged, openOwnLog, remarks, invitationWaiting }: {
+export function FriendsView({ enabled, owner, today, initialFriendId, initialDate, sharingOnly = false, onChanged, openOwnLog, remarks, invitationWaiting, partnerId }: {
   enabled: boolean; owner?: string; today: string; initialFriendId?: string; initialDate?: string; sharingOnly?: boolean; onChanged?: () => void;
   remarks?: ContactRemarks;
   openOwnLog?: (id: string) => void;
   invitationWaiting?: boolean;
+  /** The current training partner, as the dashboard knows it. */
+  partnerId?: string;
 }) {
   const sharingView = useRef<HTMLDivElement>(null);
   const listUrl = sharingOnly ? endpoint : endpoint + "?" + new URLSearchParams({ today });
@@ -535,14 +538,30 @@ export function FriendsView({ enabled, owner, today, initialFriendId, initialDat
 
   useEffect(() => {
     if (!enabled) return;
+    let last = 0;
     const refresh = () => {
-      if (document.visibilityState !== "visible") return;
+      // Returning to the tab sends both events.
+      if (document.visibilityState !== "visible" || Date.now() - last < 1000) return;
+      last = Date.now();
       setLoadAttempt((value) => value + 1);
       setDayRevision((value) => value + 1);
     };
     document.addEventListener("visibilitychange", refresh);
-    return () => document.removeEventListener("visibilitychange", refresh);
+    window.addEventListener("focus", refresh);
+    return () => {
+      document.removeEventListener("visibilitychange", refresh);
+      window.removeEventListener("focus", refresh);
+    };
   }, [enabled]);
+
+  // The dashboard learns first that a pairing began or ended.
+  const knownPartner = useRef(partnerId);
+  useEffect(() => {
+    if (knownPartner.current === partnerId) return;
+    knownPartner.current = partnerId;
+    setLoadAttempt((value) => value + 1);
+    setDayRevision((value) => value + 1);
+  }, [partnerId]);
 
   function scrollToTop() {
     if (sharingOnly) sharingView.current?.closest("dialog")?.scrollTo({ top: 0 });

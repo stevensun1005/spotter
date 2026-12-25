@@ -164,7 +164,8 @@ export async function saveLibrary(owner: string, item: LibraryItem, revision?: s
   const editMeal = item.kind === "nutrition" && Boolean(revision);
   // The web names the copy its form was filled from, or null when there was none. Clients that send nothing still replace.
   const nutritionGoal = (item.kind === "targets" || item.kind === "nutrition-plan") && revision !== undefined;
-  const guarded = protectedWrite || editMeal || nutritionGoal;
+  const exerciseProfile = item.kind === "exercise" && revision !== undefined;
+  const guarded = protectedWrite || editMeal || nutritionGoal || exerciseProfile;
   const updated = nextRevision(new Date().toISOString(), guarded ? [revision] : []);
   const db = database();
   const result = item.kind === "template" && revision ? await updateTemplateRevision(db, owner, item, revision, updated).run()
@@ -174,10 +175,10 @@ export async function saveLibrary(owner: string, item: LibraryItem, revision?: s
   ).bind(day, payload, updated, owner, item.kind, id, revision).run() : await db.prepare(
     "INSERT INTO personal_library (owner, kind, id, day, payload, updated) VALUES (?, ?, ?, ?, ?, ?) " +
     "ON CONFLICT (owner, kind, id) " +
-    (protectedWrite || createMeal || nutritionGoal ? "DO NOTHING" : "DO UPDATE SET day=excluded.day,payload=excluded.payload,updated=excluded.updated") +
+    (protectedWrite || createMeal || nutritionGoal || exerciseProfile ? "DO NOTHING" : "DO UPDATE SET day=excluded.day,payload=excluded.payload,updated=excluded.updated") +
     (item.kind === "nutrition" && !createMeal ? " WHERE json_extract(personal_library.payload, '$.sourceWorkoutId') IS NULL" : "")
   ).bind(owner, item.kind, id, day, payload, updated).run();
-  if ((protectedWrite || createMeal || editMeal || nutritionGoal) && !result.meta.changes) {
+  if ((guarded || createMeal) && !result.meta.changes) {
     // The same submission can be retried after a lost response without overwriting a later edit.
     const existing = await db.prepare(
       "SELECT updated FROM personal_library WHERE owner=? AND kind=? AND id=? AND payload=?"
@@ -186,6 +187,7 @@ export async function saveLibrary(owner: string, item: LibraryItem, revision?: s
     if (item.kind === "body-profile") throw new HttpError(409, "身体档案已在另一处变更，请刷新后重新编辑。");
     if (item.kind === "protein-warehouse") throw new HttpError(409, "仓库已在另一台设备更新，请确认最新产品后重试。");
     if (protectedWrite) throw staleLibraryItem();
+    if (exerciseProfile) throw new HttpError(409, "这个动作的资料已在另一处变更，已重新读取。请核对后再改一次。");
     throw new HttpError(409, nutritionGoal ? "营养目标或规划已在另一处变更。请关闭此窗口，重新打开后核对最新内容再保存。"
       : "这条饮食记录已变更，请在饮食日记中查看。");
   }

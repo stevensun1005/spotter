@@ -23,3 +23,9 @@ export const accountWorkoutPreferences = z.object({
 
 export type AccountWorkoutPreferences = z.infer<typeof accountWorkoutPreferences>;
 export type AccountGymProfiles = z.infer<typeof gymProfiles>;
+
+/** No app can delete a gym, so one that is missing from a saved list means the list was read before that gym was added. */
+export function keepOtherGyms(incoming: AccountGymProfiles, stored?: AccountGymProfiles): AccountGymProfiles {
+  const missing = stored?.profiles.filter(({ id }) => !incoming.profiles.some((profile) => profile.id === id)) ?? [];
+  return { ...incoming, profiles: [...incoming.profiles, ...missing].slice(0, 12) };
+}

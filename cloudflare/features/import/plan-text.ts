@@ -27,7 +27,7 @@ const weightFirst = new RegExp("^(.+?)\\s*[：:|]?\\s*" + weightText + "\\s*" + 
 const trailingWeight = new RegExp("^(.*?[^\\s，,：:@|])[\\s，,：:@|]*" + weightText + "$", "i");
 // 100kg 深蹲. Without the space, as in 20kg壶铃摆荡, the weight belongs to the name.
 const leadingWeight = new RegExp("^" + weightText + "\\s+(.+)$", "i");
-const restTime = new RegExp("(?:休息|间歇|\\brest)[^\\d\\n]{0,6}(\\d{1,3})(?:" + range + "\\d{1,3})?\\s*(" + minuteUnit + "|" + secondUnit + ")|\\d{1,3}\\s*(?:" + minuteUnit + "|" + secondUnit + ")\\s*(?:休息|间歇|rest)", "i");
+const restTime = new RegExp("(?:休息|间歇|\\brest)[^\\d\\n]{0,6}(\\d{1,3}(?:\\.\\d)?)(?:" + range + "\\d{1,3}(?:\\.\\d)?)?\\s*(" + minuteUnit + "|" + secondUnit + ")(?:\\s*(\\d{1,2})\\s*(?:秒|s\\b))?|\\d{1,3}\\s*(?:" + minuteUnit + "|" + secondUnit + ")\\s*(?:休息|间歇|rest)", "i");
 const looksLikeSets = /\d\s*(?:组|sets?\b|次|reps?\b|[×xX*]\s*(?:\d|力竭|max\b|amrap\b)|kg|公斤|千克|lbs?\b|磅)/i;
 
 // @8 or RPE 7.5 is the effort. @60kg is a weight, @6RM and @75-80% are loads, @2RIR counts what is left, and @3-1-1 is a tempo.
@@ -92,7 +92,7 @@ function readMove(line: string): { move: Move; partly: boolean } | undefined {
   const extra = isMinutes(unit) ? Number(found.extra ?? /^\s*(\d{1,2})\s*秒/.exec(rest)?.[1] ?? 0) : 0;
   const seconds = isMinutes(unit) ? Number(low) * 60 + extra : isSeconds(unit) ? Number(low) : 0;
   const pause = restTime.exec(rest);
-  const restSeconds = pause?.[1] ? Number(pause[1]) * (isMinutes(pause[2]) ? 60 : 1) : undefined;
+  const restSeconds = pause?.[1] ? Math.round(Number(pause[1]) * (isMinutes(pause[2]) ? 60 : 1)) + (isMinutes(pause[2]) ? Number(pause[3] ?? 0) : 0) : undefined;
   const cue = sideCue(partly ? line.slice(0, line.length - found.rest.length) + rest : line, name);
   const targetRpe = Number(effort.exec(rest)?.[1] ?? 0);
   const checked = planMoveSchema.safeParse({
@@ -120,7 +120,7 @@ function sideCue(line: string, name: string) {
 // Digits typed with a Chinese keyboard in full-width mode: ３×１０, １２．５kg.
 const plainDigits = (text: string) => text.replace(/[０-９．]/g, (digit) => String.fromCharCode(digit.charCodeAt(0) - 0xFEE0));
 
-type Table = { name: number; sets: number; reps: number; rest: number; effort: number; weight: number; unit: string };
+type Table = { name: number; sets: number; reps: number; rest: number; effort: number; weight: number; unit: string; restUnit: string };
 
 /** The header of a Markdown table says what each column holds, as in 动作 | 组数 | 次数 | 休息. */
 function readHeader(line: string): Table | undefined {
@@ -129,8 +129,12 @@ function readHeader(line: string): Table | undefined {
   // 组别 and 组间休息 do not hold the number of sets.
   const setCount = column(/组数|\bsets?\b/i);
   const weight = column(/重量|负重|weight|load/i);
-  const table = { name: column(/动作|名称|项目|练习|exercise|movement|lift/i), sets: setCount < 0 ? column(/^\s*组(?![别合间号])/) : setCount,
-    reps: column(/次数|^\s*次|reps?\b/i), rest: column(/休息|间歇|\brest/i), effort: column(/\bRPE\b/i), weight, unit: /kg|公斤|千克|lbs?\b|磅/i.exec(cells[weight] ?? "")?.[0] ?? "" };
+  // 动作类型 and 训练项目 may stand before the movement itself.
+  const name = [/^\s*(?:训练|练习)?动作(?:名称|名)?\s*$|^\s*(?:exercise|movement|lift)s?(?:\s+name)?\s*$/i, /动作名|名称|exercise name/i, /动作|项目|练习|exercise|movement|lift/i]
+    .map(column).find((index) => index >= 0) ?? -1;
+  const rest = column(/休息|间歇|\brest/i);
+  const table = { name, sets: setCount < 0 ? column(/^\s*组(?![别合间号])/) : setCount,
+    reps: column(/次数|^\s*次|reps?\b/i), rest, restUnit: /分(?!组)|\bmin/i.test(cells[rest] ?? "") ? "分钟" : "秒", effort: column(/\bRPE\b/i), weight, unit: /kg|公斤|千克|lbs?\b|磅/i.exec(cells[weight] ?? "")?.[0] ?? "" };
   return table.name >= 0 && table.sets >= 0 && table.reps >= 0 ? table : undefined;
 }
 
@@ -139,9 +143,10 @@ function readRow(line: string, table: Table) {
   const cells = line.split("|").map((cell) => cell.trim());
   const first = [table.name, table.sets, table.reps].filter((column, index, all) => all.indexOf(column) === index);
   const plain = /^\d+(?:\.\d+)?$/;
+  const plainRange = new RegExp("^\\d+(?:\\.\\d+)?(?:" + range + "\\d+(?:\\.\\d+)?)?$");
   return [...first.map((column) => cells[column] ?? ""), ...cells.flatMap((cell, column) => {
     if (!cell || first.includes(column) || column < table.name) return [];
-    if (column === table.rest) return /^\d/.test(cell) ? ["休息" + (plain.test(cell) ? cell + "秒" : cell)] : [cell];
+    if (column === table.rest) return /^\d/.test(cell) ? ["休息" + (plainRange.test(cell) ? cell + table.restUnit : cell)] : [cell];
     if (column === table.effort) return /^\d/.test(cell) ? ["RPE " + cell] : [cell];
     return [column === table.weight && plain.test(cell) ? cell + table.unit : cell];
   })].join(" | ");

@@ -192,6 +192,12 @@ test("pasted lines keep weights, minutes and rest, and unread lines are reported
     const [plan] = parseImport(title + "\n卧推 4×8", today);
     assert.deepEqual([plan.title, plan.minutes, plan.exercises.length], [title, 60, 1]);
   }
+  const tableMoves = (header, row) => parseImport(header + "\n|---|---|---|---|---|\n" + row, today)[0].exercises.map(({ name, restSeconds }) => [name, restSeconds]);
+  assert.deepEqual(tableMoves("| 动作类型 | 动作 | 组数 | 次数 | 休息(分钟) |", "| 复合动作 | 卧推 | 4 | 8 | 2 |"), [["卧推", 120]]);
+  assert.deepEqual(tableMoves("| 训练项目 | 动作名称 | 组数 | 次数 | 休息 |", "| 胸 | 飞鸟 | 4 | 8 | 90 |"), [["飞鸟", 90]]);
+  assert.deepEqual(tableMoves("| Movement Pattern | Exercise | Sets | Reps | Rest (min) |", "| Horizontal Push | Bench Press | 4 | 8 | 3 |"), [["Bench Press", 180]]);
+  const restIn = (header, cell) => parseImport("| 动作 | 组数 | 次数 | " + header + " |\n|---|---|---|---|\n| 卧推 | 4 | 8 | " + cell + " |", today)[0].exercises[0].restSeconds;
+  assert.deepEqual([restIn("休息(分钟)", "1.5"), restIn("休息(分钟)", "2-3"), restIn("休息(秒)", "90-120"), restIn("休息", "1分30秒")], [90, 120, 90, 90]);
   assert.equal(parseImport("| 组别 | 动作 | 组数 | 次数 |\n|---|---|---|---|\n| 1 | 卧推 | 4 | 8 |", today)[0].exercises[0].sets, 4);
   // Cardio with its minutes is listed, and is neither the length nor the name of the training.
   const mixed = "热身 10分钟\n**划船** — 4×8\nA1. 卧推 4×8\n跑步机 20分钟\n预计时长：60分钟";

@@ -17,6 +17,12 @@ const howToOperate = new RegExp(`(?:怎么(?!样|办|回事)|如何|怎样|教�
 const advice = /坚持|该怎么|新手|零基础|小白|没基础|初学|多久|几[次组天]|多少|合理|科学|正确|标准|有效|比较好|最好|更(?![换改新])|姿势|发力|高低|准[?。]*$|疼|痛|受伤|不适|没有[^,，。;?!]{0,6}(?:器械|器材|杠铃|哑铃|时间|力气|感觉|效果|基础)|区别|原因/u;
 // 划船机怎么用 is about the machine.
 const gymMachine = /(?:器械|划船机|椭圆机|跑步机|动感单车|史密斯|龙门架|蝴蝶机|哑铃|杠铃|壶铃|弹力带)[^,，?。]{0,4}(?:怎么|如何|怎样)(?:使)?用|(?:怎么|如何|怎样)(?:使)?用[^,，?。]{0,6}(?:器械|划船机|椭圆机|跑步机|动感单车|史密斯|龙门架|蝴蝶机|哑铃|杠铃|壶铃|弹力带)/u;
+// 膝盖不舒服，计划怎么改 and 把训练改成四分化 ask what to train. 计划怎么改日期 and a plain 怎么改计划 ask for the steps.
+const reshape = /(?:计划|训练|饮食|动作)[^,，。;?!]{0,4}(?:怎么|如何|怎样)(?:才能|可以|能)?(?:调整|改|换)|(?:怎么|如何|怎样)(?:才能|可以|能)?(?:把[^,，。;?!]{0,6}(?:计划|训练|饮食|动作)[^,，。;?!]{0,4}(?:调整|改|换)|(?:调整|改|换)[^,，。;?!]{0,6}(?:计划|训练|饮食|动作))/u;
+const appChange = /日期|时间|哪天|名字|名称|标题|昵称|头像|顺序|模板|删|顺延|移动|挪|改到|换到|改期|休息日|共享|备注|目标|记录|[记写填排输选]错/u;
+const plainWords = /(?:今天|明天|昨天|本周|这周|下周)的?|我的?|自己|想|要|请问|请|麻烦|这个|那个|这份|一下|已经|保存|排好|的|了|呢|啊|呀|吗|[\s,，。;?!.]/gu;
+const reshapesTraining = (text: string) => reshape.test(text) && !appChange.test(text) &&
+  (/(?:改|换)(?:成|为)/u.test(text) || text.replace(reshape, "").replace(/计划|训练|饮食|动作/gu, "").replace(plainWords, "").length > 1);
 const appName = /(?:训练搭子|这个\s*(?:软件|应用|app)|应用里|软件里|app\s*[里内上]|网页版|苹果手表版)|\b(?:spotter|(?:this|the) app|in app|the website)\b/u;
 const uiAction = /(?:使用|打开|进入|切换|找到|查看|查询|添加|导入|导出|连接|绑定|同步|授权|设置|修改|更改|分享|关闭|开启|删除|提醒|记录|记餐|记下|记(?:早餐|午餐|晚餐|饮食|体重|饭|水|训练)|取消|停用|管理|发给|编辑|新增|保存|退出|注销账号|手动填写营养目标|打卡|打气|拍照|查找|找(?:动作|搭子|好友|计划|入口)|看(?!待|出|法|作|成|起来)|加(?:好友|搭子|计划|食物|器械|备注)|(?:开|关)(?:通知|推送)|(?:改|换)(?:昵称|头像|名字|用户名|tag|日期|训练日期|备注)|复制\s*(?:提示词|prompt|连接令牌)|改(?:个人)?模板|上传(?:动作\s*)?gif|移除(?:动作\s*gif|演示动图|备注)|(?:好友|搭子)备注|开始计时|动作倒计时|拉黑|举报)|\b(?:use|open|find|see|view|check|add|import|export|connect|link|sync|allow|change|edit|share|enable|disable|delete|log|record|save)\b/u;
 const shortNavigation = /(?:怎么|如何|怎样)(?:找|点|加|删|改|设|开|关|用|进|记|看)(?:[啊呀吗呢])?[。.!?]*$/u;
@@ -76,7 +82,7 @@ export function productHelpReply(message: string, surface: "web" | "ios" = "web"
   const hasNavigation = (part: string) => location.test(part) || shortNavigation.test(part) ||
     how.test(part) && (uiAction.test(part) || workoutExerciseAction.test(part)) || howToOperate.test(part);
   if (!overview && (!hasNavigation(question) || !asksAboutApp && (gymMachine.test(question) ||
-    !location.test(question) && (coachingQuestion.test(question) || advice.test(question))))) return;
+    !location.test(question) && (coachingQuestion.test(question) || advice.test(question) || reshapesTraining(question))))) return;
   const clauses = question.split(/[。;!?，,\n]+|(?=顺便|也帮我|并帮我|再帮我|然后帮我)/u);
   if (clauses.some((part) => {
     const clause = part.trim();

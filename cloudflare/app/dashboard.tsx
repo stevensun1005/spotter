@@ -59,7 +59,8 @@ import { useNutritionPreferences } from "@/features/nutrition/nutrition-preferen
 import type { NutritionShortcut } from "@/features/nutrition/nutrition-summary";
 import { EngagementDialog } from "@/features/friends/engagement-panel";
 import { useContactRemarks } from "@/features/friends/remarks-client";
-import { planCompletions } from "@/features/plans/completion";
+import { planCompletion, planCompletions } from "@/features/plans/completion";
+import { planProblem } from "@/features/plans/plan-problem";
 import { isFollowAlong } from "@/features/plans/model";
 import { PlanSections } from "@/features/plans/plan-sections";
 import { newMoveValues, startPlan } from "@/features/plans/new-plan";
@@ -79,6 +80,7 @@ import { makeDraftSync } from "@/features/training/draft-sync";
 import { mergeDrafts, sameDraft, sameProgress } from "@/features/training/merge-draft";
 import { refreshDraftPlan } from "@/features/training/refresh-plan";
 import { parsePlanMove } from "@/features/exercises/move-name";
+import { performedPlan } from "@/features/training/performed-plan";
 import { PlanSequence } from "@/features/training/plan-sequence";
 import { useDisplayPreferences } from "@/features/settings/display-preferences";
 import { useAccountWorkoutPreferences } from "@/features/settings/account-workout-client";
@@ -514,6 +516,9 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
   const entries = useMemo(() => mergePendingCheckins(state.entries, pendingCheckins, me.id), [state.entries, pendingCheckins, me.id]);
   const queuedLog = overlay?.kind === "log" ? pendingCheckins.find((item) => item.owner === overlay.log.owner && item.id === overlay.log.id) : undefined;
   const pendingLog = Boolean(queuedLog);
+  // An open record follows a correction that was made elsewhere.
+  const shownLog = overlay?.kind === "log" ? entries.find((entry): entry is Log =>
+    entry.kind === "log" && entry.owner === overlay.log.owner && entry.id === overlay.log.id) ?? overlay.log : undefined;
   const rejectedCheckins = pendingCheckins.filter((item) => item.rejected);
   useEffect(() => {
     if (!returnToLog || cloud !== "云端已连接") return;
@@ -533,7 +538,8 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
   const loadHistory = useMemo(() => buildLoadHistory(logs.filter((log) => log.data.date <= loadDate), me.id), [logs, loadDate, me.id]);
   const plans = entries.filter((entry): entry is PlanEntry => entry.kind === "plan");
   const completions = planCompletions(logs);
-  const completionFor = (item: PlanEntry) => completions.get(item.owner)?.get(item.id);
+  const completionFor = (item: PlanEntry) => planCompletion(completions, item, me.id, today);
+  const doneByPartner = (item: PlanEntry) => item.owner !== me.id && Boolean(completions.get(item.owner)?.get(item.id));
   const pendingPlans = plans.filter((item) => !completionFor(item));
   const completedPlans = plans.filter(completionFor);
   const visiblePlans = planStatus === "completed"
@@ -559,6 +565,7 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
   const completedWorkout = logs.find((log) => log.owner === me.id && log.id === trainingNav.id);
   const profiles = useMemo(() => library.rows.filter((item) => item.kind === "exercise").map(({ item }) => item), [library.rows]);
   const templates = library.rows.filter((item) => item.kind === "template");
+  const moving = overlay?.kind === "move" ? plans.find((item) => item.id === overlay.item.id && item.owner === overlay.item.owner) ?? overlay.item : undefined;
   const proteinPreference = viewer ? library.rows.find((item) => item.kind === "protein-preference") : undefined;
   const proteinWarehouse = viewer ? library.rows.find((item) => item.kind === "protein-warehouse") : undefined;
   const proteinProducts = proteinWarehouse?.products ?? [];
@@ -578,13 +585,17 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
   const todaysPlans = pendingPlans.filter((item) => item.data.date === selected)
     .sort((a, b) => Number(b.owner === me.id) - Number(a.owner === me.id));
   const selectedPlanCompletions = completedPlans.filter((item) => item.data.date === selected);
+  // Free workouts, plans made up on another day and plans deleted since then have no plan on this day.
+  const selectedCheckins = logs.filter((log) => log.owner === me.id && log.data.date === selected && !selectedPlanCompletions.some((item) => completionFor(item) === log));
   const latestPartner = logs.filter((log) => log.owner === partner?.id && log.data.date <= today).sort((a, b) => b.data.date.localeCompare(a.data.date))[0];
   const partnerLastDay = room?.partnerCheckins?.reduce((last, day) => day.count > 0 && day.date <= today && day.date > last ? day.date : last, "") || latestPartner?.data.date;
   const myToday = logs.filter((log) => log.owner === me.id && log.data.date === today);
   const partnerToday = logs.filter((log) => log.owner === partner?.id && log.data.date === today);
   const buddyStatus = demo ? "signed-out" : cloud === "正在连接" ? "loading" : cloud === "云端已连接" ? "ready" : "offline";
   const recordsMissing = !recordsLoaded && <TrainingUnavailable loading={buddyStatus === "loading"} retry={() => void refresh()} />;
-  const current = todaysPlans[0];
+  // A shared plan that the partner has finished can still be done, but it is no longer the next workout.
+  const current = todaysPlans.find((item) => !doneByPartner(item));
+  const otherPlans = todaysPlans.filter((item) => item !== current);
   const canManageToday = current?.owner === me.id;
   const sentCheer = entries.some((entry) => entry.kind === "cheer" && entry.owner === me.id && entry.data.date === today);
   const receivedCheer = entries.some((entry) => entry.kind === "cheer" && entry.owner === partner?.id && asDate(Date.parse(entry.updated)) === today);
@@ -723,13 +734,18 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
     if (busy) return;
     setBusy(true); setWarning("");
     try { await action(); } catch (reason) {
-      if ((reason as { status?: number }).status === 401) setCloud(signedOut);
+      const { status } = reason as { status?: number };
+      if (status === 401) setCloud(signedOut);
+      // The next try has to start from what the other device saved.
+      if (status === 409) await refresh();
       setWarning(message(reason, "操作未保存，请检查网络后重试。"));
     }
     finally { setBusy(false); }
   }
 
-  function newPlan(data = startPlan(selected)) {
+  // Looking back at an earlier week on the home page is no wish to plan for it.
+  const planningDay = selected < today ? today : selected;
+  function newPlan(data = startPlan(planningDay)) {
     setPlanStatus("pending");
     open({ kind: "editor", plan: { id: crypto.randomUUID(), data } });
   }
@@ -768,7 +784,7 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
     const plan = plansToExtend.find((item) => item.id === targetPlan);
     if (targetPlan && !plan) { setWarning("这个计划已更新，请重新选一个。"); return; }
     const next = plan ? { ...plan.data, templateId: undefined, exercises: [...plan.data.exercises, move] }
-      : { ...planBlank(selected), title: move.name, exercises: [move] };
+      : { ...planBlank(planningDay), title: move.name, exercises: [move] };
     setPlanPick(undefined);
     go("plans");
     if (plan) open({ kind: "editor", plan: { id: plan.id, data: next, revision: plan.updated } });
@@ -778,7 +794,8 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
   async function savePlans(items: KeyedPlan[], skipExisting = false, announce = true) {
     const clean = items.map((item) => ({ ...item, checked: cleanPlan(item.data) }));
     const broken = clean.findIndex((item) => !item.checked.success);
-    if (broken >= 0) throw new Error("请检查第 " + (broken + 1) + " 个计划的名称、日期、动作和视频链接。");
+    if (broken >= 0) throw new Error((clean.length > 1 ? "第 " + (broken + 1) + " 个计划：" : "") +
+      planProblem(clean[broken].data, clean[broken].checked.error?.issues ?? []));
     const ready = clean.flatMap((item) => item.checked.success ? [{ id: item.id, data: item.checked.data, revision: item.revision }] : []);
     if (viewer) {
       const reply = await post({ action: "plans", items: ready, skipExisting, expectedOwner: viewer.id });
@@ -939,7 +956,10 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
   }
 
   async function saveLogEdit(log: Log, data: Session) {
-    const response = await post({ action: "editLog", id: log.id, revision: log.updated, data });
+    const response = await post({ action: "editLog", id: log.id, revision: log.updated, data }).catch(async (reason) => {
+      if ((reason as { status?: number }).status === 409) await refresh();
+      throw reason;
+    });
     const changes = await response.json() as Pick<Log, "data" | "updated">;
     const next = { ...log, ...changes };
     setState((value) => ({ ...value, entries: value.entries.map((item) => item.id === log.id && item.owner === me.id ? next : item) }));
@@ -956,24 +976,34 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
   function planActions(item: PlanEntry) {
     const editable = { id: item.id, data: item.data, revision: item.updated };
     return viewer ? <PlanActions title={item.data.title} edit={() => open({ kind: "editor", plan: editable })}
-      move={() => open({ kind: "move", item })} saveTemplate={() => openTemplate(item.data)}
+      move={completionFor(item) ? undefined : () => open({ kind: "move", item })} saveTemplate={() => openTemplate(item.data)}
       remove={() => open({ kind: "delete", itemId: item.id, label: item.data.title, type: "plan", revision: item.updated })} /> :
       <button className="button subtle small" onClick={() => open({ kind: "editor", plan: editable })}>编辑</button>;
   }
 
-  function renderPlan(item: PlanEntry, i: number) {
+  function renderPlan(item: PlanEntry) {
     const own = item.owner === me.id;
     const completion = completionFor(item);
     const weekDay = planWeekDay(item.data);
     const fromTemplate = own && templates.some((row) => row.id === item.data.templateId);
     return <div className="plan-line" key={item.owner + ":" + item.id}>
-      <span className={"tile " + (i % 2 ? "lilac" : "mint")}>{completion ? <Check size={20} /> : item.data.video ? <Play size={20} /> : <Dumbbell size={20} />}</span>
+      <span className={"tile " + (own ? "mint" : "lilac")}>{completion ? <Check size={20} /> : item.data.video ? <Play size={20} /> : <Dumbbell size={20} />}</span>
       <div><strong>{planDisplayTitle(item.data)}</strong><small>{[shortDate(item.data.date), weekDay, item.data.category,
-        item.data.minutes > 0 && item.data.minutes + " 分钟", fromTemplate && "模板", item.data.shared && "共享",
-        completion && (completion.data.date === item.data.date ? "已完成" : shortDate(completion.data.date) + "打卡")].filter(Boolean).join(" · ")}</small></div>
+        item.data.minutes > 0 && item.data.minutes + " 分钟", fromTemplate && "模板", own ? item.data.shared && "共享" : (partnerName ?? "搭子") + "共享",
+        completion?.owner === me.id ? completion.data.date === item.data.date ? "已完成" : shortDate(completion.data.date) + "打卡"
+          : doneByPartner(item) && (partnerName ?? "搭子") + "已完成"].filter(Boolean).join(" · ")}</small></div>
       <div className="plan-actions">{own && planActions(item)}
         <button type="button" className="button outline small" onClick={() => begin(item)}>{completion ? "查看记录" : "开始"}</button>
       </div>
+    </div>;
+  }
+
+  function renderCheckin(log: Log) {
+    const { plan, minutes } = log.data;
+    return <div className="plan-line" key={log.id}>
+      <span className="tile mint"><Check size={20} /></span>
+      <div><strong>{planDisplayTitle(plan)}</strong><small>{[plan.category, minutes > 0 && minutes + " 分钟", "已完成"].filter(Boolean).join(" · ")}</small></div>
+      <div className="plan-actions"><button type="button" className="button outline small" onClick={() => open({ kind: "log", log })}>查看记录</button></div>
     </div>;
   }
 
@@ -985,10 +1015,11 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
     select={(choice) => setExerciseSelection({ choice, owner: exerciseOwner.id })} profiles={profiles} names={exerciseNames} logs={logs} owner={exerciseOwner.id}
     ready={libraryReady} save={async (item) => {
       if (!libraryReady) { void library.load(); throw new Error("还没有读到这个动作已保存的资料，请稍后再试。"); }
-      await library.save({ kind: "exercise", item });
+      const stored = library.rows.find((row) => row.kind === "exercise" && row.item.name === item.name);
+      await library.save({ kind: "exercise", item }, stored?.updated ?? null);
     }} addToPlan={trainingNav.id || overlay?.kind === "template" ? undefined : planExercise} />;
 
-  if (sessionRedirect) return <main className="content" role="status">正在验证登录状态…</main>;
+  if (sessionRedirect) return <main className="content" role="status">正在验证登录状态… <a href="/">重新打开</a></main>;
 
   const toastNotice = <Toast text={toast} />;
   if (trainingNav.id) {
@@ -1086,11 +1117,11 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
               <div className="week-days">
                 {weekDays.map((day, i) => {
                   const date = offsetDate(weekStart, i);
-                  return <button key={day} aria-pressed={selected === date} aria-current={date === today ? "date" : undefined} aria-label={date + (date === today ? "，今天" : "") + (blocked(schedule, date) ? "，休息" : "")} onClick={() => setSelected(date)}><span>周{day}</span><strong>{Number(date.slice(8))}</strong><span className="week-dot">{blocked(schedule, date) ? <small>休</small> : (plans.some((item) => item.data.date === date) || logs.some((log) => log.data.date === date)) && <i />}</span></button>;
+                  return <button key={day} aria-pressed={selected === date} aria-current={date === today ? "date" : undefined} aria-label={date + (date === today ? "，今天" : "") + (blocked(schedule, date) ? "，休息" : "")} onClick={() => setSelected(date)}><span>周{day}</span><strong>{Number(date.slice(8))}</strong><span className="week-dot">{blocked(schedule, date) ? <small>休</small> : (plans.some((item) => item.data.date === date) || logs.some((log) => log.owner === me.id && log.data.date === date)) && <i />}</span></button>;
                 })}
               </div>
               {display.weeklyGoal > 0 && recordsLoaded && <div className="weekly-goal">
-                <label htmlFor="weekly-workout-goal">本周打卡 {weeklyCheckins} / {display.weeklyGoal} 次</label>
+                <label htmlFor="weekly-workout-goal">{today >= weekStart && today <= weekEnd ? "本周" : "这一周"}打卡 {weeklyCheckins} / {display.weeklyGoal} 次</label>
                 <progress id="weekly-workout-goal" max={display.weeklyGoal} value={Math.min(weeklyCheckins, display.weeklyGoal)} />
               </div>}
             </section>
@@ -1115,12 +1146,14 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
                 {canManageToday && <div className="hero-menu" key={current.id}>{planActions(current)}</div>}
                 {current.data.durationNote && <p className="hero-duration-note">{current.data.durationNote}</p>}
               </section>
-              {(todaysPlans.length > 1) && <section className="card plan-list">{todaysPlans.slice(1).map(renderPlan)}</section>}
+              {otherPlans.length > 0 && <section className="card plan-list">{otherPlans.map(renderPlan)}</section>}
               {current.data.exercises.length > 0 && <MovementCard key={current.id + ":" + selected} plan={current.data}
                 onExercise={(choice) => setExerciseSelection({ choice, owner: current.owner })} />}
               {current.data.video && <section className="card padded"><VideoLink url={current.data.video} /></section>}
-            </> : recordsMissing ? recordsMissing : selectedPlanCompletions.length > 0 ? null : <section className="card empty-state"><span className="tile mint"><Dumbbell /></span><h3>{myToday.length && selected === today ? "今天已完成打卡" : "这天还没有安排"}</h3>{selected !== today && <button className="button outline small" onClick={() => go("plans")}>去安排训练</button>}</section>}
-            {selectedPlanCompletions.length > 0 && <section className="card plan-list" aria-label="已完成训练">{selectedPlanCompletions.map(renderPlan)}</section>}
+            </> : recordsMissing ? recordsMissing : otherPlans.length ? <section className="card plan-list">{otherPlans.map(renderPlan)}</section>
+              : selectedPlanCompletions.length || selectedCheckins.length ? null : <section className="card empty-state"><span className="tile mint"><Dumbbell /></span><h3>这天还没有安排</h3>{selected !== today && <button className="button outline small" onClick={() => go("plans")}>去安排训练</button>}</section>}
+            {selectedPlanCompletions.length + selectedCheckins.length > 0 && <section className="card plan-list" aria-label="已完成训练">
+              {selectedPlanCompletions.map(renderPlan)}{selectedCheckins.map(renderCheckin)}</section>}
           </div>
 
           <aside className="right-column">
@@ -1132,9 +1165,9 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
           </aside>
         </div>}
 
-        {view === "plans" && <PlanSections key={planTab ?? "plans"} date={selected} templates={templates} initial={planTab}
+        {view === "plans" && <PlanSections key={planTab ?? "plans"} date={planningDay} templates={templates} initial={planTab}
           exerciseLibrary={<OpenGymCatalogue names={exerciseNames} profiles={profiles} choose={setExercise} quick={planExercise}
-            create={viewer && libraryReady ? (name) => library.save({ kind: "exercise", item: blankProfile(name) }) : undefined} />}
+            create={viewer && libraryReady ? (name) => library.save({ kind: "exercise", item: blankProfile(name) }, null) : undefined} />}
           schedule={newPlan} newTemplate={() => openTemplate()} edit={(row) => openTemplate(row.plan, row.id, row.updated)}
           exerciseProfiles={profiles} onExercise={setExercise}><section className="card padded plans-list-card">
           <div className="section-head plans-list-heading">
@@ -1164,7 +1197,7 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
           proteinProducts={proteinProducts} onProteinWarehouse={() => { go("settings"); openSetting("proteinWarehouse"); }}
           onBack={() => go("today")} onBody={() => go("body")}
           onDevices={() => { go("settings"); openSetting("watches"); }} />}
-        {view === "body" && <BodyView enabled={Boolean(viewer)} today={today} onProfileSaved={(sex) => {
+        {view === "body" && <BodyView enabled={Boolean(viewer)} today={today} revision={diaryRevision} onProfileSaved={(sex) => {
           setState((current) => ({ ...current, me: { ...current.me, anatomyVariant: sex } }));
           void refresh();
         }} />}
@@ -1174,6 +1207,8 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
           plans={pendingPlans.filter((item) => item.owner === me.id).map(({ id, data }) => ({ id, plan: data }))}
           saved={() => { void refresh(); void library.load(); }} /></div>
         {view === "settings" && <SettingsHub page={settingsPage} open={openSetting} close={() => go("today")} name={me.name} cloud={cloud} account={Boolean(viewer)}>
+          {viewer && library.error && (settingsPage === "workout" || settingsPage === "proteinWarehouse" || settingsPage === "schedule") &&
+            <button className="button outline small" type="button" onClick={() => void library.load()}>{library.error}</button>}
           <SettingsContent page={settingsPage} open={openSetting} owner={viewer?.id ?? ""} name={me.name} cloud={cloud} sex={me.anatomyVariant} authNotice={authNotice}
             onNicknameSaved={(name) => {
               setState((current) => ({ ...current, me: { ...current.me, name } }));
@@ -1182,7 +1217,10 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
             accountDeleted={finishAccountDeletion}
             sync={() => { void refresh(); void library.load(); }} pair={() => open({ kind: "pair" })}
             sharing={viewer ? () => open({ kind: "friend-sharing" }) : undefined}
-            coaching={() => go("coaching")} body={() => go("body")} schedule={() => openScheduleSettings()}
+            coaching={() => go("coaching")} body={() => go("body")} schedule={() => {
+              if (libraryReady) openScheduleSettings();
+              else { void library.load(); setToast("还没有读到已保存的休息日，请稍后再试。"); }
+            }}
             programs={() => go("programs")} plans={() => go("plans")}
             planImport={<ImportView today={today} save={importPlans} canRevise={Boolean(viewer)}
               onPrograms={() => go("programs")} onData={() => openSetting("data")}
@@ -1222,7 +1260,7 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
               savePins={viewer && libraryReady ? (ids) => library.save({ kind: "stats-pins", ids }) : undefined} />}
         </div>}
         {view === "friends" && <FriendsView key={(viewer?.id ?? "guest") + ":" + (friendFocus?.id ?? "friends")} enabled={Boolean(viewer)} owner={viewer?.id}
-          today={today} initialFriendId={friendFocus?.id} initialDate={friendFocus?.date} remarks={contactRemarks} onChanged={() => void refresh()} invitationWaiting={Boolean(room?.invitation)}
+          today={today} partnerId={partner?.id} initialFriendId={friendFocus?.id} initialDate={friendFocus?.date} remarks={contactRemarks} onChanged={() => void refresh()} invitationWaiting={Boolean(room?.invitation)}
           openOwnLog={(id) => { const log = logs.find((entry) => entry.id === id && entry.owner === viewer?.id); if (log) open({ kind: "log", log }); }} />}
 
         <CoachSheet size={coachSheet} inlineOpen={assistantPage} mode={assistantMode} onModeChange={changeAssistantMode}
@@ -1297,7 +1335,7 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
         const item = overlay.plan;
         void act(async () => { await savePlans([item]); setSelected(item.data.date); setOverlay(null); });
       }}>
-      <PlanFields value={overlay.plan.data} templates={templates} change={(data) => setOverlay({ kind: "editor", plan: { ...overlay.plan, data } })} />
+      <PlanFields value={overlay.plan.data} templates={templates} change={(data) => { setWarning(""); setOverlay({ kind: "editor", plan: { ...overlay.plan, data } }); }} />
     </PlanDialog>}
     {overlay?.kind === "launch" && <TrainingLaunch close={close} start={(kind) => begin(undefined, kind)}
       rest={viewer && !library.loading && !library.error ? () => openScheduleSettings(today) : undefined}
@@ -1309,14 +1347,18 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
       settings={overlay.settings} restDay={overlay.restDay} close={close} save={async (values) => {
       await library.save({ kind: "schedule", values }, overlay.revision); setToast("计划设置已保存");
     }} />}
-    {overlay?.kind === "move" && <MovePlan item={overlay.item} settings={schedule} today={today} close={close} inspect={async (choice) => {
-      const response = await post({ action: "previewMove", id: overlay.item.id, from: overlay.item.data.date, revision: overlay.item.updated, ...choice });
-      return response.json() as Promise<MovePreview>;
+    {moving && <MovePlan item={moving} settings={schedule} today={today} close={close} inspect={async (choice) => {
+      try {
+        const response = await post({ action: "previewMove", id: moving.id, from: moving.data.date, revision: moving.updated, ...choice });
+        return await response.json() as MovePreview;
+      } catch (reason) { void refresh(); throw reason; }
     }} save={async (choice, token) => {
-      const response = await post({ action: "move", id: overlay.item.id, from: overlay.item.data.date, revision: overlay.item.updated, ...choice, token });
-      const { moved, date } = await response.json() as { moved: number; date: string };
-      await refresh(); setSelected(date); setToast(moved > 1 ? "已顺延 " + moved + " 个计划" : "训练已移动");
-    }} />}
+      try {
+        const response = await post({ action: "move", id: moving.id, from: moving.data.date, revision: moving.updated, ...choice, token });
+        const { moved, date } = await response.json() as { moved: number; date: string };
+        await refresh(); setSelected(date); setToast(moved > 1 ? "已顺延 " + moved + " 个计划" : "训练已移动");
+      } catch (reason) { void refresh(); throw reason; }
+    }} moved={(date) => { close(); setSelected(date); setToast("训练已移动"); }} />}
     {overlay?.kind === "delete" && <Dialog title={overlay.type === "plan" ? "删除训练计划" : "删除训练草稿"} onClose={close}>
       <div className="dialog-body feature-stack"><p>确定删除「{overlay.label}」？{overlay.type === "plan" ? "已打卡的历史仍可查看。" : "这次尚未打卡的组记录会一同删除。"}</p>{warning && <p className="inline-error" role="alert">{warning}</p>}</div>
       <div className="dialog-footer"><button className="button outline" disabled={busy} onClick={close}>取消</button><button className="button primary" disabled={busy} onClick={() => void deleteRecord(overlay.itemId, overlay.type, overlay.revision)}>确认删除</button></div>
@@ -1326,7 +1368,7 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
         const { id, data } = overlay.item;
         void act(async () => {
           const parsed = cleanPlan(data);
-          if (!parsed.success) throw new Error("请检查模板名称、日期、动作或视频。");
+          if (!parsed.success) throw new Error(planProblem(data, parsed.error.issues));
           await library.save({ kind: "template", id, plan: { ...withoutTemplateLink(parsed.data), shared: false } }, overlay.item.revision);
           await refresh();
           setOverlay(null); go("plans"); setPlanTab("个人模板"); setToast("模板已保存");
@@ -1352,15 +1394,15 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
       </form>
     </Dialog>}
     {overlay?.kind === "log" && (overlay.log.owner === me.id || (overlay.log.owner === partnerWithDetails?.id &&
-      logs.some(({ owner, id }) => owner === partnerWithDetails.id && id === overlay.log.id))) && <LogDetail log={overlay.log} close={close} own={Boolean(viewer && overlay.log.owner === me.id)} whoop={overlay.whoop} today={today} trackProtein={trackProtein}
+      logs.some(({ owner, id }) => owner === partnerWithDetails.id && id === overlay.log.id))) && <LogDetail log={shownLog ?? overlay.log} close={close} own={Boolean(viewer && overlay.log.owner === me.id)} whoop={overlay.whoop} today={today} trackProtein={trackProtein}
       proteinProducts={proteinProducts} defaultProteinProductId={defaultProteinProductId}
       sex={(overlay.log.owner === me.id ? me.anatomyVariant : partnerWithDetails?.anatomyVariant) ?? null}
       share={viewer && overlay.log.owner === me.id ? { name: me.name, owner: me.id, logs } : undefined}
       pendingSync={pendingLog} signedOut={cloud === signedOut} syncProblem={queuedLog?.rejected}
       onRetrySync={() => retryCheckin(overlay.log.id)}
       onDiscard={() => { discardQueuedCheckin(overlay.log.id); close(); setToast("这次打卡已删除"); void refresh(); }}
-      onEdit={viewer && overlay.log.owner === me.id && !pendingLog ? (data) => saveLogEdit(overlay.log, data) : undefined}
-      onTemplate={viewer && overlay.log.owner === me.id && !pendingLog ? () => openTemplate(overlay.log.data.plan) : undefined} />}
+      onEdit={viewer && overlay.log.owner === me.id && !pendingLog ? saveLogEdit : undefined}
+      onTemplate={viewer && overlay.log.owner === me.id && !pendingLog ? () => openTemplate(performedPlan((shownLog ?? overlay.log).data)) : undefined} />}
     {overlay?.kind === "invitation" && viewer && partner && <EngagementDialog kind="appointments" title="约下次训练" owner={viewer.id}
       buddy={{ id: partner.id, name: partnerName ?? partner.name }} onClose={close} onChanged={() => void refresh()} />}
     {overlay?.kind === "pair" && <Dialog title="搭子空间" onClose={close}>

@@ -74,3 +74,9 @@ export function appendSet(session: Session, move: number, row: number) {
     rows: session.rows.map((rows, i) => i === move ? [...rows, added] : rows),
   };
 }
+
+/** Takes a move without completed sets out of the workout. */
+export function removeMove(session: Session, move: number): Session {
+  const kept = <T>(items: readonly T[]) => items.filter((_, index) => index !== move);
+  return { ...session, plan: { ...session.plan, exercises: kept(session.plan.exercises) }, rows: kept(session.rows) };
+}

@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, BookOpen, Check, ChevronDown, Dumbbell, Keyboard, Minimize2, MoreHorizontal, NotebookPen, Pause, PencilLine, Play, Plus } from "lucide-react";
 import { Dialog, displayNumber, VideoLink } from "@/shared/ui";
 import { freeWorkoutTitle, sessionTotals, type Session } from "./model";
-import { appendSet, changeNumber, changeSet, copySetNumber, decimalField, fieldValue, flipWeightUnit, validNumberText, type NumberField, type SetTarget } from "./set-editor";
+import { appendSet, changeNumber, changeSet, copySetNumber, decimalField, fieldValue, flipWeightUnit, removeMove, validNumberText, type NumberField, type SetTarget } from "./set-editor";
 import { fieldLabels, SetRow } from "./set-row";
 import { WorkoutKeypad } from "./workout-keypad";
 import { ProteinCheck } from "./protein-check";
@@ -21,7 +21,7 @@ import { exerciseDemo } from "@/features/exercises/catalogue-demo";
 import { useMotionLibrary } from "@/features/exercises/motion-library";
 import { ExerciseAnimation } from "@/features/exercises/exercise-animation";
 import { exerciseTempo, tempoNotationHint } from "@/features/exercises/tempo";
-import { blockTitle, isWarmupMove, nextSet, restFor, trainingBlocks, type SetPosition } from "./sequence";
+import { blockTitle, isWarmupMove, nextSet, restAfterSet, trainingBlocks, type SetPosition } from "./sequence";
 import { CardioFields } from "./cardio-fields";
 import { cardioActivityTitles, cardioSeconds } from "./cardio";
 import { useRestReminder } from "./use-rest-reminder";
@@ -29,7 +29,7 @@ import { useWorkoutWakeLock } from "./use-wake-lock";
 import { saveWorkoutPreferences, useWorkoutPreferences } from "@/features/settings/workout-prefs";
 import { applyLoadSuggestion, type LoadHistory } from "./load-progression";
 import { LoadSuggestion } from "./load-suggestions";
-import { adaptsWorkoutLoads, initialLoadDetail, seedMoveLoads, workoutLoadAdvice } from "./workout-loads";
+import { adaptsWorkoutLoads, emptySets, initialLoadDetail, seedAddedMove, seedMoveLoads, workoutLoadAdvice } from "./workout-loads";
 
 const showTime = (seconds: number) => [Math.floor(seconds / 60), seconds % 60].map((part) => String(part).padStart(2, "0")).join(":");
 
@@ -223,16 +223,8 @@ export function Workout({ data, update, finish, close, pending, error, sync, onE
       if (openedMove === move) setOpenedMove(-1);
     }
     if (!target) { update({ ...next, rest: undefined }); return; }
-    const restPlan = { ...plan, defaultRestSeconds: restSeconds };
-    let pause = restFor(restPlan, from, target);
-    if (data.defaultRestOverride === undefined && plan.defaultRestSeconds === undefined && plan.exercises[move].restSeconds === undefined && pause.kind !== "换站") {
-      const isWarmup = next.rows[move][row].kind === "warmup" || isWarmupMove(plan.exercises[move]);
-      if (isWarmup && prefs.warmupRest !== null) {
-        pause = { ...pause, seconds: prefs.warmupRest };
-      } else if (move !== target.move && prefs.transitionRest !== null) {
-        pause = { kind: "换动作", seconds: prefs.transitionRest };
-      }
-    }
+    const pause = restAfterSet(plan, from, target, prefs, { override: data.defaultRestOverride,
+      warmup: next.rows[move][row].kind === "warmup" || isWarmupMove(plan.exercises[move]) });
     const markedAt = Date.now();
     if (pause.seconds) void reminder.prepareSound();
     setNow(markedAt);
@@ -247,15 +239,27 @@ export function Workout({ data, update, finish, close, pending, error, sync, onE
   function useExercise(move: Move) {
     if (picker === undefined) return;
     const index = picker < 0 ? data.plan.exercises.length : picker;
-    const rows = Array.from({ length: move.sets }, () => ({ reps: move.reps, weight: move.weight, seconds: move.seconds, done: false }));
     if (index >= 30 || data.rows[index]?.some((line) => line.done)) { setPicker(undefined); return; }
     const exercises = [...data.plan.exercises];
     const next = [...data.rows];
-    exercises[index] = { ...move, name: parsePlanMove(move.name).name };
-    next[index] = adaptLoads ? seedMoveLoads(exercises[index], rows, loadHistory) : rows;
+    const chosen = { ...move, name: parsePlanMove(move.name).name };
+    const added = !adaptLoads ? { move: chosen, rows: emptySets(chosen) }
+      : picker < 0 ? seedAddedMove(chosen, loadHistory) : { move: chosen, rows: seedMoveLoads(chosen, emptySets(chosen), loadHistory) };
+    exercises[index] = added.move;
+    next[index] = added.rows;
     setEdit(null); setOpenedMove(index); setPicker(undefined);
     if (prefs.layout === "list") setListOpen((previous) => ({ ...previous, [index]: true }));
     update({ ...data, plan: { ...data.plan, exercises }, rows: next });
+  }
+
+  function removeExercise(index: number) {
+    const next = removeMove(data, index);
+    setEdit(null);
+    setOpenedMove(nextSet(next.plan, next.rows)?.move ?? -1);
+    setListOpen((previous) => Object.fromEntries(Object.entries(previous)
+      .flatMap(([key, open]) => Number(key) === index ? [] : [[Number(key) > index ? Number(key) - 1 : key, open]])));
+    update(next);
+    page.current?.focus({ preventScroll: true });
   }
 
   return <main className="training-page" aria-label="正在训练" ref={page} tabIndex={-1}>
@@ -327,7 +331,7 @@ export function Workout({ data, update, finish, close, pending, error, sync, onE
             const move = { ...item, name, cue: item.cue ?? cue };
             const match = fromCatalogue(catalogue, move);
             const tempo = exerciseTempo(move, match, plan.category);
-            const prescription = prescriptionText({ ...move, targetRpe: prefs.showEffort ? move.targetRpe : undefined });
+            const prescription = prescriptionText({ ...move, targetRpe: prefs.showEffort ? move.targetRpe : undefined }, prefs.effortScale);
             const finished = data.rows[i].every((line) => line.done);
             const openMove = prefs.layout === "list" ? listOpen[i] ?? !(prefs.collapseCompleted && finished) : openedMove === i;
             const demo = openMove && (prefs.layout !== "list" || openedMove === i) && prefs.animations !== "hidden"
@@ -351,6 +355,8 @@ export function Workout({ data, update, finish, close, pending, error, sync, onE
           <div className="workout-exercise-actions" role="group" aria-label="动作操作">
             {onExercise && <button type="button" className="button subtle" onClick={() => onExercise({ ...move, trainingCategory: plan.category })}><BookOpen size={16} /> 查看动作详情</button>}
             <button type="button" className="button subtle" disabled={data.rows[i].some((line) => line.done)} onClick={() => setPicker(i)}>替换动作</button>
+            <button type="button" className="button subtle" onClick={() => removeExercise(i)}
+              disabled={data.rows[i].some((line) => line.done) || data.planId !== "" && plan.exercises.length === 1 && !plan.video}>移除动作</button>
           </div>
           {data.rows[i].map((line, j) => {
             const advice = loadSuggestions[i];

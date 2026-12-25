@@ -91,7 +91,8 @@ export function WorkoutSettings({ page, navigate, children, owner = "" }: {
         await signals.prepareSound();
         signals.notify();
         if (prefs.alertVoiceCountdown && !prefs.alertVoice) signals.say("休息还剩十秒");
-        setMessage("提醒测试完成。");
+        setMessage([prefs.alertSound, prefs.alertVibrate, prefs.alertFlash, prefs.alertVoice, prefs.alertVoiceCountdown].some(Boolean)
+          ? "提醒测试完成。" : "还没有打开任何提醒，先打开上面的一项再试。");
       }}><Volume2 size={17} /> 试播提醒</button>
       {signals.flash && <div className="workout-signal-flash" aria-hidden="true" />}
       {message && <p role="status" className="muted">{message}</p>}

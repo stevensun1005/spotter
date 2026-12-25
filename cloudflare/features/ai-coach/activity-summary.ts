@@ -4,7 +4,7 @@ import type { TrainingEntry } from "@/shared/state";
 
 const trainingTopic = /训练|锻炼|健身|运动|举铁|打卡|练(?:了|过|几|多久|多少)|\b(?:workouts?|training|exercise|lifting|check.in)\b/iu;
 const statistics = /统计|汇总|记录|总结|回顾|练(?:了|过|几|多久|多少)|(?:几|多少)\s*(?:次|组|天)|多久|时长|容量|总组数|\b(?:stats|statistics|summary|totals?|logged|how (?:many|much|long))\b/iu;
-const otherIntent = /搭子|朋友|家人|别人|他人|她的|他的|对比|比较|怎么办|怎么练|计划|应该|建议|适合|合适|推荐|导出|下(?:周|个月)|明天|还能|能练|可以|需要|要练|该练|一般|通常|最好|怎样|如何|为什么|\b(?:friends?|partner|family|someone|their|his|her|compare|versus|should|recommend|plan|export|tomorrow|next (?:week|month))\b/iu;
+const otherIntent = /搭子|朋友|家人|别人|他人|她的|他的|对比|比较|怎么办|怎么练|计划|应该|建议|适合|合适|推荐|导出|下(?:周|个月)|明天|还能|能练|可以(?!帮|看|查|告诉|给我|总结|统计|汇总)|需要(?!本|这|上|今|昨|看|查)|要练|该练|一般|通常|最好|怎样|如何|为什么|\b(?:friends?|partner|family|someone|their|his|her|compare|versus|should|recommend|plan|export|tomorrow|next (?:week|month))\b/iu;
 // The totals of all training do not answer a question about one muscle, exercise or kind of training, or about an average.
 const onePart = /胸|背|肩|腿|臀|手臂|二头|三头|腹|核心|斜方|前臂|上身|下身|上肢|下肢|卧推|推举|推胸|深蹲|硬拉|划船|飞鸟|弯举|引体|下拉|臂屈伸|俯卧撑|平板|平举|卷腹|弓步|动作|力量|有氧|跑|骑|单车|游泳|椭圆|爬坡|爬楼|瑜伽|拉伸|hiit|\b(?:chest|upper back|lower back|shoulders?|legs?|glutes?|arms?|biceps|triceps|abs|core|calves|bench|squats?|deadlifts?|rows?|press|pull.?ups?|push.?ups?|cardio|runs?|running|cycling|swim(?:ming)?|yoga)\b/iu;
 const otherShape = /平均|每(?:周|个?月|天|次|日)|哪(?:天|次|周|个月)|最(?:多|少|长|短|重|大|高|好|久)|第一次|连续|\b(?:average|per (?:week|month|day|session)|each (?:week|month|day)|most|longest|heaviest|best|streak)\b/iu;
@@ -34,12 +34,15 @@ function activityRange(message: string, today: string) {
 
   if (/上上(?:周|星期|个?月)|(?:本|这|上)(?:周|星期)(?:[二三四五六日天]|一(?!共))|\b(?:last|this) week(?: on)? (?:mon|tues|wednes|thurs|fri|satur|sun)day\b/iu.test(message)) return;
   const lastWeek = /上(?:周|星期)|\blast week\b/iu.test(message);
-  const thisWeek = /(?:本|这)(?:周|星期)|\bthis week\b/iu.test(message);
+  const thisWeek = /(?:本|这)(?:一个?)?(?:周|星期)|\bthis week\b/iu.test(message);
   const lastMonth = /上个?月|\blast month\b/iu.test(message);
-  const thisMonth = /(?:本|这个)月|\bthis month\b/iu.test(message);
+  const thisMonth = /(?:本|这个|这一个)月|\bthis month\b/iu.test(message);
   const yesterday = /昨天|昨日|\byesterday\b/iu.test(message);
   const recent = message.match(/(?:最近|过去|近)\s*(\d{1,3}|七|三十)\s*天|\b(?:last|past)\s+(\d{1,3})\s+days\b/iu);
-  if ([lastWeek, thisWeek, lastMonth, thisMonth, yesterday, Boolean(recent), /今天|今日|\btoday\b/iu.test(message)].filter(Boolean).length > 1) return;
+  // 近一周 and 最近一个月 are the last days up to today, not the calendar week.
+  const recentSpan = /(?:最近|过去|近)(?:这)?[一1]个?(?:周|星期|礼拜|月)/u.exec(message)?.[0];
+  const named = /今天|今日|\btoday\b/iu.test(message);
+  if ([lastWeek, thisWeek, lastMonth, thisMonth, yesterday, Boolean(recent), Boolean(recentSpan), named].filter(Boolean).length > 1) return;
   if (lastWeek || thisWeek) {
     const from = offsetDate(today, -weekdayIndex(today) - (lastWeek ? 7 : 0));
     return { from, to: lastWeek ? offsetDate(from, 6) : today };
@@ -54,15 +57,18 @@ function activityRange(message: string, today: string) {
     if (days < 1 || days > 366) return;
     return { from: offsetDate(today, 1 - days), to: today };
   }
+  if (recentSpan) return { from: offsetDate(today, recentSpan.endsWith("月") ? -29 : -6), to: today };
   if (yesterday) {
     const day = offsetDate(today, -1);
     return { from: day, to: day };
   }
+  // 今天一共 is about today. 到今天一共 is about everything so far.
+  if (named && !/[到至]\s*(?:今天|今日)|从|以来|历史|\b(?:since|until|up to)\b/iu.test(message)) return { from: today, to: today };
   if (otherPeriod.test(message)) return "other";
   // Keep unsupported date phrases out of the local lookup.
   if (/(?:\d{1,2}|[一二三四五六七八九十]+)(?:月|号|日)|(?:前天|去年|今年|过去|最近)|\b(?:year|weeks|months|days ago)\b/iu.test(message)) return;
-  if (!/今天|今日|\btoday\b/iu.test(message) && !ownRecords.test(message)) return;
-  return { from: /今天|今日|\btoday\b/iu.test(message) ? today : offsetDate(today, -weekdayIndex(today)), to: today };
+  if (named || !ownRecords.test(message)) return;
+  return { from: offsetDate(today, -weekdayIndex(today)), to: today };
 }
 
 export type ActivitySummary = {

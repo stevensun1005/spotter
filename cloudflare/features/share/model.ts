@@ -117,7 +117,7 @@ export function shareHeart(input: ShareScope, byId: Readonly<Record<string, Hear
   });
   return visible.map(({ id, title, samples, average, minimum, maximum, from, to }) => ({
     id, title, average, maximum, duration: to - from,
-    minimum: minimum ?? samples.length ? Math.min(...samples.map((sample) => sample.bpm)) : undefined,
+    minimum: minimum ?? (samples.length ? Math.min(...samples.map((sample) => sample.bpm)) : undefined),
     points: samples.map(({ at, bpm }) => ({ time: at - from, bpm })),
   }));
 }

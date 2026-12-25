@@ -62,6 +62,13 @@ test("short how-to questions find their steps without the app's own wording", ()
     ["哪里有动作演示", "exercise-library"],
     ["在哪注销账号", "account-session"],
     ["A1 和 A2 怎么轮换？", "workout-sets"],
+    ["怎么改训练计划", "reschedule"],
+    ["明天有事，训练怎么改到后天", "reschedule"],
+    ["计划排错了怎么改日期", "reschedule"],
+    ["怎么换动作", "workout-exercise-settings"],
+    ["怎么改饮食记录", "nutrition"],
+    ["用户名怎么改", "account"],
+    ["组间休息怎么改", "workout-exercise-settings"],
   ]) {
     assert.equal(topicOf(question), topic, question);
   }
@@ -102,6 +109,12 @@ test("questions about training, food and the body are left for the coach", () =>
     "午餐吃了一碗牛肉面，在哪买的忘了",
     "午餐吃了入口即化的豆腐",
     "帮我改一下明天的训练计划，看哪里能加点背",
+    "我膝盖不舒服，计划怎么改",
+    "这周只能练两天，计划怎么改",
+    "平台期了，计划怎么改",
+    "体重不降怎么改饮食",
+    "肩膀不舒服怎么换动作",
+    "怎么把训练改成四分化",
   ]) {
     assert.equal(topicOf(question), undefined, question);
   }

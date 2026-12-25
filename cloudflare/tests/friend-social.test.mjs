@@ -14,7 +14,7 @@ registerHooks({ resolve(specifier, context, next) {
   return next(specifier, context);
 } });
 
-const { changeSocial, searchPeople, socialState } = await import("../features/friends/social-server.ts");
+const { changeSocial, readSocialPreferences, searchPeople, socialState } = await import("../features/friends/social-server.ts");
 const { readAccountProfile, saveAccountNickname, saveAccountUsername } = await import("../features/auth/profile-server.ts");
 const { updateProfileInput } = await import("../features/auth/profile.ts");
 const { defaultSocialPreferences } = await import("../features/friends/social-model.ts");
@@ -313,4 +313,18 @@ test("accepting a pending request preserves a concurrent code link or buddy rela
   assert.deepEqual((await socialState(db, sam.id)).incoming, []);
   await assert.rejects(respond(db, sam, whilePairing.id, "accept"), { status: 409 });
   assert.equal(db.sqlite.prepare("SELECT COUNT(*) AS count FROM friend_links").get().count, 0);
+});
+
+test("one privacy switch leaves the others as another device set them", async (t) => {
+  const db = fixture(t);
+  addAccount(db, alex);
+  await save(db, alex, { closed: true, recentOnly: true });
+  await changeSocial(db, alex, { action: "social-preferences", preferences: { discoverable: true } });
+  assert.deepEqual(await readSocialPreferences(db, alex.id), { closed: true, discoverable: true, recentOnly: true });
+  await changeSocial(db, alex, { action: "social-preferences", preferences: { closed: false } });
+  assert.deepEqual(await readSocialPreferences(db, alex.id), { closed: false, discoverable: true, recentOnly: true });
+  // An account is found by its user name until it says otherwise, and its first switch does not change that.
+  addAccount(db, sam);
+  await changeSocial(db, sam, { action: "social-preferences", preferences: { recentOnly: true } });
+  assert.deepEqual(await readSocialPreferences(db, sam.id), { closed: false, discoverable: true, recentOnly: true });
 });

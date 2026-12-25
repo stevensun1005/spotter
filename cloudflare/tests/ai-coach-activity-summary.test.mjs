@@ -122,3 +122,14 @@ test("a question about one exercise, a muscle or another period is not answered 
   }
   assert.deepEqual([read("这周一共练了几次").from, read("这周一共练了几次").to], ["2026-11-23", today]);
 });
+
+test("a day or week that is named counts, also with 一共, 近一周 or a polite request", () => {
+  const range = (message) => { const reply = readActivitySummary(message, today, [], own); return typeof reply === "object" ? reply.from + ".." + reply.to : reply; };
+  for (const [message, expected] of [
+    ["今天一共练了多久", "2026-11-24..2026-11-24"], ["training summary for today so far", "2026-11-24..2026-11-24"],
+    ["这一周练了几次", "2026-11-23..2026-11-24"], ["近一周练了几次", "2026-11-18..2026-11-24"], ["最近一个月训练了多久", "2026-10-26..2026-11-24"],
+    ["可以帮我总结这周的训练吗", "2026-11-23..2026-11-24"], ["我需要本周训练统计", "2026-11-23..2026-11-24"],
+  ]) assert.equal(range(message), expected, message);
+  assert.match(range("到今天一共练了几次"), /只能按日期汇总/);
+  for (const message of ["今天可以练多久", "本周还可以练几次", "这周需要练几次"]) assert.equal(range(message), undefined, message);
+});

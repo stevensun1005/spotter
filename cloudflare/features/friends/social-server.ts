@@ -89,17 +89,21 @@ export async function changeSocial(db: D1Database, user: Person, mutation: Socia
   }
   const name = publicName(user.name);
   if (mutation.action === "social-preferences") {
-    const { closed, discoverable, recentOnly } = mutation.preferences;
-    if (discoverable) {
+    // Only the switches that were sent change, so a page opened earlier cannot undo the others.
+    const changed = mutation.preferences;
+    if (changed.discoverable) {
       const account = await db.prepare("SELECT 1 FROM spotter_access_accounts WHERE id = ?").bind(user.id).first();
       if (account) await readAccountProfile(db, user.id);
       else if (name === "训练好友") throw new HttpError(400, "请先设置显示名称，再开启好友搜索。");
     }
+    const { closed, discoverable, recentOnly } = { ...await readSocialPreferences(db, user.id), ...changed };
+    const given = (value?: boolean) => value === undefined ? null : Number(value);
     await db.prepare(
       "INSERT INTO friend_profiles (owner, name, search_name, closed, discoverable, recent_only) VALUES (?, ?, ?, ?, ?, ?) " +
-      "ON CONFLICT(owner) DO UPDATE SET name = excluded.name, search_name = excluded.search_name, closed = excluded.closed, " +
-      "discoverable = excluded.discoverable, recent_only = excluded.recent_only"
-    ).bind(user.id, name, searchName(name), Number(closed), Number(discoverable), Number(recentOnly)).run();
+      "ON CONFLICT(owner) DO UPDATE SET name = excluded.name, search_name = excluded.search_name, closed = COALESCE(?, closed), " +
+      "discoverable = COALESCE(?, discoverable), recent_only = COALESCE(?, recent_only)"
+    ).bind(user.id, name, searchName(name), Number(closed), Number(discoverable), Number(recentOnly),
+      given(changed.closed), given(changed.discoverable), given(changed.recentOnly)).run();
     return;
   }
 

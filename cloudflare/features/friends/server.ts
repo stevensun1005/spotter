@@ -380,19 +380,22 @@ export async function changeFriends(db: D1Database, user: Person, mutation: Frie
   const trainingFlag = self + "_training";
   const nutritionFlag = self + "_nutrition";
   const statusFlag = self + "_nutrition_status";
-  const nutrition = Number(mutation.sharing.nutrition);
+  const stored = (value?: boolean) => value === undefined ? null : Number(value);
+  const nutrition = stored(mutation.sharing.nutrition);
   if (relation.buddy) {
     const updated = await db.prepare(
-      "UPDATE members SET share_nutrition = ? WHERE user = ? AND " +
+      "UPDATE members SET share_nutrition = COALESCE(?, share_nutrition) WHERE user = ? AND " +
       "EXISTS (SELECT 1 FROM members p WHERE p.room = members.room AND p.user = ?)"
     ).bind(nutrition, user.id, mutation.id).run();
     if (!updated.meta.changes) throw friendMissing();
     return;
   }
-  const details = mutation.sharing.nutritionDetails === undefined ? null : Number(mutation.sharing.nutritionDetails);
-  const previouslyShared = "CASE WHEN COALESCE(" + statusFlag + ", " + nutritionFlag + ") = 1 THEN " + nutritionFlag + " ELSE 0 END";
-  const updated = await db.prepare("UPDATE friend_links SET " + trainingFlag + " = ?, " + statusFlag + " = ?, " + nutritionFlag +
-    " = CASE WHEN ? = 1 THEN COALESCE(?, " + previouslyShared + ") ELSE 0 END WHERE first_id = ? AND second_id = ? AND linked = 1")
-    .bind(Number(mutation.sharing.training), nutrition, nutrition, details, first, second).run();
+  const status = "COALESCE(" + statusFlag + ", " + nutritionFlag + ")";
+  const previouslyShared = "CASE WHEN " + status + " = 1 THEN " + nutritionFlag + " ELSE 0 END";
+  const updated = await db.prepare("UPDATE friend_links SET " + trainingFlag + " = COALESCE(?, " + trainingFlag + "), " +
+    statusFlag + " = COALESCE(?, " + statusFlag + "), " +
+    nutritionFlag + " = CASE WHEN COALESCE(?, " + status + ") = 1 THEN COALESCE(?, " + previouslyShared + ") ELSE 0 END " +
+    "WHERE first_id = ? AND second_id = ? AND linked = 1")
+    .bind(stored(mutation.sharing.training), nutrition, nutrition, stored(mutation.sharing.nutritionDetails), first, second).run();
   if (!updated.meta.changes) throw friendMissing();
 }

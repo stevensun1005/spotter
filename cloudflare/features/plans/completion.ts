@@ -18,3 +18,13 @@ export function planCompletions(entries: readonly TrainingEntry[]) {
   }
   return completions;
 }
+
+/**
+ * The check-in that finishes a plan for `me`. A plan shared by the buddy is finished by my own check-in.
+ * Theirs only closes it once its day is over, so I can still do it with them or after them.
+ */
+export function planCompletion(completions: ReturnType<typeof planCompletions>, plan: { id: string; owner: string; data: { date: string } }, me: string, today: string) {
+  const own = completions.get(me)?.get(plan.id);
+  if (own || plan.owner === me || plan.data.date >= today) return own;
+  return completions.get(plan.owner)?.get(plan.id);
+}

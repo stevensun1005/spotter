@@ -1,5 +1,6 @@
 import { dateSchema, shortDate } from "@/shared/dates";
 import type { Plan } from "@/features/plans/model";
+import { useWorkoutPreferences } from "@/features/settings/workout-prefs";
 import { blockTitle, defaultRest, isWarmupMove, restFor, trainingBlocks } from "@/features/training/sequence";
 
 export function DraftProgress({ steps, current }: { steps: readonly string[]; current: number }) {
@@ -10,12 +11,14 @@ export function DraftProgress({ steps, current }: { steps: readonly string[]; cu
   </ol>;
 }
 
-function PlannedSession({ plan, edit }: { plan: Plan; edit?: () => void }) {
+function PlannedSession({ plan: draft, edit }: { plan: Plan; edit?: () => void }) {
+  const rest = defaultRest(draft, useWorkoutPreferences().defaultRest);
+  const plan = { ...draft, defaultRestSeconds: rest };
   const blocks = trainingBlocks(plan.exercises);
   return <details className="plan-draft-session">
     <summary>{plan.title || "未命名训练"} <small>{plan.category}{plan.minutes > 0 ? " · " + plan.minutes + " 分钟" : ""}</small></summary>
     <div className="feature-stack">
-      <p className="muted">默认休息 {defaultRest(plan)} 秒</p>
+      <p className="muted">默认休息 {rest} 秒</p>
       {blocks.map((block, index) => {
         const next = blocks[index + 1];
         const last = [...block.moves].reverse().find((i) => plan.exercises[i].sets === block.rounds)!;

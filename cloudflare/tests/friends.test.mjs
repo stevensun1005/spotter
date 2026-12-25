@@ -251,6 +251,18 @@ test("a one-use friend invite shares work and diet status, with food details opt
   assert.equal(detailed.nutrition[0].grams, 40);
   assert.doesNotMatch(JSON.stringify(detailed.nutrition), /custom-food-id|private-weight/);
 
+  // One switch leaves the others as they are stored.
+  const shared = async () => (await friendDay(db, alex.id, sam.id, date)).friend.shared;
+  await changeFriends(db, sam, { action: "share", id: alex.id, sharing: { training: true } });
+  assert.deepEqual(await shared(), { training: true, nutrition: true, nutritionDetails: true });
+  await changeFriends(db, sam, { action: "share", id: alex.id, sharing: { nutritionDetails: false } });
+  assert.deepEqual(await shared(), { training: true, nutrition: true, nutritionDetails: false });
+  await changeFriends(db, sam, { action: "share", id: alex.id, sharing: { training: false } });
+  await changeFriends(db, sam, { action: "share", id: alex.id, sharing: { nutrition: false } });
+  assert.deepEqual(await shared(), { training: false, nutrition: false, nutritionDetails: false });
+  await changeFriends(db, sam, { action: "share", id: alex.id, sharing: { nutritionDetails: true } });
+  assert.deepEqual(await shared(), { training: false, nutrition: false, nutritionDetails: false }, "details need the status");
+
   await changeFriends(db, sam, { action: "share", id: alex.id, sharing: { ...disabled, nutritionDetails: true } });
   const privateDiet = await friendDay(db, alex.id, sam.id, date);
   assert.equal(privateDiet.dietCheckin, null);

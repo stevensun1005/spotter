@@ -66,6 +66,18 @@ function recordedLoad(line: SetLine, from: Move["unit"], to = from): Load {
   return { weight: convert(line.weight), ...(line.right && { rightWeight: convert(line.right.weight) }) };
 }
 
+/** The completed work sets of the last session with this move, whatever count they had to reach. */
+export function lastWorkingSets(move: Move, history: LoadHistory) {
+  const last = matchingHistory(move, history)[0];
+  if (!last) return [];
+  const sameLoadBasis = isPerSideLoad(last.move) === isPerSideLoad(move);
+  return last.rows.flatMap((line) => {
+    if (!workable(line, 2) || !line.right && !sameLoadBasis) return [];
+    const load = recordedLoad(line, last.move.unit, move.unit);
+    return validLoad(load) ? [{ ...load, reps: repsDone(line) }] : [];
+  });
+}
+
 function validLoad(load: Load) {
   return Math.min(load.weight, effectiveRight(load)) > 0 && Math.max(load.weight, effectiveRight(load)) <= 2000;
 }
