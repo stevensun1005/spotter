@@ -7,7 +7,7 @@ import { Anatomy, type AnatomyVariant } from "@/features/exercises/anatomy";
 import { muscleBlues, neutralMuscle } from "@/features/exercises/muscle-colors";
 import { type ExerciseChoice, useCatalogue } from "@/features/exercises/open-gym";
 import type { Person, TrainingEntry } from "@/shared/state";
-import { displayNumber } from "@/shared/ui";
+import { DateInput, displayNumber } from "@/shared/ui";
 import { offsetDate } from "@/shared/dates";
 import { ActivityCalendar } from "./activity-calendar";
 import {
@@ -180,8 +180,8 @@ export function Stats({ today, logs, self, partner, partnerFrom, onExercise, pin
         {[7, 30, 90, 365].map((days) => <option key={days} value={days}>{days} 天</option>)}
       </select></label>}
       {period === "custom" && <div className="stats-dates">
-        <label>开始日期<input type="date" min="1900-01-01" max={today} value={custom.from} onChange={(e) => { if (e.target.value) setCustom({ ...custom, from: e.target.value }); }} /></label>
-        <label>结束日期<input type="date" min={custom.from} max={today} value={custom.to} onChange={(e) => { if (e.target.value) setCustom({ ...custom, to: e.target.value }); }} /></label>
+        <label>开始日期<DateInput max={today} value={custom.from} onDate={(from) => setCustom({ ...custom, from })} /></label>
+        <label>结束日期<DateInput min={custom.from} max={today} value={custom.to} onDate={(to) => setCustom({ ...custom, to })} /></label>
       </div>}
       <div className="stats-range-row">
         <div className="period-stepper">

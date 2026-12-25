@@ -51,6 +51,11 @@ export function Workout({ data, update, finish, close, pending, error, sync, onE
   const [listOpen, setListOpen] = useState<Record<number, boolean>>({});
   const [focusSet, setFocusSet] = useState<SetPosition>();
   const movedFocus = useRef<SetPosition>(undefined);
+  const page = useRef<HTMLElement>(null);
+  useEffect(() => {
+    // The page with the start button is gone. A screen reader starts reading here.
+    if (document.activeElement === document.body) page.current?.focus({ preventScroll: true });
+  }, []);
   const [panel, setPanel] = useState<"settings" | "note">();
   const [confirmFinish, setConfirmFinish] = useState(false);
   const [endNow, setEndNow] = useState(false);
@@ -253,7 +258,7 @@ export function Workout({ data, update, finish, close, pending, error, sync, onE
     update({ ...data, plan: { ...data.plan, exercises }, rows: next });
   }
 
-  return <main className="training-page" aria-label="正在训练">
+  return <main className="training-page" aria-label="正在训练" ref={page} tabIndex={-1}>
     <div className="training-shell workout-shell" data-workout-layout={prefs.layout}>
       <header className="workout-header">
         <h1 className="sr-only">正在训练</h1>

@@ -55,10 +55,11 @@ export function scopeBackup(file: Backup, scope: DataScope): Backup {
 }
 
 /**
- * Splits a file into requests of at most `limit` bytes. A check-in travels with its heart rate, because the server skips
+ * Splits a file into requests of at most `limit` bytes. The server checks every field of a request, so small parts keep
+ * each one within its processing time. A check-in travels with its heart rate, because the server skips
  * heart rate whose check-in is not in the same request.
  */
-export function splitBackup(file: Backup, limit = 2_000_000): Backup[] {
+export function splitBackup(file: Backup, limit = 100_000): Backup[] {
   const encoder = new TextEncoder();
   const parts: Backup[] = [];
   let used = limit;

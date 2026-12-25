@@ -19,7 +19,7 @@ import {
 } from "./late-views";
 import { asDate, momentText } from "@/shared/dates";
 import { loadLateModules } from "@/shared/late-view";
-import { Toast } from "@/shared/ui";
+import { Toast, useLostFocus } from "@/shared/ui";
 import { useTrainingNavigation } from "@/features/training/navigation";
 import { TrainingNotice } from "@/features/training/training-notice";
 import { TrainingUnavailable } from "@/features/training/training-unavailable";
@@ -99,6 +99,10 @@ const primaryTabs = [
   { id: "stats", label: "统计", icon: BarChart3 },
   { id: "friends", label: "好友", icon: Users },
 ] as const;
+const viewNames: Record<View, string> = {
+  today: "今日", plans: "训练计划", programs: "训练周期", assistant: "AI 教练", coaching: "教练与学员", stats: "统计", friends: "好友",
+  nutrition: "饮食记录", body: "身体数据", data: "数据导出与导入", settings: "设置",
+};
 const pageTitles: Partial<Record<View, string>> = {
   programs: "训练周期", friends: "好友",
   coaching: "教练与学员", body: "身体数据", data: "数据导出与导入", settings: "设置",
@@ -236,6 +240,8 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
   useEffect(() => recordsLoaded ? loadLateModules() : undefined, [recordsLoaded]);
   const [overlay, setOverlay] = useState<Overlay | null>(null);
   const trainingNav = useTrainingNavigation(initialWorkoutId ?? null);
+  const main = useRef<HTMLElement>(null);
+  useLostFocus(main, trainingNav.id ? "training" : view);
   const [draftsReady, setDraftsReady] = useState(false);
   const [busy, setBusy] = useState(false);
   const [warning, setWarning] = useState("");
@@ -976,7 +982,7 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
   const calendarOpen = view === "stats" && statsTab === "history";
   return <AnatomySubject.Provider value={me.anatomyVariant}><OwnMoves.Provider value={ownMoves}><div className={calendarOpen ? "app app-history" : "app"}>
     <div className="stage">
-      <main className={view === "today" ? "content content-today" : view === "nutrition" ? "content content-nutrition" : assistantPage ? "content content-coach" : "content"}>
+      <main ref={main} tabIndex={-1} aria-label={viewNames[view]} className={view === "today" ? "content content-today" : view === "nutrition" ? "content content-nutrition" : assistantPage ? "content content-coach" : "content"}>
         {cloud === signedOut && <section className="card sync-notice" role="alert">
           <strong>{signedOut}</strong>
           <p>重新登录前，训练和打卡只保存在这个浏览器里，其他改动无法保存。{pendingCheckins.length > 0 && "有 " + pendingCheckins.length + " 次打卡等待上传。"}</p>

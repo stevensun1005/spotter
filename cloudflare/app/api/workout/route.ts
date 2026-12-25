@@ -52,6 +52,11 @@ function ownEntry({ payload, templatePlan, ...row }: Row): Entry {
   return entry.kind === "plan" && templatePlan ? { ...entry, data: resolvePlanTemplate(entry.data, JSON.parse(templatePlan)) } : entry;
 }
 
+/** The caller's own record with the stored text as it is, which spares reading and writing a whole training history again. */
+function storedEntry({ payload, templatePlan: _none, ...row }: Row) {
+  return JSON.stringify(row).slice(0, -1) + ',"data":' + payload + "}";
+}
+
 // The caller's own records written since `from`. A deleted plan or draft keeps its row under another kind.
 async function ownChanges(db: D1Database, owner: string, pair: readonly [string, string, string] | null, from: string): Promise<StateChanges> {
   const { results } = await db.prepare("SELECT e.id, e.owner, e.kind, e.payload, e.updated, json_extract(t.payload, '$.plan') AS templatePlan " +
@@ -140,7 +145,7 @@ export async function GET(request?: Request) {
   ]);
   const sharedPlanIds = new Set((partnerPlans?.results ??
     rows.results.filter((row) => row.owner === partner && row.kind === "plan")).map((row) => row.id));
-  const entries: Entry[] = rows.results.flatMap((row): Entry[] => {
+  const visible = (row: Row): Entry[] => {
     const entry = ownEntry(row);
     const own = entry.owner === me.id;
     if (!own && !stillPaired) return [];
@@ -155,10 +160,12 @@ export async function GET(request?: Request) {
       return [{ ...entry, updated: entry.data.date, data: publicPartnerSession(entry.data, sharedPlanId) }];
     }
     return [entry];
-  });
+  };
+  const entries = rows.results.flatMap((row) => row.owner === me.id && row.kind !== "cheer" && !row.templatePlan ? storedEntry(row)
+    : visible(row).map((entry) => JSON.stringify(entry)));
   const variants = new Map(profiles.results.map(({ owner, variant }) => [owner, anatomyVariant(variant)]));
-  const state: State = {
-    me: { ...me, anatomyVariant: variants.get(me.id) }, entries,
+  const state: Omit<State, "entries"> = {
+    me: { ...me, anatomyVariant: variants.get(me.id) },
     room: member && (!partner || stillPaired) ? {
       connectionId: member.connectionId,
       invite: member.creator === me.id && !partner ? member.invite : null,
@@ -173,7 +180,10 @@ export async function GET(request?: Request) {
     } : null,
     ...(coachPlans?.count ? { coachPlans: coachPlans.count } : {}),
   };
-  return reply(historyFrom ? { ...state, historyFrom, completedPlanIds: completedPlans?.results.map(({ id }) => id) ?? [] } : state, 200, headers);
+  const rest = JSON.stringify(historyFrom ? { ...state, historyFrom, completedPlanIds: completedPlans?.results.map(({ id }) => id) ?? [] } : state);
+  return new Response('{"entries":[' + entries.join(",") + "]," + rest.slice(1), {
+    headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...headers },
+  });
 }
 
 export const POST = api(async (request) => {

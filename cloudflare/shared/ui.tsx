@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ComponentProps, type ReactNode, type RefObject } from "react";
 import { Check, CirclePlay, ExternalLink, X } from "lucide-react";
 
 export const displayNumber = (value: number) => new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 1 }).format(value);
@@ -51,6 +51,31 @@ export function Dialog({ title, onClose, children, className = "" }: {
     {children}
     <p className="sr-only" role="status">{announcement}</p>
   </dialog>;
+}
+
+/**
+ * A date field that also takes a typed date. Browsers report the year 0002 on the way to 2026, so the field keeps
+ * what was typed and passes on only dates within its limits.
+ */
+export function DateInput({ value, min = "1900-01-01", max, onDate, ...input }: {
+  value: string; min?: string; max?: string; onDate: (date: string) => void;
+} & Omit<ComponentProps<"input">, "type" | "value" | "min" | "max" | "onChange" | "onBlur">) {
+  const [typed, setTyped] = useState<string>();
+  return <input {...input} type="date" value={typed ?? value} min={min} max={max} onBlur={() => setTyped(undefined)} onChange={(event) => {
+    const date = event.target.value;
+    setTyped(date);
+    if (date && date >= min && (!max || date <= max)) onDate(date);
+  }} />;
+}
+
+/** Moves focus to the new page when the pressed control left with the old one. A screen reader then reads on from there. */
+export function useLostFocus(target: RefObject<HTMLElement | null>, page: unknown) {
+  const shown = useRef(page);
+  useEffect(() => {
+    if (shown.current === page) return;
+    shown.current = page;
+    if (!document.activeElement || document.activeElement === document.body) target.current?.focus({ preventScroll: true });
+  }, [page, target]);
 }
 
 export function VideoLink({ url }: { url: string }) {

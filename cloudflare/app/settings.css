@@ -59,8 +59,8 @@
 :root[data-spotter-exercise-names="en"] .catalogue-english-name { display: inline; }
 :root[data-spotter-exercise-names="both"] .catalogue-english-name { display: block; font-size: .77rem; font-weight: 500; color: var(--muted); }
 
-:root[data-spotter-text="compact"] { font-size: 15px; }
-:root[data-spotter-text="large"] { font-size: 18px; }
+:root[data-spotter-text="compact"] { font-size: 93.75%; }
+:root[data-spotter-text="large"] { font-size: 112.5%; }
 :root[data-spotter-accent="mint"] { --lime: #aaf0c1; }
 :root[data-spotter-accent="blue"] { --lime: #a9ddff; }
 :root[data-spotter-accent="violet"] { --lime: #dac3ff; }

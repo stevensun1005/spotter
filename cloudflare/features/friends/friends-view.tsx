@@ -9,7 +9,7 @@ import { fromCatalogue, useCatalogue } from "@/features/exercises/open-gym";
 import { signInPath } from "@/features/auth/paths";
 import { errorText } from "@/shared/client";
 import { offsetDate, shortDate } from "@/shared/dates";
-import { avatar, Dialog, displayNumber } from "@/shared/ui";
+import { avatar, DateInput, Dialog, displayNumber, useLostFocus } from "@/shared/ui";
 import type { Friend, FriendDay, FriendFeed as Feed, FriendList, FriendMutation, SharedMeal, SharedWorkout, SharedWorkoutSummary } from "./model";
 import type { FriendRequest, SocialMutation, SocialPerson, SocialPreferences, SocialState } from "./social-model";
 import { EngagementButton } from "./engagement-panel";
@@ -503,6 +503,8 @@ export function FriendsView({ enabled, owner, today, initialFriendId, initialDat
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
   const friend = friends?.friends.find((item) => item.id === active);
+  const page = useRef<HTMLElement>(null);
+  useLostFocus(page, friend?.id);
   const remark = friend && remarks?.values[friend.id];
   const invite = friends?.invite;
   const day = useFriendDay(enabled && !sharingOnly ? friend?.id : undefined, date, dayRevision);
@@ -704,7 +706,7 @@ export function FriendsView({ enabled, owner, today, initialFriendId, initialDat
     </> : <>{privacy}{feedback}{friendList}</>}
   </div>;
 
-  return <div className="friends-page feature-stack">
+  return <section className="friends-page feature-stack" ref={page} tabIndex={-1} aria-label={friend ? remark ?? friend.name : "好友"}>
     {friend ? <>
       <div className="friend-detail-heading">
         <button className="text-button friend-back" type="button" onClick={back}><ArrowLeft size={17} aria-hidden="true" /> 返回好友</button>
@@ -718,11 +720,10 @@ export function FriendsView({ enabled, owner, today, initialFriendId, initialDat
               onClick={() => setRemarkOpen(true)}><Pencil size={15} aria-hidden="true" /> {remark ? "编辑备注" : "添加备注"}</button>)}</div>
       </div>
       <section className="card padded feature-stack">
-        <div className="section-head"><h2>{date === today ? "今天" : shortDate(date)}的记录</h2></div>
+        <div className="section-head"><h2>{date === today ? "今天" : (date.slice(0, 4) === today.slice(0, 4) ? "" : date.slice(0, 4) + "年") + shortDate(date)}的记录</h2></div>
         <div className="friend-date">
           <button className="icon-button" type="button" disabled={date <= "1900-01-01"} aria-label="前一天" onClick={() => setDate(offsetDate(date, -1))}><ChevronLeft size={19} /></button>
-          <input type="date" value={date} min="1900-01-01" max={today} aria-label="好友记录日期"
-            onChange={(event) => { if (event.target.value && event.target.value <= today && event.target.value >= "1900-01-01") setDate(event.target.value); }} />
+          <DateInput value={date} max={today} aria-label="好友记录日期" onDate={setDate} />
           <button className="icon-button" type="button" disabled={date >= today} aria-label="后一天" onClick={() => setDate(offsetDate(date, 1))}><ChevronRight size={19} /></button>
         </div>
         {!day && <p className="muted" role="status">正在读取当天记录…</p>}
@@ -821,5 +822,5 @@ export function FriendsView({ enabled, owner, today, initialFriendId, initialDat
         {feedback}
       </div>
     </Dialog>}
-  </div>;
+  </section>;
 }

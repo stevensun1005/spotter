@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { Delete, Keyboard } from "lucide-react";
 
 type Action = { text: ReactNode; name: string; press: () => void; disabled?: boolean; active?: boolean; hidden?: boolean };
@@ -11,6 +11,12 @@ export function WorkoutKeypad({ label, value, decimal, invalid, press, close, le
   press: (key: string) => void; close: () => void; left: Action[]; right: Action[];
   weightStep?: { amount: number; adjust: (direction: -1 | 1) => void };
 }) {
+  const pad = useRef<HTMLElement>(null);
+  useEffect(() => {
+    // The 数字键盘 button makes way for the pad, so the focus moves into it.
+    if (document.activeElement === document.body) pad.current?.focus({ preventScroll: true });
+  }, []);
+
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
       if (event.ctrlKey || event.metaKey || event.altKey) return;
@@ -29,7 +35,7 @@ export function WorkoutKeypad({ label, value, decimal, invalid, press, close, le
     ? <span aria-hidden="true" />
     : <button type="button" className="pad-action" aria-label={name} aria-pressed={active} disabled={disabled} onClick={press}>{text}</button>;
 
-  return <section className="workout-keypad" aria-label="训练数字键盘">
+  return <section className="workout-keypad" aria-label="训练数字键盘" ref={pad} tabIndex={-1}>
     <div className="keypad-heading">
       <div><span>{label}</span><strong aria-live="polite" aria-invalid={invalid}>{value || "—"}</strong></div>
       {weightStep && <div className="keypad-weight-step">

@@ -46,6 +46,26 @@ test("an unchanged state answers 304 without reading the training records", asyn
   assert.equal((await load("alex", "W/\"broken\"")).status, 200);
 });
 
+test("the whole state returns records exactly as they are stored", async (t) => {
+  const db = database(t);
+  db.pair("alex", "sam");
+  const id = randomUUID();
+  const note = "引号\" 反斜杠\\ 换行\n 分隔\u2028 表情💪 {\"entries\":[]}";
+  await send("alex", { action: "log", id, data: { ...session("推"), note } });
+  await send("sam", { action: "log", id: randomUUID(), data: { ...session("拉"), note: "只给自己看" } });
+  await send("alex", { action: "draft", id: randomUUID(), data: session("草稿", false) });
+  const { body } = await load("alex");
+  assert.equal(body.me.id, "alex");
+  assert.equal(body.room.partner.id, "sam");
+  assert.equal(body.entries.length, 3);
+  const own = body.entries.find((entry) => entry.id === id);
+  assert.equal(own.data.note, note);
+  for (const { id: entry, owner, kind, updated, payload } of db.sqlite.prepare("SELECT id, owner, kind, updated, payload FROM entries WHERE owner = 'alex'").all()) {
+    assert.deepEqual(body.entries.find((item) => item.id === entry), { id: entry, owner, kind, updated, data: JSON.parse(payload) });
+  }
+  assert.ok(!JSON.stringify(body.entries.filter(({ owner }) => owner === "sam")).includes("只给自己看"));
+});
+
 test("clients that do not ask for changes keep the whole state and get no tag", async (t) => {
   database(t);
   await send("alex", { action: "log", id: randomUUID(), data: session("推") });

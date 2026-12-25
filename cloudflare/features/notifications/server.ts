@@ -17,6 +17,9 @@ const day = 86_400_000;
 const senderName = accountName("n.actor", "'训练好友'");
 const buddyCanRead = "EXISTS (SELECT 1 FROM members viewer JOIN members peer ON viewer.room = peer.room " +
   "WHERE viewer.user = n.recipient AND peer.user = n.actor AND viewer.room = n.reference)";
+// The training partner comes first when a sender has more devices to reach than one request may push to.
+const trainingPartner = "EXISTS (SELECT 1 FROM members viewer JOIN members peer ON viewer.room = peer.room " +
+  "WHERE viewer.user = n.recipient AND peer.user = n.actor)";
 const friendCanRead = sharedCheckinCondition("n.recipient", "n.actor") +
   " AND (NOT EXISTS (SELECT 1 FROM friend_profiles f WHERE f.recent_only = 1 " +
   "AND f.owner IN (n.actor, n.recipient)) OR n.created_at >= ?)";
@@ -176,7 +179,7 @@ async function deliver(db: D1Database, env: Cloudflare.Env, events: Notification
     "JOIN spotter_access_accounts receiver ON receiver.id = n.recipient " +
     "LEFT JOIN notification_preferences p ON p.owner = n.recipient " +
     "WHERE n.id IN (SELECT value FROM json_each(?)) AND d.environment IN (SELECT value FROM json_each(?)) " +
-    "AND s.expires_at > ? AND " + receiveEnabled + " AND " + canRead + eligibility.sql + " ORDER BY d.updated_at DESC LIMIT 20"
+    "AND s.expires_at > ? AND " + receiveEnabled + " AND " + canRead + eligibility.sql + " ORDER BY " + trainingPartner + " DESC, d.updated_at DESC LIMIT 20"
   ).bind(JSON.stringify(events.map(({ id }) => id)), JSON.stringify(environments), Math.floor(now / 1_000), now - 2 * day,
     ...eligibility.args)
     .all<NotificationTarget>();

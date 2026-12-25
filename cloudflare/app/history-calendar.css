@@ -157,3 +157,8 @@
 .history-day-sort-row > .history-day-record { flex: 1; min-width: 0; }
 .history-day-sort-row > .history-day-record:disabled { opacity: 1; }
 .history-day-sort-controls { display: flex; gap: 4px; flex: none; }
+/* On its side a phone has no room for six readable weeks, so the page scrolls. */
+@media (max-height: 500px) {
+  .app.app-history { height: auto; min-height: 100dvh; overflow: visible; }
+  .history-week-grid { grid-auto-rows: minmax(56px, 1fr); }
+}

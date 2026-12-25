@@ -146,7 +146,7 @@
 .catalogue-attribution a { text-decoration: underline; }
 .dialog.catalogue-picker-dialog { width: min(720px, calc(100% - 26px)); }
 .catalogue-picker-dialog .catalogue-rail, .catalogue-picker-dialog .catalogue-jumps { top: 69px; }
-.catalogue-picker-dialog .catalogue-section, .catalogue-picker-dialog .catalogue-search-line { scroll-margin-block-start: 75px; }
+.catalogue-picker-dialog .catalogue-section, .catalogue-picker-dialog .catalogue-search-line { scroll-margin-block-start: 9px; }
 @media (min-width: 900px) {
   .training-sections .catalogue-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }

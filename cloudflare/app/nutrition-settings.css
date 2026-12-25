@@ -23,7 +23,7 @@
 .nutrition-target-field-label { display: flex; align-items: center; gap: 5px; }
 .nutrition-target-field-label i { width: 7px; height: 7px; border-radius: 50%; flex: none; }
 .nutrition-daily-targets .field-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.nutrition-daily-targets h3 { scroll-margin-block-start: 72px; }
+.nutrition-daily-targets h3 { scroll-margin-block-start: 6px; }
 .nutrition-settings-caption { padding: 0 13px 10px; }
 .nutrition-goal-save { justify-self: start; }
 .nutrition-estimate-card summary svg { transition: transform .18s ease; }

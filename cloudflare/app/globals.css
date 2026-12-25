@@ -52,6 +52,8 @@ button { cursor: pointer; }
 button:disabled { cursor: default; opacity: .56; }
 button, a, input, textarea, select, summary { outline-offset: 3px; }
 :focus-visible { outline: 2px solid #5c802b; }
+/* Containers take focus only so that a screen reader starts reading there. */
+[tabindex="-1"]:is(main, section):focus-visible { outline: none; }
 button, a { touch-action: manipulation; }
 svg { flex: none; }
 small { font-size: .81rem; }
@@ -222,6 +224,9 @@ small { font-size: .81rem; }
 @supports not selector(:popover-open) { .toast:not([hidden]) { display: flex; } }
 :root:has(.dialog[open]) { overflow: hidden; }
 .dialog::backdrop { background: #15201680; }
+/* A focused field is not left behind the bars that stay in place. */
+.dialog { scroll-padding-block: 66px 72px; }
+:root:has(.primary-nav) { scroll-padding-block-end: calc(76px + env(safe-area-inset-bottom, 0px)); }
 .dialog-heading { display: flex; justify-content: space-between; align-items: center; gap: 11px; position: sticky; top: 0; z-index: 1; padding: 13px 18px; background: var(--card); border-bottom: 1px solid var(--stroke); }
 .dialog-heading h2 { font-size: 1.16rem; font-weight: 780; overflow-wrap: anywhere; }
 .dialog-body { padding: 16px 18px 19px; }

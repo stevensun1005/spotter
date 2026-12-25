@@ -54,21 +54,23 @@ export function firstOpenDay(request: Request, now = Date.now()) {
 }
 
 const usableMinutes = "CASE WHEN typeof(duration) IN ('integer', 'real') AND duration > 0 THEN MIN(360, ROUND(duration)) ELSE 45 END";
+const entryDay = "json_extract(payload, '$.date')";
 // Planned minutes come from the owner's plans, using the linked template's current duration. Done minutes come from
 // every check-in, including template, free and cardio workouts. A plan that was completed on another day counts
 // only where it was done. Each day takes the larger of the two totals, and a plan or check-in without a duration
-// counts as 45. The account's plans and check-ins are read once and reused for all three parts.
+// counts as 45. Only the week is read by date. All check-ins are passed once, to find plans done on another day.
 const carbMinutes =
-  "WITH items AS MATERIALIZED (SELECT id, kind, json_extract(payload, '$.date') AS day, json_extract(payload, '$.planId') AS plan, " +
-  "json_extract(payload, '$.templateId') AS template, json_extract(payload, '$.minutes') AS minutes, " +
-  "json_extract(payload, '$.plan.minutes') AS planned FROM entries WHERE owner = ? AND kind IN ('plan', 'log')), " +
-  "calendar AS (SELECT e.day, 0 AS done, " +
-  "CASE WHEN t.id IS NULL THEN e.minutes ELSE json_extract(t.payload, '$.plan.minutes') END AS duration " +
-  "FROM items e LEFT JOIN personal_library t ON t.owner = ? AND t.kind = 'template' AND t.id = e.template " +
-  "WHERE e.kind = 'plan' AND e.day BETWEEN ? AND ? " +
-  "AND NOT EXISTS (SELECT 1 FROM items log WHERE log.kind = 'log' AND log.plan = e.id AND log.day <> e.day) " +
+  "WITH plans AS MATERIALIZED (SELECT id, " + entryDay + " AS day, json_extract(payload, '$.templateId') AS template, " +
+  "json_extract(payload, '$.minutes') AS minutes FROM entries WHERE owner = ? AND kind = 'plan' AND " + entryDay + " BETWEEN ? AND ?), " +
+  "moved AS MATERIALIZED (SELECT p.id FROM entries log JOIN plans p ON p.id = json_extract(log.payload, '$.planId') " +
+  "WHERE log.owner = ? AND log.kind = 'log' AND json_extract(log.payload, '$.date') <> p.day), " +
+  "calendar AS (SELECT p.day, 0 AS done, " +
+  "CASE WHEN t.id IS NULL THEN p.minutes ELSE json_extract(t.payload, '$.plan.minutes') END AS duration " +
+  "FROM plans p LEFT JOIN personal_library t ON t.owner = ? AND t.kind = 'template' AND t.id = p.template " +
+  "WHERE p.id NOT IN (SELECT id FROM moved) " +
   "UNION ALL SELECT day, 1, CASE WHEN typeof(minutes) IN ('integer', 'real') AND minutes > 0 THEN minutes ELSE planned END " +
-  "FROM items WHERE kind = 'log' AND day BETWEEN ? AND ?) " +
+  "FROM (SELECT " + entryDay + " AS day, json_extract(payload, '$.minutes') AS minutes, json_extract(payload, '$.plan.minutes') AS planned " +
+  "FROM entries WHERE owner = ? AND kind = 'log' AND " + entryDay + " BETWEEN ? AND ?)) " +
   "SELECT day, MIN(360, MAX(SUM(CASE WHEN done = 0 THEN " + usableMinutes + " ELSE 0 END), " +
   "SUM(CASE WHEN done = 1 THEN " + usableMinutes + " ELSE 0 END))) AS minutes FROM calendar GROUP BY day";
 
@@ -84,7 +86,7 @@ export async function readCarbTraining(owner: string, day: string,
   const stored = () => db.prepare("SELECT id, json_extract(payload, '$.tier') AS tier FROM personal_library " +
     "WHERE owner = ? AND kind = 'carb-day' AND id BETWEEN ? AND ?").bind(owner, start, end);
   const [training, saved] = await Promise.all([
-    db.prepare(carbMinutes).bind(owner, owner, start, end, start, end).all<{ day: string; minutes: number }>(),
+    db.prepare(carbMinutes).bind(owner, start, end, owner, owner, owner, start, end).all<{ day: string; minutes: number }>(),
     stored().all<{ id: string; tier: string }>(),
   ]);
   const minutes = Array<number>(7).fill(0);
