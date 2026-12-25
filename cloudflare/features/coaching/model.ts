@@ -30,13 +30,15 @@ export type CoachingRole = "coach" | "student";
 export type CoachingLink = {
   id: string; coachId: string; coachName: string; studentId: string; studentName: string;
   shareDetails: boolean; createdAt: string; endedAt: string | null;
+  /** Everything ever sent over this link. The list of assignments holds only the newest. */
+  sentCount?: number;
 };
 export type CoachingProgress = { total: number; completed: number; inProgress: number };
 export type CoachingAssignment = {
   id: string; linkId: string; viewerRole: CoachingRole; title: string; note: string;
   coachName: string; studentName: string; kind: "plan" | "program"; startDate: string;
   weeks: number; sessionCount: number; status: "pending" | "accepted" | "declined" | "cancelled";
-  createdAt: string; acceptedAt: string | null; programId: string; progress: CoachingProgress | null;
+  createdAt: string; acceptedAt: string | null; programId: string; progress: CoachingProgress | null; relationshipActive: boolean;
 };
 export type CoachingSource = {
   id: string; kind: "plan" | "template" | "program"; title: string; startDate: string; weeks: number; sessionCount: number; expectedHash?: string;
@@ -47,7 +49,7 @@ export type CoachingActual = {
   minutes: number; exercises: { name: string; unit: Move["unit"]; sets: Pick<SetLine, "weight" | "reps" | "seconds" | "right" | "kind" | "rpe">[] }[];
 };
 export type CoachingSession = {
-  id: string; title: string; date: string; status: "pending" | "inProgress" | "completed" | "removed";
+  id: string; title: string; date: string; status: "pending" | "inProgress" | "completed" | "removed" | "unscheduled";
   actual: CoachingActual | null;
 };
 export type CoachingAssignmentDetail = {

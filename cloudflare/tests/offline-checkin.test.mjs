@@ -351,6 +351,7 @@ test("workout overview and explicit history keep private data scoped and preserv
     CREATE TABLE friend_profiles(owner TEXT PRIMARY KEY, recent_only INTEGER DEFAULT 0);
     CREATE TABLE personal_library(owner TEXT, kind TEXT, id TEXT, payload TEXT);
     CREATE TABLE buddy_workout_appointments(id TEXT PRIMARY KEY, room TEXT, recipient TEXT, starts_at INTEGER, status TEXT);
+    CREATE TABLE coaching_assignments(id TEXT PRIMARY KEY, student_id TEXT, status TEXT);
   `);
   worker.owner = owner;
   const today = Date.now();

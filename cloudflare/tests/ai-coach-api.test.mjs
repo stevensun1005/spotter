@@ -826,6 +826,30 @@ test("guided drafts validate selected conditions and authorization before the Cl
   assert.equal(sqlite.prepare("SELECT COUNT(*) AS count FROM ai_coach_budget").get().count, 0);
 });
 
+test("drafts are told about rest days, and weeks without enough open days are refused before the Claude call", async (t) => {
+  const { sqlite, calls, respond } = setup(t);
+  const schedule = (values, account = owner) => sqlite.prepare("INSERT OR REPLACE INTO personal_library(owner,kind,id,day,payload,updated) VALUES(?,'schedule','schedule','',?,?)")
+    .run(account.userId, JSON.stringify({ kind: "schedule", values }), timestamp);
+  schedule({ weekdays: [5], dates: ["2026-11-27", "2026-12-20"] });
+  schedule({ weekdays: [0, 1, 2, 3, 4, 5, 6], dates: [] }, second);
+  await checked(post(owner, draftRequest));
+  const context = () => JSON.stringify(calls.at(-1).messages);
+  assert.match(context(), /不安排训练.*2026-11-27.*2026-11-28/);
+  assert.doesNotMatch(context(), /2026-12-20|2026-11-26/);
+  await checked(post(owner, chat));
+  assert.doesNotMatch(context(), /不安排训练/);
+
+  const dates = ["2026-11-25", "2026-11-29", "2026-12-02", "2026-12-06"];
+  respond(() => providerDrafts(dates.map((day) => ({ ...plan, date: day, minutes: 35 }))));
+  assert.equal((await checked(post(owner, guidedRequest))).draft.plans.length, 4);
+  assert.match(context(), /2026-11-27.*2026-11-28.*2026-12-05/);
+  const sent = calls.length;
+  schedule({ weekdays: [0, 1, 2, 3, 4], dates: ["2026-12-05"] });
+  const refused = await checked(post(owner, guidedRequest), 400);
+  assert.match(refused.error, /2026-12-02 至 2026-12-08 除去你设置的休息日只剩 1 天，排不下每周 2 次/);
+  assert.equal(calls.length, sent);
+});
+
 test("guided drafts use questionnaire data only, retain catalogue IDs and review on distinct scheduled dates", async (t) => {
   const { sqlite, calls, respond } = setup(t);
   saveEntry(sqlite, owner, crypto.randomUUID(), "plan", { ...plan, title: "PRIVATE_OWN_PLAN" });

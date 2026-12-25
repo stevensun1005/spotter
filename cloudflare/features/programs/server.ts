@@ -19,8 +19,16 @@ function record(row: StoredProgram): ProgramRecord {
   return { ...programSchema.parse(JSON.parse(row.payload)), revision: row.revision, updatedAt: row.updated_at, scheduledAt: row.scheduled_at };
 }
 
+/**
+ * A single workout from a coach is stored as a cycle of one session. Once it is on the calendar it is an ordinary plan, and listing
+ * it here would push the person's own cycles out of the newest 100. One that is not on the calendar stays, so it can be moved.
+ */
+export const ownCycle = "NOT EXISTS (SELECT 1 FROM coaching_assignments a JOIN entries e ON e.owner = a.student_id " +
+  "AND e.id = json_extract(training_programs.payload, '$.sessions[0].id') " +
+  "WHERE a.program_id = training_programs.id AND a.student_id = training_programs.owner AND a.kind = 'plan')";
+
 export async function readPrograms(owner: string, provided?: D1Database): Promise<ProgramRecord[]> {
-  const { results } = await database(provided).prepare("SELECT payload, revision, updated_at, scheduled_at FROM training_programs WHERE owner = ? ORDER BY updated_at DESC LIMIT 100").bind(owner).all<StoredProgram>();
+  const { results } = await database(provided).prepare("SELECT payload, revision, updated_at, scheduled_at FROM training_programs WHERE owner = ? AND " + ownCycle + " ORDER BY updated_at DESC LIMIT 100").bind(owner).all<StoredProgram>();
   return results.map(record);
 }
 export async function readProgram(owner: string, id: string, provided?: D1Database): Promise<ProgramRecord> {

@@ -15,11 +15,14 @@ export async function readPlanSchedule(db: D1Database, owner: string) {
 
 export async function checkPlanDates(db: D1Database, owner: string, plans: { id: string; data: Plan }[]) {
   const schedule = await readPlanSchedule(db, owner);
+  const refused = new Set<string>();
   for (const { id, data } of plans) {
-    if (!blocked(schedule.settings, data.date)) continue;
+    if (!blocked(schedule.settings, data.date) || refused.has(data.date)) continue;
     const old = await db.prepare("SELECT json_extract(payload, '$.date') AS date FROM entries WHERE owner = ? AND id = ? AND kind = 'plan'").bind(owner, id).first<string>("date");
-    if (old !== data.date) throw new HttpError(409, data.date + " 已设置为不安排训练。");
+    if (old !== data.date) refused.add(data.date);
   }
+  // One refused day keeps the whole batch out, so all of them are named at once.
+  if (refused.size) throw new HttpError(409, [...refused].sort().join("、") + " 已设置为不安排训练。");
   return schedule.revision;
 }
 

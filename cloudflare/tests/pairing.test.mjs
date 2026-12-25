@@ -91,6 +91,29 @@ test("an unanswered training invitation reaches the partner's home page and leav
   assert.equal((await load("sam")).room.invitation, undefined);
 });
 
+test("a plan from a coach shows on the learner's home page until it is answered", async (t) => {
+  const db = database(t);
+  const state = async (owner, tag) => {
+    signIn(owner);
+    const response = await GET(request("/api/workout?changes=1", undefined, tag ? { "If-None-Match": tag } : {}));
+    return { status: response.status, tag: response.headers.get("etag"), body: response.status === 304 ? undefined : await response.json() };
+  };
+  const before = await state("sam");
+  assert.equal("coachPlans" in before.body, false);
+  db.sqlite.prepare("INSERT INTO coaching_links(id,coach_id,coach_name,student_id,student_name,share_details,created_at) VALUES('link','alex','A','sam','S',0,'2026-12-01')").run();
+  db.sqlite.prepare("INSERT INTO coaching_assignments(id,link_id,coach_id,student_id,request_hash,kind,payload,revision,program_id,note,created_at) " +
+    "VALUES('one','link','alex','sam','h','plan','{}','r','p','','2026-12-01')").run();
+  const waiting = await state("sam", before.tag);
+  assert.equal(waiting.status, 200);
+  assert.equal(waiting.body.coachPlans, 1);
+  assert.equal((await state("sam", waiting.tag)).status, 304);
+  assert.equal((await state("alex")).body.coachPlans, undefined);
+  db.sqlite.prepare("UPDATE coaching_assignments SET status='declined'").run();
+  const answered = await state("sam", waiting.tag);
+  assert.equal(answered.status, 200);
+  assert.equal(answered.body.coachPlans, undefined);
+});
+
 test("entering a coach's code again after a lost answer returns the same connection", async (t) => {
   const db = database(t);
   const [coach, learner, other] = ["coach", "learner", "other"].map((id) => ({ id: db.account(id), name: id }));

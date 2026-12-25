@@ -30,6 +30,7 @@
 .page-heading.friends-heading { align-items: center; margin-bottom: 12px; }
 .friends-heading > .button { white-space: nowrap; }
 .home-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-block-end: 12px; }
+.home-coach-plans { margin-block-end: 12px; }
 .home-toolbar-start { display: flex; align-items: center; gap: 8px; }
 .home-toolbar .icon-button { width: 44px; height: 44px; border-radius: 12px; background: var(--card); color: var(--text); }
 .home-toolbar .icon-button:hover { background: var(--mint); }

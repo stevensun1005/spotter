@@ -19,7 +19,9 @@ export type PlanEntry = EntryBase & { kind: "plan"; data: Plan };
 export type TrainingEntry = EntryBase & { kind: "draft" | "log"; data: Session };
 export type CheerEntry = EntryBase & { kind: "cheer"; data: { date: string } };
 export type Entry = PlanEntry | TrainingEntry | CheerEntry;
-export type State = { me: Person; room: Pair | null; entries: Entry[] };
+export type State = { me: Person; room: Pair | null; entries: Entry[];
+  /** How many plans from a coach wait for this person's answer. Left out when there are none. */
+  coachPlans?: number };
 
 export function isTraining(entry: Entry): entry is TrainingEntry {
   return entry.kind === "draft" || entry.kind === "log";

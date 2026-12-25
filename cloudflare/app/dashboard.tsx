@@ -998,6 +998,9 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
             {rejectedCheckins.map((item) => <div key={item.id}><span>{shortDate(item.data.date)} · {item.data.plan.title}</span>
               <button className="button outline small" type="button" onClick={() => open({ kind: "log", log: item })}>处理</button></div>)}
           </section>}
+          {Boolean(state.coachPlans) && <button className="import-callout home-coach-plans" type="button" onClick={() => go("coaching")}>
+            <span className="tile lilac"><GraduationCap size={20} aria-hidden="true" /></span>
+            <span><strong>教练发来 {state.coachPlans} 份计划</strong><small>预览并确认后加入你的日历</small></span><ChevronRight size={18} aria-hidden="true" /></button>}
           {demo && <p className="muted home-demo">正在查看示例数据。<a href={signInPath()}>登录训练搭子</a>以同步记录。</p>}
           <div id="today-nutrition" hidden={nutritionPreferences.collapsed}>
             {!nutritionPreferences.collapsed && <HomeNutrition key={viewer?.id ?? "guest"} owner={viewer?.id ?? ""} today={today} revision={diaryRevision}
@@ -1009,6 +1012,7 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
           <h1>{heading}</h1>
           {view === "friends" && <button className="button outline small" type="button" onClick={() => go("coaching")}>
             <GraduationCap size={16} aria-hidden="true" /> 教练与学员
+            {Boolean(state.coachPlans) && <span className="coach-waiting">{state.coachPlans}<span className="sr-only"> 份计划待接收</span></span>}
           </button>}
         </div>}
 
@@ -1116,7 +1120,7 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
           void refresh();
         }} />}
         <div hidden={view !== "programs"}><ProgramView active={view === "programs"} enabled={Boolean(viewer)} today={today} templates={templates.map((item) => ({ id: item.id, plan: item.plan }))} saved={() => { void refresh(); void library.load(); }} /></div>
-        <div hidden={view !== "coaching"}><CoachingView active={view === "coaching"} enabled={Boolean(viewer)} today={today}
+        <div hidden={view !== "coaching"}><CoachingView active={view === "coaching"} enabled={Boolean(viewer)} today={today} waiting={Boolean(state.coachPlans)}
           templates={templates.map(({ id, plan }) => ({ id, plan }))}
           plans={pendingPlans.filter((item) => item.owner === me.id).map(({ id, data }) => ({ id, plan: data }))}
           saved={() => { void refresh(); void library.load(); }} /></div>

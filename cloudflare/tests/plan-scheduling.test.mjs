@@ -119,6 +119,17 @@ test("overdue standalone suggestions skip unavailable days without committing or
   assert.equal(read(b).data.date, date(26));
 });
 
+test("a batch with several rest days names all of them", async (t) => {
+  const { db, entry } = fixture(t);
+  await saveLibrary(owner, { kind: "schedule", values: { weekdays: [6], dates: [date("25")] } }, null);
+  const kept = id();
+  entry(kept, "plan", plan("原有计划", date("25")));
+  const items = [date("29"), date("27"), date("25"), date("25")].map((day, index) => ({ id: id(), data: plan("新计划" + index, day) }));
+  await assert.rejects(writePlans(db, owner, items, stamp, { skipExisting: true }),
+    (error) => error.status === 409 && error.message === "2026-11-25、2026-11-29 已设置为不安排训练。");
+  await assert.doesNotReject(writePlans(db, owner, [{ id: kept, data: plan("改名", date("25")), revision: stamp }], stamp, {}));
+});
+
 test("schedule or training changes invalidate a reviewed move and its final SQL write", async (t) => {
   const { db, entry, read } = fixture(t);
   const [first, next, programId] = Array.from({ length: 3 }, id);

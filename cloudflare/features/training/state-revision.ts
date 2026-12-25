@@ -7,12 +7,15 @@ const format = 1;
 // Writes are stamped by whichever server handled them. Reading slightly before the known stamp covers clock differences.
 const overlapMs = 5_000;
 
+/** Plans a coach sent to this person that are neither accepted nor declined. */
+export const waitingCoachPlans = "SELECT COUNT(*) AS count FROM coaching_assignments WHERE student_id = ? AND status = 'pending'";
+
 export type StateRevision = { shared: string; own: string };
 
 /**
  * Identifies everything GET /api/workout depends on without reading the training records.
  * `own` is the caller's newest write, `shared` covers the rest: the pair, the partner's visible records, templates,
- * body profiles, an unanswered training invitation, the date and the requested scope. Every write to `entries` stamps `updated` and deletions leave a row.
+ * body profiles, an unanswered training invitation, plans from a coach that wait for an answer, the date and the requested scope. Every write to `entries` stamps `updated` and deletions leave a row.
  */
 export async function stateRevision(db: D1Database, me: { id: string; name: string }, member: Membership | null,
   today: string, scope: string): Promise<StateRevision> {
@@ -23,9 +26,9 @@ export async function stateRevision(db: D1Database, me: { id: string; name: stri
     "(SELECT updated FROM entries WHERE owner = ? AND kind NOT IN ('draft', 'deleted-draft') ORDER BY updated DESC LIMIT 1) AS partner, " +
     "(SELECT COUNT(*) || ' ' || MAX(updated) FROM personal_library WHERE owner = ? AND kind = 'template') AS templates, " +
     "(SELECT GROUP_CONCAT(owner || ' ' || updated) FROM personal_library WHERE kind = 'body-profile' AND owner IN (?, ?)) AS profiles, " +
-    "(SELECT id " + waitingInvitation + ") AS invitation, " +
+    "(SELECT id " + waitingInvitation + ") AS invitation, (" + waitingCoachPlans + ") AS coachPlans, " +
     friendDateLimited("?") + " AS recentOnly"
-  ).bind(me.id, partner, me.id, me.id, partner, me.id, member?.connectionId ?? "", Date.now(), me.id, partner)
+  ).bind(me.id, partner, me.id, me.id, partner, me.id, member?.connectionId ?? "", Date.now(), me.id, me.id, partner)
     .first<{ own: string | null } & Record<string, unknown>>();
   const { own, ...rest } = row ?? { own: null };
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(

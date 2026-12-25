@@ -12,7 +12,7 @@ import { ownTemplateJoin } from "@/features/plans/template-server";
 import { updateLog } from "@/features/history/update-log";
 import { checkinOwnerMatches, checkinProblem } from "@/features/training/checkin-outbox";
 import { syncWorkoutProteinMeal } from "@/features/training/protein-nutrition";
-import { changesFrom, parseRevisionTag, revisionTag, stateRevision } from "@/features/training/state-revision";
+import { changesFrom, parseRevisionTag, revisionTag, stateRevision, waitingCoachPlans } from "@/features/training/state-revision";
 import type { StateChanges } from "@/features/training/state-changes";
 import { buddyCheckins, friendCurrentDay, friendDateLimited, friendDateVisible } from "@/features/friends/server";
 import { waitingInvitation } from "@/features/friends/appointments";
@@ -114,7 +114,7 @@ export async function GET(request?: Request) {
     "OR (e.kind = 'cheer' AND json_extract(e.payload, '$.connection') = ? AND json_extract(e.payload, '$.recipient') = ?)))" : "";
   const ownCheerArgs = pair ? [pair[0], pair[2], ...pair] : [];
   const partnerArgs = pair ? [pair[2], ...pair, ...partnerDoneVisible.args, ...partnerPlanVisible.args, pair[0], me.id] : [];
-  const [rows, partnerCheckins, stillPaired, profiles, partnerPlans, completedPlans, invitation] = await Promise.all([
+  const [rows, partnerCheckins, stillPaired, profiles, partnerPlans, completedPlans, invitation, coachPlans] = await Promise.all([
     env.DB.prepare("SELECT e.id, e.owner, e.kind, e.payload, e.updated, json_extract(t.payload, '$.plan') AS templatePlan FROM entries e" + ownTemplateJoin +
       "WHERE ((e.owner = ? AND (e.kind IN ('plan', 'draft', 'log')" + ownCheer + "))" + partnerFilter + ")" +
       dateFilter + " ORDER BY e.updated DESC")
@@ -136,6 +136,7 @@ export async function GET(request?: Request) {
     ).bind(me.id, historyFrom).all<{ id: string }>() : undefined,
     pair && !history ? env.DB.prepare("SELECT id, starts_at AS startsAt " + waitingInvitation)
       .bind(me.id, pair[0], Date.now()).first<{ id: string; startsAt: number }>() : undefined,
+    history ? undefined : env.DB.prepare(waitingCoachPlans).bind(me.id).first<{ count: number }>(),
   ]);
   const sharedPlanIds = new Set((partnerPlans?.results ??
     rows.results.filter((row) => row.owner === partner && row.kind === "plan")).map((row) => row.id));
@@ -170,6 +171,7 @@ export async function GET(request?: Request) {
         ...(invitation ? { invitation } : {}),
       } : {}),
     } : null,
+    ...(coachPlans?.count ? { coachPlans: coachPlans.count } : {}),
   };
   return reply(historyFrom ? { ...state, historyFrom, completedPlanIds: completedPlans?.results.map(({ id }) => id) ?? [] } : state, 200, headers);
 }
