@@ -81,8 +81,8 @@ test("questions, negation, critiques and unrelated plans stay in free chat", () 
 });
 
 test("a meal named only as a time of day is not a meal report", () => {
-  for (const message of ["吃了晚饭再去健身房", "吃了饭才有时间", "我吃了午饭就练"]) assert.equal(reportsEatenMeal(message), false, message);
-  for (const message of ["吃了晚饭，牛肉面一碗", "吃了饭团", "吃了晚饭后又吃了一个苹果", "晚上吃了牛肉面"]) assert.equal(reportsEatenMeal(message), true, message);
+  for (const message of ["吃了晚饭再去健身房", "吃了饭才有时间", "我吃了午饭就练", "吃了晚饭还有两小时才练", "吃了晚饭再练一小时", "吃了晚饭有点撑"]) assert.equal(reportsEatenMeal(message), false, message);
+  for (const message of ["吃了晚饭，牛肉面一碗", "吃了饭团", "吃了晚饭后又吃了一个苹果", "刚吃了早饭还有一杯豆浆", "吃了晚饭再来一碗汤", "晚上吃了牛肉面"]) assert.equal(reportsEatenMeal(message), true, message);
 });
 
 test("a meal can be logged for any stated day", () => {

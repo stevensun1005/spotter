@@ -183,6 +183,16 @@ test("pasted lines keep weights, minutes and rest, and unread lines are reported
     [8, 7, 7.5, undefined, undefined, undefined, undefined, undefined]);
   const intervals = "推日\n冲刺30秒，慢跑90秒，8组\n胸肌 每周2次 16组\n卧推 4×8";
   assert.deepEqual(unreadImportLines(intervals), ["冲刺30秒，慢跑90秒，8组", "胸肌 每周2次 16组"]);
+  // The 组 of 组间休息, 第1组 and 共18组 is not the number of sets of a movement.
+  assert.deepEqual(move("深蹲 4×8 组间休息2分钟"), { name: "深蹲", sets: 4, reps: 8, weight: 0, ...kg, restSeconds: 120 });
+  assert.deepEqual(move("12.5kg 哑铃弯举 3×12"), { name: "哑铃弯举", sets: 3, reps: 12, weight: 12.5, ...kg });
+  assert.equal(move("平板支撑 1分钟 共3组").sets, 3);
+  assert.deepEqual(unreadImportLines("深蹲\n第1组 12次 40kg\n第2组 10次 50kg"), ["第1组 12次 40kg", "第2组 10次 50kg"]);
+  for (const title of ["胸背训练 60分钟 共18组", "推日 60分钟 6组动作"]) {
+    const [plan] = parseImport(title + "\n卧推 4×8", today);
+    assert.deepEqual([plan.title, plan.minutes, plan.exercises.length], [title, 60, 1]);
+  }
+  assert.equal(parseImport("| 组别 | 动作 | 组数 | 次数 |\n|---|---|---|---|\n| 1 | 卧推 | 4 | 8 |", today)[0].exercises[0].sets, 4);
   // Cardio with its minutes is listed, and is neither the length nor the name of the training.
   const mixed = "热身 10分钟\n**划船** — 4×8\nA1. 卧推 4×8\n跑步机 20分钟\n预计时长：60分钟";
   const [day] = parseImport(mixed, today);

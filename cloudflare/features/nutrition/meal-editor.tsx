@@ -96,6 +96,7 @@ export function MealEditor({ owner, meal, initial, initialFood, initialGrams, in
 
   function setManual(next: "manual" | "personal") {
     setMode(next);
+    setNewFoodId(crypto.randomUUID());
     setEditingFood(undefined);
     setKeptFoodId(undefined);
     setReviewingPhoto(false);
@@ -217,6 +218,7 @@ export function MealEditor({ owner, meal, initial, initialFood, initialGrams, in
           setPhotoEstimate(undefined);
           setError("");
           setReviewingPhoto(true);
+          setNewFoodId(crypto.randomUUID());
           setMode("personal");
         }} /> : choosing ? <>
           <label className="food-search"><Search size={18} aria-hidden="true" /><input type="search" aria-label="搜索食物"

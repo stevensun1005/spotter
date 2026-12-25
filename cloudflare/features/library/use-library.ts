@@ -53,6 +53,8 @@ export function useLibrary(enabled: boolean, date?: string, body: boolean | { si
    * Both read the stored records, so the page shows them and the next form starts from them.
    */
   function reread(reason: unknown): never {
+    // Another day may be open by now. Reading this one again would cancel its request.
+    if (currentUrl.current !== url) throw reason;
     if (!(reason instanceof ClientError) || reason.status === 409 || reason.status >= 500) void load(undefined, true);
     throw reason;
   }

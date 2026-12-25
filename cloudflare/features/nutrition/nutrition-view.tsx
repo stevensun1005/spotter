@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type MouseEvent } from "react";
 import {
   Apple, ArrowLeft, BarChart3, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CupSoda, Flame,
   Mic, Pencil, Plus, Scale, Settings2, Share2, Trash2, Utensils, WandSparkles,
@@ -78,6 +78,7 @@ export function NutritionView({ enabled, today, owner = "", records = [], initia
   const [toolsExpanded, setToolsExpanded] = useState(true);
   // What the date field shows while it is open. A date that is still being typed is not a day yet.
   const [chosenDate, setChosenDate] = useState<string>();
+  const returnToDate = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [confirm, setConfirm] = useState("");
@@ -120,6 +121,15 @@ export function NutritionView({ enabled, today, owner = "", records = [], initia
     return updated;
   }
   const keep = async (item: LibraryItem) => { await persist(item); };
+  // Closing the date field on mouse down would move this button away from under the pointer before the click.
+  function keepDateOpen(event: MouseEvent) {
+    if (chosenDate !== undefined) event.preventDefault();
+  }
+  function focusDate(button: HTMLButtonElement | null) {
+    if (!button || !returnToDate.current) return;
+    returnToDate.current = false;
+    button.focus();
+  }
   function changeDate(next: string) {
     if (!dateSchema.safeParse(next).success || next < minDate || next > maxDate) return;
     setDate(next); setConfirm(""); setError(""); close();
@@ -183,14 +193,16 @@ export function NutritionView({ enabled, today, owner = "", records = [], initia
     <header className="nutrition-detail-header" aria-label="饮食记录">
       <button className="icon-button" type="button" onClick={onBack} aria-label="返回首页"><ArrowLeft size={20} aria-hidden="true" /></button>
       <div className="nutrition-date-nav">
-        <button className="icon-button" type="button" disabled={date <= minDate} onClick={() => changeDate(offsetDate(date, -1))} aria-label="上一天">
+        <button className="icon-button" type="button" disabled={date <= minDate} onMouseDown={keepDateOpen}
+          onClick={() => { setChosenDate(undefined); changeDate(offsetDate(date, -1)); }} aria-label="上一天">
           <ChevronLeft size={19} aria-hidden="true" /></button>
         {chosenDate !== undefined ? <input type="date" aria-label="饮食日期" min={minDate} max={maxDate} value={chosenDate} autoFocus
           onChange={(event) => { setChosenDate(event.target.value); changeDate(event.target.value); }} onBlur={() => setChosenDate(undefined)}
-          onKeyDown={(event) => { if (event.key === "Escape" || event.key === "Enter") setChosenDate(undefined); }} /> :
-          <button className="button outline nutrition-current-date" type="button" onClick={() => setChosenDate(date)} aria-label="选择饮食日期">
+          onKeyDown={(event) => { if (event.key === "Escape" || event.key === "Enter") { returnToDate.current = true; setChosenDate(undefined); } }} /> :
+          <button ref={focusDate} className="button outline nutrition-current-date" type="button" onClick={() => setChosenDate(date)} aria-label="选择饮食日期">
             {date === today ? "今天" : shortDate(date)}</button>}
-        <button className="icon-button" type="button" disabled={date >= maxDate} onClick={() => changeDate(offsetDate(date, 1))} aria-label="下一天">
+        <button className="icon-button" type="button" disabled={date >= maxDate} onMouseDown={keepDateOpen}
+          onClick={() => { setChosenDate(undefined); changeDate(offsetDate(date, 1)); }} aria-label="下一天">
           <ChevronRight size={19} aria-hidden="true" /></button>
         {date !== today && chosenDate === undefined && <button className="text-button" type="button" onClick={() => changeDate(today)}>回今天</button>}
       </div>

@@ -94,8 +94,11 @@ const chineseNamedMealReport = new RegExp(
 );
 const englishMealReport = /^(?:(?:today|yesterday|this (?:morning|afternoon|evening)|last night)[,\s]+)?i\s+(?:just\s+)?(?:ate|drank)\s+([\s\S]+)$/iu;
 const mealReportDiscussion = /[?？]|(?:能不能|可不可以|会不会|适不适合|有没有|怎么样|合不合适|该不该|怎么办|要不要|建议|该怎么|如何|热量多少|多少(?:热量|千卡|卡路里)|吗[。.!！\s]*$)|\b(?:should i|would it|is that|how (?:many|much)|what if|can i|will it)\b/iu;
-// 吃了晚饭再去健身房 says when someone trains, not what was eaten.
-const mealAsTime = /^(?:个|顿|点)?(?:[早中午晚]?饭|[早午晚]餐)\s*(?:以后|之后|后|再|才|就|去|来|还|也|没|要|不)(?![^]*[吃喝])/u;
+// 吃了晚饭再去健身房 says when someone trains, not what was eaten. 吃了早饭还有一杯牛奶 does name the food.
+const anyCount = "[一二两三四五六七八九十半\\d]+";
+const foodAmount = "(?!\\s*(?:了|有)?\\s*" + anyCount + "\\s*(?:个?(?:小时|钟头)|分钟|点|会|直|起|定|般|样))\\s*[又要点加]?了?\\s*(?:有(?!时间|空|力气|事|课|点)|是|" + anyCount + ")";
+const mealAsTime = new RegExp("^(?:个|顿|点)?(?:[早中午晚]?饭|[早午晚]餐)\\s*(?:以后|之后|后|去|有[点些]|感觉|觉得|再(?!(?:来|加)" + foodAmount + ")|" +
+  "(?:来|还|也|才|就|没|要|不)(?!" + foodAmount + "))(?![^]*[吃喝])", "u");
 const nonFoodObject = /^(?:(?:[零一二两三四五六七八九十百半\d.]+\s*)?(?:颗|粒|片|剂|个|口|次)\s*)?(?:药(?:物|片|丸|了|\s|[。.!！]|$)|维生素(?:片|软糖)|抗生素|止痛药|退烧药|亏|苦头|闭门羹|官司|哑巴亏|西北风|[“「『"‘'])/u;
 
 export function reportsEatenMeal(text: string) {

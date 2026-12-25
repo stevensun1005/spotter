@@ -7,6 +7,8 @@ const weightText = "(\\d+(?:\\.\\d+|,\\d(?!\\d))?)\\s*(kg|lbs?|公斤|千克|磅
 const range = "\\s*[-–~～至]\\s*";
 const minuteUnit = "分钟|分(?![组腿])|min(?:ute)?s?\\b";
 const secondUnit = "秒钟?|sec(?:ond)?s?\\b|s\\b";
+// The 组 of 组间休息 does not count sets.
+const setUnit = "(?:组(?!间|休|歇)|sets?\\b(?!\\s*rest))";
 const countUnit = "次|reps?\\b";
 // 每侧10次 is ten repetitions, done on both sides.
 const side = "(?:(?:左右)?(?:每侧|每边|每腿|每手|单侧|单边|各))";
@@ -17,9 +19,9 @@ const setsFirst = new RegExp("^(.+?)" + gap + "(\\d{1,2})\\s*(?:(?:组|sets?\\b)
   "(\\d{1,3})(?![\\d.]|\\s*(?:kg|lb|公斤|千克|磅))(?:" + range + "(\\d{1,3}))?\\s*(" + minuteUnit + "|" + secondUnit + "|" + countUnit + ")?(.*)$", "iu");
 // 卧推 每组8次 4组 · 卧推 8次×4组 · 平板支撑 60秒 3组. The units are required, because 8×4 alone means eight sets.
 const repsFirst = new RegExp("^(.+?)" + gap + "(?:每组\\s*)?(?:" + side + "\\s*)?(\\d{1,3})(?:" + range + "(\\d{1,3}))?\\s*(" + minuteUnit + "|" + secondUnit + "|" + countUnit + ")(?:\\s*(\\d{1,2})\\s*秒)?" +
-  "\\s*(?:" + by + "|[，,、])?\\s*(?:共|做)?\\s*(\\d{1,2})\\s*(?:组|sets?\\b)(.*)$", "iu");
+  "\\s*(?:" + by + "|[，,、])?\\s*(?:共|做)?\\s*(\\d{1,2})\\s*" + setUnit + "(.*)$", "iu");
 // 卧推 12×4组 names its sets, so the other number is the repetitions.
-const setsNamed = new RegExp("^(.+?)" + gap + "(\\d{1,3})(?:" + range + "(\\d{1,3}))?\\s*" + by + "\\s*(\\d{1,2})\\s*(?:组|sets?\\b)(.*)$", "iu");
+const setsNamed = new RegExp("^(.+?)" + gap + "(\\d{1,3})(?:" + range + "(\\d{1,3}))?\\s*" + by + "\\s*(\\d{1,2})\\s*" + setUnit + "(.*)$", "iu");
 // 卧推 60kg×10×4 is weight × repetitions × sets.
 const weightFirst = new RegExp("^(.+?)\\s*[：:|]?\\s*" + weightText + "\\s*" + by + "\\s*(\\d{1,3})(?:" + range + "(\\d{1,3}))?\\s*(?:次|reps?)?\\s*" + by + "\\s*(\\d{1,2})(?!\\d)\\s*(?:组|sets?)?(.*)$", "i");
 const trailingWeight = new RegExp("^(.*?[^\\s，,：:@|])[\\s，,：:@|]*" + weightText + "$", "i");
@@ -54,6 +56,8 @@ function readSets(line: string) {
   }
   const swapped = repsFirst.exec(line);
   if (!swapped || /(?:休息|间歇|rest)\s*[：:]?\s*$/i.test(swapped[1])) return;
+  // 胸背训练 60分钟 共18组 describes the whole training.
+  if (isMinutes(swapped[4]) && Number(swapped[2]) >= 10 && (/共\s*\d+\s*组/.test(line) || /(?:训练|日|day)\s*$/i.test(swapped[1]))) return;
   const [, name, low, high, unit, extra, sets, rest] = swapped;
   return { name, sets, low, high, unit, extra, rest };
 }
@@ -61,8 +65,10 @@ function readSets(line: string) {
 // 每个动作3组12次 and 热身2组15次 describe the training without naming a movement.
 // 冲刺30秒，慢跑90秒，8组 alternates two efforts, and 胸肌 每周2次 16组 is a weekly amount.
 const notAName = /\d\s*(?:秒|分钟|min(?:ute)?s?\b|sec(?:ond)?s?\b)|(?:每|一)(?:周|天|日|个?月)\s*$/i;
-const notAMove = /^(?:(?:每个|每项|所有|全部|其他|其它|其余|以上|各个?)的?(?:动作|练习)?|动作|热身|正式组|训练)$/u;
+const notAMove = /^(?:(?:每个|每项|所有|全部|其他|其它|其余|以上|各个?)的?(?:动作|练习)?|第|动作|热身|正式组|训练)$/u;
 
+// 共18组 and 6组动作 count the whole training.
+const wholeAmount = /共\s*\d+\s*组|\d+\s*组动作/g;
 const warmUp = /^(?:热身|拉伸|有氧|跑步|慢跑|快走|爬坡|单车|椭圆机|划船机|warm|cool|stretch|cardio|treadmill|run)\D{0,12}\d/i;
 
 /** `partly` says that the line holds more than the movement that was read. */
@@ -120,9 +126,11 @@ type Table = { name: number; sets: number; reps: number; rest: number; effort: n
 function readHeader(line: string): Table | undefined {
   const cells = line.split("|");
   const column = (pattern: RegExp) => cells.findIndex((cell) => pattern.test(cell));
+  // 组别 and 组间休息 do not hold the number of sets.
+  const setCount = column(/组数|\bsets?\b/i);
   const weight = column(/重量|负重|weight|load/i);
-  const table = { name: column(/动作|名称|项目|练习|exercise|movement|lift/i), sets: column(/组数|^\s*组|sets?\b/i), reps: column(/次数|^\s*次|reps?\b/i),
-    rest: column(/休息|间歇|\brest/i), effort: column(/\bRPE\b/i), weight, unit: /kg|公斤|千克|lbs?\b|磅/i.exec(cells[weight] ?? "")?.[0] ?? "" };
+  const table = { name: column(/动作|名称|项目|练习|exercise|movement|lift/i), sets: setCount < 0 ? column(/^\s*组(?![别合间号])/) : setCount,
+    reps: column(/次数|^\s*次|reps?\b/i), rest: column(/休息|间歇|\brest/i), effort: column(/\bRPE\b/i), weight, unit: /kg|公斤|千克|lbs?\b|磅/i.exec(cells[weight] ?? "")?.[0] ?? "" };
   return table.name >= 0 && table.sets >= 0 && table.reps >= 0 ? table : undefined;
 }
 
@@ -147,7 +155,7 @@ export function readPlanText(raw: string) {
   let table: Table | undefined;
   let before: number | undefined;
   for (const row of plainDigits(raw).split("\n")) {
-    const line = row.trim().replace(/^[\s#*>•-]+|^\d+[.)、]\s*/g, "").replace(/\*\*/g, "").replace(/^\||\|$/g, "").trim();
+    const line = row.trim().replace(/^[\s#*>•-]+|^\d+[.)、](?!\d)\s*/g, "").replace(/\*\*/g, "").replace(/^\||\|$/g, "").trim();
     // A Markdown table also has a ruler and a header row.
     if (line.includes("|") && !/\d/.test(line)) { if (/\p{L}/u.test(line)) table = readHeader(line); continue; }
     if (!/[\p{L}\d]/u.test(line) || line.includes("https://")) continue;
@@ -160,7 +168,7 @@ export function readPlanText(raw: string) {
     if (read.partly || table && !read.move.weight && !table.unit && /[1-9]/.test(line.split("|")[table.weight] ?? "")) partlyRead.push(line);
   }
   // The name of the training stands above its movements. 热身 10分钟 is not a name.
-  const heading = others.slice(0, before).find((line) => !line.includes("|") && !warmUp.test(line) && !looksLikeSets.test(line) && !restTime.test(line));
+  const heading = others.slice(0, before).find((line) => !line.includes("|") && !warmUp.test(line) && !looksLikeSets.test(line.replace(wholeAmount, "")) && !restTime.test(line));
   let minutes = 0;
   // 跑步机 20分钟 is a part of the training that could not be read, not its length.
   const timed = others.filter((line) => line === heading || /时长|用时|时间|预计|约|全程|总|共|训练|duration|total|time|about|approx/i.test(line) || !/\p{L}/u.test(line.replace(/分钟|min(?:ute)?s?/gi, ""))).find((line) => {
