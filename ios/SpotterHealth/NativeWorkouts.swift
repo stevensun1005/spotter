@@ -49,6 +49,7 @@ struct NativeWorkoutView: View {
     var refreshNutritionWeek: ((Date, Bool) async -> Void)? = nil
     @Environment(\.spotterInteractionMotion) private var motion
     @Environment(\.spotterGuide) private var guide
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var nutritionCollapsed = false
     @State private var homeHeaderCompression: CGFloat = 0
     @AppStorage(NativePreferenceKey.weeklyCheckins) private var showCheckins = true
@@ -381,7 +382,7 @@ struct NativeWorkoutView: View {
             Spacer()
             Button { openAllPlans?() } label: {
                 Label("全部计划", systemImage: "chevron.right")
-                    .labelStyle(.titleAndIcon).font(.subheadline.weight(.semibold))
+                    .labelStyle(.titleAndIcon).spotterText(15, .semibold)
                     .frame(minHeight: 44)
                     .contentShape(Rectangle())
             }.buttonStyle(.spotterPress).foregroundStyle(accent.tint)
@@ -739,14 +740,16 @@ struct NativeWorkoutView: View {
                     plan.exercises.isEmpty ? "" : "\(plan.exercises.count) 个动作",
                     entry.durationMinutes > 0 ? "\(entry.durationMinutes) 分钟" : ""]
             .filter { !$0.isEmpty }.joined(separator: " · ")
+        let large = dynamicTypeSize.isAccessibilitySize
+        let buttons = large ? AnyLayout(VStackLayout(spacing: 7)) : AnyLayout(HStackLayout(spacing: 7))
         return VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 10) {
                 tile(video == nil ? "dumbbell" : "play.rectangle", size: 36)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(plan.displayTitle).font(.subheadline.weight(.bold))
-                        .lineLimit(1).minimumScaleFactor(0.8)
+                        .lineLimit(large ? 2 : 1).minimumScaleFactor(0.8)
                     Text(meta).font(.caption).foregroundStyle(SpotterPalette.muted)
-                        .lineLimit(1).minimumScaleFactor(0.8)
+                        .lineLimit(large ? 3 : 1).minimumScaleFactor(0.8)
                 }
                 Spacer(minLength: 0)
                 if entry.owner == store.owner {
@@ -757,7 +760,7 @@ struct NativeWorkoutView: View {
                 }
             }
             .frame(minHeight: 44)
-            HStack(spacing: 7) {
+            buttons {
                 Button {
                     store.start(plan: plan, id: entry.id)
                     openWorkout()

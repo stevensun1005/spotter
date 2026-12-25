@@ -29,7 +29,8 @@ struct NativeCatalogueSmoke {
         let cable = index.results(query: "绳索下压")
         precondition(cable.sections.flatMap(\.rows).count == 1)
         precondition(index.family(for: cable.sections[0].rows[0])?.id == "cable-triceps")
-        for name in ["绳索夹胸", "史密斯卧推", "器械划船", "哑铃推胸", "绳索卷腹", "助力引体向上", "pushup", "pull ups"] {
+        for name in ["绳索夹胸", "史密斯卧推", "器械划船", "哑铃推胸", "绳索卷腹", "助力引体向上", "pushup", "pull ups",
+                     "史密斯机卧推", "弓箭步", "保加利亚深蹲", "绳索臀后踢"] {
             precondition(index.results(query: name).count > 0, "Common names find catalogue moves: \(name)")
         }
         // 说法和目录不同时仍能找到，数量与网页的搜索相同。

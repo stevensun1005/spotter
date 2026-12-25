@@ -4,7 +4,6 @@ set -uo pipefail
 cd "$(dirname "$0")/../.."
 export UI_WORK="$PWD/work/ui-check"; OUT="$UI_WORK/out"; mkdir -p "$OUT"
 sudo systemsetup -settimezone America/Toronto >/dev/null 2>&1
-swiftc -o "$UI_WORK/regex" .github/ui-check/regex.swift && "$UI_WORK/regex"
 # The app is checked against the server that is deployed together with it. Only this checkout changes, nothing is committed.
 git fetch --quiet --depth 1 origin claude/project-thread-1hcw3m && git checkout --quiet FETCH_HEAD -- cloudflare \
   && git checkout --quiet HEAD -- cloudflare/shared/product-help.json && echo "server from $(git rev-parse --short FETCH_HEAD)"
@@ -41,15 +40,21 @@ xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b > /dev/null
 xcrun simctl keychain "$UDID" add-root-cert "$UI_WORK/cert.pem"
 xcrun simctl install "$UDID" "$APP" && echo installed
 xcrun simctl privacy "$UDID" grant photos app.spotter.health
-rm -rf /tmp/ui-shots
+rm -rf /tmp/ui-shots; mkdir -p "$OUT/samples"
+# Where the app's main thread spends its time while the flows run.
+(for _ in $(seq 1 400); do P=$(pgrep -x Spotter | head -1)
+  [ -n "$P" ] && sample "$P" 2 20 -mayDie -file "$OUT/samples/$(date +%H%M%S).txt" >/dev/null 2>&1; sleep 4; done) &
+SAMPLER=$!
 SHOTS=/tmp/ui-shots xcodebuild test -project .github/ui-check/UICheck.xcodeproj -scheme UICheck -destination "id=$UDID" \
   -derivedDataPath work/ui-derived -resultBundlePath "$OUT/result.xcresult" -only-testing:UICheck/Flows > "$OUT/test.log" 2>&1
+kill $SAMPLER 2>/dev/null; python3 .github/ui-check/samples.py "$OUT/samples" | head -500; rm -rf "$OUT/samples"
 echo "--- driver"; tail -60 "$OUT/driver.log" | cut -c1-500
 cat "$OUT/test.log" | grep -E "error:|Test Case|UICHECK|TEST" | cut -c1-400 | head -400
 tail -40 "$UI_WORK/worker.log" > "$OUT/worker-tail.log"; grep -cE " (4|5)[0-9][0-9] " "$UI_WORK/worker.log"
 grep -E " (4|5)[0-9][0-9] " "$UI_WORK/worker.log" | sort | uniq -c | head -20
 mkdir -p "$OUT/shots"; cp -R /tmp/ui-shots/. "$OUT/shots/" 2>/dev/null; ls -la "$OUT/shots" | head -80
 for f in "$OUT"/shots/*.png; do sips -Z 900 -s format jpeg -s formatOptions 40 "$f" --out "${f%.png}.jpg" >/dev/null 2>&1 && rm "$f"; done
+for f in "$OUT"/shots/*.txt; do echo "TREE $(basename "$f")"; grep -E "label|identifier|value" "$f" | grep -vE "Key,|Keyboard" | sed 's/0x[0-9a-f]*, //' | cut -c1-220 | head -140; done
 # Synthetic screens only. Printed so that they can be read from the job log.
 for f in "$OUT"/shots/*.jpg; do echo "IMG-BEGIN $(basename "$f")"; base64 -i "$f" | fold -w 4000; echo "IMG-END"; done
 rm -rf "$OUT/result.xcresult"

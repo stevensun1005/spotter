@@ -309,6 +309,9 @@ struct NativeAccountAvatarEditor: View {
                 HStack(spacing: 9) { editorActions }
                 VStack(spacing: 8) { editorActions }
             }
+            if draft != nil, !isSaving {
+                Text("这是预览，点「保存头像」后才会更换。").font(.footnote).foregroundStyle(SpotterPalette.muted)
+            }
             if let note {
                 Label(note, systemImage: hasError ? "exclamationmark.circle" : "checkmark.circle")
                     .font(.footnote).foregroundStyle(hasError ? SpotterPalette.danger : SpotterPalette.muted)

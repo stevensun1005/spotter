@@ -30,7 +30,7 @@ struct NativeNutritionCarbCycleSettings: View {
     let owner: String
     let date: Date
     let payload: NutritionPayload
-    let onOpenGoals: () -> Void
+    let goals: () -> AnyView
     @State private var mode: Mode
     @State private var schedule: Schedule
     @State private var days: [CarbDay]
@@ -38,18 +38,19 @@ struct NativeNutritionCarbCycleSettings: View {
     @State private var fixedGrams: [String: String]
     @State private var tierSelection: TierSelection?
     @State private var confirmsStop = false
+    @State private var showsGoals = false
     @State private var busy = false
     @State private var error: String?
 
     private static let weekdayTitles = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
     private let week: [Date]
 
-    init(api: NativeAPI, owner: String, date: Date, payload: NutritionPayload, onOpenGoals: @escaping () -> Void) {
+    init(api: NativeAPI, owner: String, date: Date, payload: NutritionPayload, goals: @escaping () -> AnyView) {
         self.api = api
         self.owner = owner
         self.date = date
         self.payload = payload
-        self.onOpenGoals = onOpenGoals
+        self.goals = goals
         week = SpotterWeekDateStrip.dates(containing: date)
         let saved = payload.rows.first { $0.kind == "nutrition-plan" }?.carbCycle
         let base = payload.plannedTargets(on: spotterDay(date), carbCycle: nil)
@@ -159,6 +160,8 @@ struct NativeNutritionCarbCycleSettings: View {
         .sheet(item: $tierSelection) { selection in
             tierPicker(selection)
         }
+        // 叠在上面打开，关掉后回到这里，已经填的克数和排档还在。
+        .sheet(isPresented: $showsGoals) { goals() }
     }
 
     private var baseTarget: some View {
@@ -177,7 +180,7 @@ struct NativeNutritionCarbCycleSettings: View {
                     .font(.footnote).foregroundStyle(SpotterPalette.muted).monospacedDigit()
             }
             Spacer(minLength: 0)
-            Button(action: onOpenGoals) {
+            Button { showsGoals = true } label: {
                 Text("编辑").font(.footnote.weight(.semibold))
                     .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
             }

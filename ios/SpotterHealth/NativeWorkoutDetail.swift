@@ -140,7 +140,7 @@ struct NativeWorkoutDetailView: View {
             }
                 .buttonStyle(.spotterControl)
             if session.raw["cardio"] == .null && (!session.plan.exercises.isEmpty || !session.plan.video.isEmpty) {
-                Button { templateDraft = NativePlanDraft(copying: session.plan) } label: {
+                Button { templateDraft = NativePlanDraft(copying: session.performedPlan) } label: {
                     Label("另存为模板", systemImage: "bookmark").fixedSize(horizontal: singleLine, vertical: true)
                 }
                     .buttonStyle(.spotterControl)
@@ -353,9 +353,12 @@ private struct NativeWorkoutLogEditor: View {
                     }
                 }
             }
-            if let problem { Section { Text(problem).font(.footnote).foregroundStyle(SpotterPalette.danger) } }
         }
         .disabled(busy)
+        // 动作展开后表单很长，写在最下面看不到。
+        .alert("修改还没保存", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } }), presenting: problem) { _ in
+            Button("知道了", role: .cancel) {}
+        } message: { Text($0) }
         .scrollContentBackground(.hidden)
         .background(SpotterPalette.background)
         .navigationTitle("编辑训练记录")
@@ -423,7 +426,7 @@ private struct NativeWorkoutLogEditor: View {
                         session.setLine(move: index, row: position, key: "done", value: .bool($0))
                     }))
                     Button(role: .destructive) {
-                        withAnimation(motion) { removeSet(move: index, row: position) }
+                        afterTyping { withAnimation(motion) { removeSet(move: index, row: position) } }
                     } label: { Image(systemName: "trash").frame(width: 44, height: 44).contentShape(Rectangle()) }
                         .buttonStyle(.spotterPress).foregroundStyle(SpotterPalette.danger).accessibilityLabel("移除第 \(position + 1) 组")
                 }

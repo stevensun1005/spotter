@@ -82,6 +82,7 @@ struct NativeProductHelpSmoke {
             "怎么加强核心", "卧推怎么加重", "怎么写训练计划", "我的训练计划怎么改比较好", "膝盖疼怎么替换动作", "新手怎么开始训练",
             "高碳日怎么吃", "加餐怎么选", "怎么坚持每天记录饮食", "怎么约束自己的饮食", "午餐吃了一碗牛肉面，在哪买的忘了",
             "午餐吃了入口即化的豆腐", "帮我改一下明天的训练计划，看哪里能加点背",
+            "练哪里", "今天训练哪里", "怎么把训练改成四分化", "膝盖不舒服计划怎么改",
         ] {
             precondition(help.reply(to: question) == nil, "Expected the coach to answer \(question)")
         }
@@ -89,6 +90,7 @@ struct NativeProductHelpSmoke {
             ("怎么加计划", "新建计划"), ("怎么把这个计划删了", "删除计划"), ("官方模板在哪？我找不到", "功能模块"), ("哪里有官方模板", "功能模块"),
             ("在哪里修改昵称", "昵称"), ("怎么轮换超级组", "第 1 组"), ("超级组怎么轮换动作", "第 1 组"), ("怎么扫条码", "条码"), ("训练心得怎么写", "心得"), ("头像怎么换", "保存头像"), ("怎么恢复备份", "备份"),
             ("怎么约下次训练", "约"), ("怎么删好友", "删除好友"),
+            ("AI教练在哪", "AI 教练"), ("自由训练在哪", "自由训练"),
         ] {
             precondition(help.reply(to: question)?.contains(step) == true, "Expected steps for \(question)")
         }
@@ -125,6 +127,7 @@ struct NativeProductHelpSmoke {
             "重新排一个计划",
             "帮我重新排一份增肌计划",
             "我想重新安排训练",
+            "帮我做一个减肥计划", "帮我排一个推拉腿计划", "帮我排个一周四练的计划", "帮我排个练胸计划", "帮我写个卧推计划", "今天练背和二头",
         ] {
             precondition(NativeCoachPlanRequest.matches(question), "Expected a plan request for \(question)")
             precondition(help.reply(to: question) == nil, "Plan requests are not help questions: \(question)")
@@ -144,6 +147,7 @@ struct NativeProductHelpSmoke {
             "先不用生成计划，讲讲组间休息",
             "别给我做训练计划",
             "帮我做个增肌饮食计划",
+            "帮我做个减肥食谱计划",
             "帮我制定学习计划",
             "帮我做个钢琴练习计划",
             "先练胸还是先练背？",
@@ -185,23 +189,29 @@ struct NativeProductHelpSmoke {
             precondition(!NativeCoachPlanRequest.reportsMeal(note, answeringPlan: !NativeCoachPlanRequest.matches(note)), "Expected a plan message for \(note)")
         }
         for (note, earlier, days) in [("帮我排一个四周的增肌计划", nil, 28), ("每周三天，下周一开始", 28, 28), ("给我安排下周训练", nil, 14),
-                                      ("三天，家里有哑铃", 14, 14), ("12周", nil, 28)] as [(String, Int?, Int)] {
+                                      ("三天，家里有哑铃", 14, 14), ("12周", nil, 28),
+                                      ("帮我制定一个月的训练计划", nil, 28), ("帮我排一个8周的训练计划", nil, 28)] as [(String, Int?, Int)] {
             precondition(NativeCoachPlanRequest.draftDays(in: note, earlier: earlier) == days, "Wrong draft range for \(note)")
         }
-        for note in ["帮我排一个周一周三周五的力量训练计划", "周二周四", "礼拜三周五", "每两周一次"] {
+        for note in ["帮我排一个周一周三周五的力量训练计划", "周二周四", "礼拜三周五", "每两周一次", "停练了三个月，帮我排个计划"] {
             precondition(NativeCoachPlanRequest.draftDays(in: note, earlier: nil) == nil, "Weekdays are not a number of weeks: \(note)")
         }
         for note in ["喝了一杯蛋白粉", "帮我记一杯蛋白粉和两个鸡蛋", "记录蛋白粉，一包", "喝了蛋白粉，一个小时前", "帮我记一下，吃了一勺蛋白粉", "练完吃了饭，喝了一杯蛋白粉",
                      "吃过午饭喝了一杯蛋白粉", "没吃过早餐，只喝了一杯蛋白粉", "吃了晚饭，喝了一杯蛋白粉", "刚吃了药，喝了一杯蛋白粉",
-                     "训练后喝了一杯蛋白粉，吃了根香蕉", "晚饭有点晚，喝了一杯蛋白粉", "早餐吃过了，记一杯蛋白粉", "drank 记一下 WHEY"] {
+                     "训练后喝了一杯蛋白粉，吃了根香蕉", "晚饭有点晚，喝了一杯蛋白粉", "早餐吃过了，记一杯蛋白粉", "drank 记一下 WHEY",
+                     "今天的蛋白粉喝完了", "喝了别人送的蛋白粉一杯", "喝了一杯蛋白粉，深蹲做了五个"] {
             precondition(NativeCoachDrinkRequest.matches(note, mealLogging: true), "Expected a saved shake for \(note)")
         }
         for note in ["喝了一杯蛋白粉和两个鸡蛋", "早上吃了两个鸡蛋，喝了一杯蛋白粉", "记录午餐：鸡胸肉沙拉和一杯蛋白粉", "吃了饭团，喝了一杯蛋白粉",
                      "前天吃了两个鸡蛋，喝了一杯蛋白粉", "刚吃了早饭，两个包子，喝了一杯蛋白粉", "今天早餐一杯蛋白粉和两个鸡蛋，帮我记一下",
-                     "蛋白粉怎么喝？", "没喝蛋白粉", "喝了一杯牛奶", "把蛋白粉加入仓库"] {
+                     "蛋白粉怎么喝？", "没喝蛋白粉", "喝了一杯牛奶", "把蛋白粉加入仓库",
+                     "蛋白粉喝完了，要买新的", "不想记蛋白粉", "蛋白粉先不记", "查看蛋白粉记录", "取消蛋白粉记录", "撤销刚才记的蛋白粉",
+                     "刚才的蛋白粉记错了，是两勺", "喝了一杯蛋白粉和香蕉", "记午餐：蛋白粉一杯、鸡蛋两个"] {
             precondition(!NativeCoachDrinkRequest.matches(note, mealLogging: true), "Expected no saved shake for \(note)")
         }
         precondition(NativeCoachDrinkRequest.matches("喝了一杯蛋白粉和两个鸡蛋", mealLogging: false), "Without meal logging the shake is still saved")
+        precondition(NativeCoachDrinkRequest.leavesOut("帮我记体重80kg，然后喝了一杯蛋白粉") && !NativeCoachDrinkRequest.leavesOut("吃了晚饭，喝了一杯蛋白粉"),
+                     "A weight in the same message is named as not saved")
         for note in ["周五", "上周五", "昨晚", "三天前", "三号", "昨天练完", "昨天练完喝的", "是上周五。", "两勺", "用全脂牛奶", "2026-12-20"] {
             precondition(NativeCoachDrinkRequest.addsDetail(note), "Expected a detail of the shake for \(note)")
         }
@@ -219,6 +229,11 @@ struct NativeProductHelpSmoke {
             ("记昨天的体重80kg", nil, 80, -1), ("记大前天的体重80kg", nil, 80, -3), ("记3天前的体重80kg", nil, 80, -3), ("记十二天前的体重80kg", nil, 80, -12),
             ("记录体重161斤", nil, 80.5, nil), ("记录体重 80kg 昨天", nil, 80, -1), ("记录昨天体重 80kg", nil, 80, -1), ("今天体重80kg，帮我记一下", nil, 80, 0),
             ("体重80kg，记一下", nil, 80, nil), ("帮我记录一下体重 80kg", nil, 80, nil), ("记录体重 80.5", nil, 80.5, nil), ("记今天的体重：80", nil, 80, 0),
+            ("昨晚吃了火锅，今早体重81kg，帮我记一下", nil, 81, 0), ("昨天没称，今天80.2kg，记体重", nil, 80.2, 0), ("记体重80.2kg，昨天练了腿", nil, 80.2, nil),
+            ("记体重80kg，明天开始减脂", nil, 80, nil), ("80.5kg，昨天吃多了", asked, 80.5, nil), ("记体重80kg，是昨天早上空腹称的", nil, 80, -1),
+            ("记体重80kg，补昨天的", nil, 80, -1), ("帮我今天补记昨天的体重80kg", nil, 80, -1), ("记体重80kg，昨天练完称的", nil, 80, -1),
+            ("空腹80.5kg", asked, 80.5, nil), ("早上80.5", asked, 80.5, nil), ("今天早上80.5", asked, 80.5, 0), ("刚称的80.5公斤", asked, 80.5, nil), ("我80.5", asked, 80.5, nil),
+            ("体重80.5", asked, 80.5, nil), ("晚饭后 81kg", asked, 81, nil), ("昨晚睡前81", asked, 81, -1), ("80kg，跑步后称的", asked, 80, nil), ("80kg，早饭吃了2个鸡蛋", asked, 80, nil),
         ] as [(String, Weight.Pending?, Double, Int?)] {
             precondition(Weight.read(note, pending: pending) == .record(kg: kg, date: nil, dayOffset: offset), "Expected \(kg) kg for \(note), got \(Weight.read(note, pending: pending))")
         }
@@ -229,13 +244,15 @@ struct NativeProductHelpSmoke {
         precondition(yesterday == Weight.Pending(dayOffset: -1, assumeKg: true))
         for (note, pending) in [("记体重", nil), ("我想记体重", nil), ("80", Weight.Pending()), ("80.5g", asked), ("80台斤", asked), ("80-82kg", asked), ("大约80kg", asked),
                                 ("80kg或81kg", asked), ("-80kg", asked), ("900kg", asked), ("记前几天的体重80kg", nil), ("记20号的体重80kg", nil),
-                                ("记一下上周体重80.5kg", nil), ("80.5kg", Weight.Pending(dateRequired: true)), ("记体重 2026-02-30 80.5kg", nil)] as [(String, Weight.Pending?)] {
+                                ("记一下上周体重80.5kg", nil), ("80.5kg", Weight.Pending(dateRequired: true)), ("记体重 2026-02-30 80.5kg", nil),
+                                ("上周三", Weight.Pending(dateRequired: true)), ("上周三 80.5kg", Weight.Pending(dateRequired: true))] as [(String, Weight.Pending?)] {
             guard case .ask = Weight.read(note, pending: pending) else { preconditionFailure("Expected a question back for \(note), got \(Weight.read(note, pending: pending))") }
         }
         for note in ["算了", "先不用了", "不记了", "不要记录体重 80kg", "帮我记女朋友的体重60kg", "record Alice's weight 170 lb", "帮小王记体重 75 kg"] {
             guard case .cancel = Weight.read(note, pending: asked) else { preconditionFailure("Expected nothing recorded for \(note)") }
         }
-        for note in ["帮我生成明天的训练计划", "我想减到目标体重 75kg", "卧推80kg", "今天练什么", "如何记录体重", "昨天练了什么"] {
+        for note in ["帮我生成明天的训练计划", "我想减到目标体重 75kg", "卧推80kg", "今天练什么", "如何记录体重", "昨天练了什么",
+                     "100kg卧推5次", "100kg 5x5", "80公斤的人每天该吃多少蛋白", "75kg是不是太重了", "晚上8点练腿", "晚上7点有空，帮我排计划", "早上80分钟有氧"] {
             precondition(Weight.read(note, pending: asked) == .pass(clearsPending: true), "Expected a new topic for \(note)")
         }
         for note in ["我的体重记录是80.5kg", "我体重是80.5kg", "如何记录体重", "体重怎么降不下来", "记录午餐：牛肉面"] {

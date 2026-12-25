@@ -40,6 +40,8 @@ struct NativeCoachRecommendationQuery: Sendable {
     var today = false
     var area: String?
     var gear: Gear?
+    /// 说了没有或不用的器械。
+    var refusedGear: [Gear] = []
     var name: String?
     var excluded: Set<String> = []
 
@@ -53,7 +55,7 @@ struct NativeCoachRecommendationQuery: Sendable {
     }
 
     private static let equipment = [
-        Gear(key: "body weight", terms: ["无器械", "没器械", "没有器械", "不需要器械", "徒手", "自重", "bodyweight", "body weight", "no equipment"]),
+        Gear(key: "body weight", terms: ["无器械", "没器械", "没有器械", "不需要器械", "不用器械", "徒手", "自重", "bodyweight", "body weight", "no equipment"]),
         Gear(key: "dumbbell", terms: ["哑铃", "dumbbell"]),
         Gear(key: "barbell", terms: ["杠铃", "barbell"]),
         Gear(key: "kettlebell", terms: ["壶铃", "kettlebell"]),
@@ -77,6 +79,9 @@ struct NativeCoachRecommendationQuery: Sendable {
         guard !contains(["疼", "痛", "受伤", "拉伤", "扭伤", "不舒服", "术后", "康复", "hurt", "pain", "injury", "post surgery",
                          "食", "餐", "早饭", "午饭", "晚饭", "营养", "蛋白", "补剂", "热量", "吃", "喝", "diet", "meal", "food", "snack", "nutrition", "recipe",
                          "不要推荐", "不用推荐", "别推荐", "不推荐", "do not recommend"]) else { return nil }
+        // 「不伤膝盖」「代替深蹲」「哑铃用多重」「怎么做」卡片也答不了。
+        let forCoach = #"不伤|膝盖|护膝|护腰|代替|替代|多重|什么重量|几组|几次[?吗。]*$|多少|怎么|如何|怎样|注意|的歌|音乐"#
+        guard value.range(of: forCoach, options: .regularExpression) == nil else { return nil }
 
         let goal: NativeOfficialTrainingTemplate.Goal? = contains(["增肌", "塑形", "hypertrophy", "build muscle"]) ? .hypertrophy
             : contains(["减脂", "fat loss"]) ? .fatLoss
@@ -85,7 +90,12 @@ struct NativeCoachRecommendationQuery: Sendable {
         let level: NativeOfficialTrainingTemplate.Level? = contains(["初级", "新手", "入门", "beginner"]) ? .beginner
             : contains(["中级", "进阶", "intermediate"]) ? .intermediate
             : contains(["高级", "advanced"]) ? .advanced : nil
-        let gear = equipment.first { $0.matches(value) }
+        let anyGear = "(?:" + equipment.dropFirst().flatMap(\.terms).joined(separator: "|") + ")"
+        let refusal = "(?:(?<!有)没有?|无|不用|不要|不想用|别用|除了|不需要)\\s*(?:" + anyGear + "\\s*(?:和|或|跟|与|、|也没有)?\\s*)*"
+        let refused = equipment.dropFirst().filter { item in
+            item.terms.contains { value.range(of: refusal + $0, options: .regularExpression) != nil }
+        }
+        let gear = equipment.first { item in item.matches(value) && !refused.contains { $0.key == item.key } }
         let area = areas.first { contains($0.1) }?.0
         let frequency = weeklyFrequency(value)
         let home = contains(["在家", "居家", "家里", "at home"])
@@ -98,7 +108,7 @@ struct NativeCoachRecommendationQuery: Sendable {
         let today = contains(["今天", "今日", "today"])
 
         var query: Self
-        if own && (asking && wantsPlan || today && contains(["练什么", "what", "安排"])) {
+        if own && (asking && wantsPlan || today && !contains(["明天", "后天", "练了"]) && contains(["练什么", "what", "安排"])) {
             query = Self(subject: .scheduled)
         } else if asking && (wantsPlan || !wantsExercise && goal != nil) {
             query = Self(subject: .official)
@@ -106,7 +116,7 @@ struct NativeCoachRecommendationQuery: Sendable {
             query = Self(subject: .exercise)
         } else if let previous, value.count <= 36,
                   !contains(["饮食", "早餐", "午餐", "晚餐", "蛋白粉", "喝", "吃", "记体重", "统计", "nutrition", "meal"]),
-                  another || goal != nil || level != nil || gear != nil || area != nil || frequency != nil || home || noBench {
+                  another || goal != nil || level != nil || gear != nil || !refused.isEmpty || area != nil || frequency != nil || home || noBench {
             query = previous
         } else {
             return nil
@@ -119,6 +129,10 @@ struct NativeCoachRecommendationQuery: Sendable {
         if let frequency { query.frequency = frequency }
         if let area { query.area = area }
         if let gear { query.gear = gear }
+        if !refused.isEmpty {
+            query.refusedGear = refused
+            if gear == nil, refused.contains(where: { $0.key == query.gear?.key }) { query.gear = nil }
+        }
         if home { query.home = true }
         if noBench { query.noBench = true }
         if today { query.today = true }
@@ -163,7 +177,7 @@ enum NativeCoachRecommendationSource {
             let matchesGear = query.gear?.key == "body weight"
                 ? householdOnly || query.gear?.matches(gear) == true
                 : query.gear == nil || query.gear?.matches(gear) == true
-            return (query.goal == nil || template.goal == query.goal) &&
+            return !query.refusedGear.contains { $0.matches(gear) } && (query.goal == nil || template.goal == query.goal) &&
                 template.level == (query.level ?? .beginner) &&
                 (query.frequency.map(template.weeklySessionRange.contains) ?? true) &&
                 matchesGear && (!query.noBench || !gear.contains("凳")) &&
@@ -213,7 +227,7 @@ enum NativeCoachRecommendationSource {
         let starter = (noCriteria ? ["1760", "0293", "0276"] : homeOnly ? ["1197", "0662", "0276"] : [])
             .compactMap { index.entry(withID: $0) }
         let grounded = (starter + candidates).filter { entry in
-            !entry.isPersonal && (gears.isEmpty || gears.contains(entry.equipment))
+            !entry.isPersonal && !query.refusedGear.contains { entry.equipment.contains($0.key) } && (gears.isEmpty || gears.contains(entry.equipment))
         }
         return choices(grounded.map { .init(kind: .exercise, key: $0.id, title: $0.name,
                                            detail: [index.label($0.part), index.label($0.equipment)].joined(separator: " · ")) },

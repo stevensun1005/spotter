@@ -32,7 +32,12 @@ final class Flows: SimulatorCase {
 
     func fill(_ label: String, _ text: String) {
         let field = app.textFields.matching(NSPredicate(format: "label == %@ OR placeholderValue == %@ OR identifier == %@", label, label, label)).firstMatch
-        guard field.waitForExistence(timeout: 4) else { note("MISSING field \(label)"); return }
+        guard field.waitForExistence(timeout: 6) else {
+            note("MISSING field \(label)"); shot("missing-field", tree: true)
+            let row = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label)).allElementsBoundByIndex.last
+            if let row { row.coordinate(withNormalizedOffset: .init(dx: 0.95, dy: 0.5)).tap(); usleep(400_000); app.typeText(text) }
+            return
+        }
         if !field.isHittable { app.swipeUp(velocity: .slow) }
         field.tap(); usleep(400_000); field.typeText(text)
     }
@@ -82,7 +87,7 @@ final class Flows: SimulatorCase {
     func testCImport() {
         launch()
         tap("spotter-dock-tab-training"); sleep(2)
-        top("添加计划"); sleep(1); top("粘贴已有内容"); sleep(2)
+        top("添加计划"); sleep(1); sleep(2); top("粘贴已有内容"); sleep(2); shot("paste")
         let editor = app.textViews.firstMatch
         _ = editor.waitForExistence(timeout: 5)
         editor.tap()
@@ -118,13 +123,12 @@ final class Flows: SimulatorCase {
         launch(); openLogger()
         fill("搜索食物", "synthetic oat bar"); sleep(3); shot("no-result")
         top("新建自定义食物"); sleep(2)
-        fill("食物名称", "Synthetic oat bar")
         fill("蛋白质（g）", "10"); fill("碳水（g）", "60"); fill("脂肪（g）", "12")
         shot("custom-food")
         app.swipeUp(); sleep(1); top("保存到我的食物"); sleep(4); shot("food-saved")
         let food = ask(["op": "get", "path": "/api/library"])["text"] as? String ?? ""
-        check(food.contains("Synthetic oat bar"), "the custom food is on the server")
-        top("加入 Synthetic oat bar", wait: 6); sleep(1); shot("in-basket")
+        check(food.contains("synthetic oat bar"), "the custom food is on the server")
+        top("加入 synthetic oat bar", wait: 6); sleep(1); shot("in-basket")
         top("已选 1 份"); sleep(2); shot("basket")
         top("存为固定模版"); sleep(2); shot("template-name")
         check(app.alerts.firstMatch.waitForExistence(timeout: 4), "the name of the template is asked")
@@ -132,12 +136,12 @@ final class Flows: SimulatorCase {
         if name.exists { name.typeText("Synthetic template"); app.alerts.buttons["保存"].tap() }
         sleep(2); shot("template-saved")
         // 删除自定义食物，用到新的服务端。
-        app.staticTexts["Synthetic oat bar"].firstMatch.tap(); sleep(2); shot("portion")
+        app.staticTexts["synthetic oat bar"].firstMatch.tap(); sleep(2); shot("portion")
         tap("nutrition-food-edit"); sleep(2); app.swipeUp(); sleep(1)
         top("从「我的食物」删除"); sleep(1); shot("delete-food")
         app.alerts.buttons["删除"].tap(); sleep(4); shot("deleted")
         let after = ask(["op": "get", "path": "/api/library"])["text"] as? String ?? ""
-        check(!after.isEmpty && !after.contains("Synthetic oat bar"), "the custom food is gone from the server")
+        check(!after.isEmpty && !after.contains("synthetic oat bar"), "the custom food is gone from the server")
     }
 
     // 页面开着时点小组件。
@@ -183,7 +187,7 @@ final class Flows: SimulatorCase {
         launch()
         tap("spotter-dock-tab-friends"); sleep(3); top("阿杰"); sleep(3)
         tap("friend-options"); sleep(1); top("解除搭子"); sleep(1)
-        app.alerts.buttons["确认解除"].tap(); sleep(5); shot("unpaired")
+        shot("unpair-ask", tree: true); top("确认解除"); sleep(5); shot("unpaired")
         check((ask(["op": "room"])["partner"] as? String) == "", "the pair is gone from the server")
         check(!shows("阿杰", wait: 2), "the partner is no longer listed")
     }

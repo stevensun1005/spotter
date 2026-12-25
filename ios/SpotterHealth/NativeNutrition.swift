@@ -1236,6 +1236,12 @@ struct NativeNutritionDetail: View {
         .accessibilityLabel(label)
     }
 
+    private var goalEstimator: some View {
+        NativeNutritionGoalEstimator(api: api, owner: owner, savedTargets: payload.rows.first { $0.kind == "targets" },
+                                     nutritionPlan: payload.rows.first { $0.kind == "nutrition-plan" },
+                                     logs: logs ?? [], plannedWorkouts: plannedWorkouts, onBodyProfileSaved: onBodyProfileSaved)
+    }
+
     @ViewBuilder private func destinationView(_ item: NutritionDestination) -> some View {
         switch item {
         case .logger(let day):
@@ -1268,13 +1274,9 @@ struct NativeNutritionDetail: View {
                 }
             }
         case .goals, .goalEstimate:
-            NativeNutritionGoalEstimator(api: api, owner: owner, savedTargets: payload.rows.first { $0.kind == "targets" },
-                                         nutritionPlan: payload.rows.first { $0.kind == "nutrition-plan" },
-                                         logs: logs ?? [], plannedWorkouts: plannedWorkouts, onBodyProfileSaved: onBodyProfileSaved)
+            goalEstimator
         case .cycle:
-            NativeNutritionCarbCycleSettings(api: api, owner: owner, date: date, payload: payload) {
-                openAfterDismiss(.goals)
-            }
+            NativeNutritionCarbCycleSettings(api: api, owner: owner, date: date, payload: payload) { AnyView(goalEstimator) }
         case .energy:
             NativeNutritionExerciseEnergy(api: api, owner: owner, day: day, payload: payload, logs: logs ?? [])
         case .voice(let day):

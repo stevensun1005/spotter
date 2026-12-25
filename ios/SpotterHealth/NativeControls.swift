@@ -570,6 +570,13 @@ extension SpotterMenuPicker where Label == SpotterPickerLabel {
     }
 }
 
+/// 先收起键盘，让正在输入的格子写回自己那一行，下一拍再增删行。否则焦点留在原来的行号上，数字会写进后面那一行。
+@MainActor
+func afterTyping(_ change: @escaping @MainActor () -> Void) {
+    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    DispatchQueue.main.async { change() }
+}
+
 struct SpotterDisclosure<Content: View, Label: View>: View {
     @Environment(\.spotterAccent) private var accent
     @Environment(\.spotterInteractionMotion) private var motion

@@ -1118,6 +1118,8 @@ private struct NativeSpotterTabs: View {
             if available == true {
                 avatars.refreshVisible()
                 Task { await remarks.refresh() }
+                // 没有网络时打开过 App，登录方式还没读到，「设置 → 账号」会一直显示不能绑定。
+                if account.needsReconnect { Task { await account.restore(quietly: true) } }
             }
         }
         .onAppear {
@@ -1677,6 +1679,7 @@ private struct NativeSpotterTabs: View {
         guard isAvailableForWidget, let destination = widgetDestination else { return }
         if pageCoverIsUp { waitForPage(); return }
         if showActiveWorkout, !destination.opensWorkout {
+            if workoutSheetIsUp { waitForPage(); return }
             showActiveWorkout = false
             return
         }
@@ -1746,12 +1749,18 @@ private struct NativeSpotterTabs: View {
             .contains { $0.rootViewController?.presentedViewController != nil }
     }
 
+    /// 训练页上面还开着训练设置、完成训练这类表单时不收起训练页，免得丢掉刚填的内容。
+    private var workoutSheetIsUp: Bool {
+        showActiveWorkout && UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
+            .contains { $0.rootViewController?.presentedViewController?.presentedViewController != nil }
+    }
+
     /// 等弹层完全收起再打开链接，否则训练会在编辑页后面开始计时。
     private func waitForPage() {
         guard !waitingForPage else { return }
         waitingForPage = true
         Task {
-            while pageCoverIsUp, account.profile?.id == owner { try? await Task.sleep(for: .milliseconds(300)) }
+            while pageCoverIsUp || workoutSheetIsUp, account.profile?.id == owner { try? await Task.sleep(for: .milliseconds(300)) }
             waitingForPage = false
             guard account.profile?.id == owner else { return }
             stageInvite()
@@ -1899,26 +1908,23 @@ private struct NativeSpotterTabs: View {
     }
 
     private var floatingCoachContent: some View {
-        Color.clear
-            .overlay(alignment: .bottomTrailing) {
-                if !coachPresentationActive {
-                    coachButton
-                        .background { NativeCoachOverlayTouchTarget() }
-                        .padding(.trailing, 14)
-                        .padding(.bottom, coachBottomPadding)
-                }
-            }
-            .sheet(isPresented: coachPresentation(inMainWindow: false), onDismiss: coachClosed) { coachPanel }
-            .foregroundStyle(SpotterPalette.ink)
-            .tint(accent.tint)
-            .environment(\.spotterAccent, accent)
-            .environment(\.spotterReduceMotion, reduceMotion)
-            .environment(\.colorScheme, surroundingColorScheme)
-            .environment(\.spotterAccountPreferences, trainingPreferences)
-            .environmentObject(avatars)
-            .environmentObject(remarks)
-            .environmentObject(socialNotifications)
-            .dynamicTypeSize(largerText ? max(systemTextSize, .xxLarge) : systemTextSize)
+        NativeCoachButtonPlace(shown: !coachPresentationActive) {
+            coachButton
+                .background { NativeCoachOverlayTouchTarget() }
+                .padding(.trailing, 14)
+                .padding(.bottom, coachBottomPadding)
+        }
+        .sheet(isPresented: coachPresentation(inMainWindow: false), onDismiss: coachClosed) { coachPanel }
+        .foregroundStyle(SpotterPalette.ink)
+        .tint(accent.tint)
+        .environment(\.spotterAccent, accent)
+        .environment(\.spotterReduceMotion, reduceMotion)
+        .environment(\.colorScheme, surroundingColorScheme)
+        .environment(\.spotterAccountPreferences, trainingPreferences)
+        .environmentObject(avatars)
+        .environmentObject(remarks)
+        .environmentObject(socialNotifications)
+        .dynamicTypeSize(largerText ? max(systemTextSize, .xxLarge) : systemTextSize)
     }
 
     private var coachBottomPadding: CGFloat {
@@ -2242,6 +2248,28 @@ private struct NativeFloatingDock: View {
         .accessibilityIdentifier("spotter-dock-play")
         .padding(.horizontal, 3)
         .nativeGuideTarget(.workoutLaunch)
+    }
+}
+
+/// 键盘弹出时收起教练按钮：表单里正在填的数字靠右，按钮会盖住它，也容易误点。
+@MainActor
+private struct NativeCoachButtonPlace<Content: View>: View {
+    let shown: Bool
+    @ViewBuilder let content: () -> Content
+    @State private var typing = false
+
+    var body: some View {
+        Color.clear
+            .overlay(alignment: .bottomTrailing) { if shown && !typing { content() } }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { note in
+                // 接了实体键盘时只有一条快捷栏，不用收起。
+                let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect
+                let covers = (frame?.height ?? 0) > 120
+                if typing != covers { typing = covers }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+                if typing { typing = false }
+            }
     }
 }
 

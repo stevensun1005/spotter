@@ -144,6 +144,7 @@ final class NativeWorkoutStore: ObservableObject {
     private var plannedExerciseNames: [String] = []
     private var sharedLogsByOwner: [String: [NativeWorkoutEntry]] = [:]
     private var scheduleIndexCache: NativeWorkoutScheduleIndex?
+    private var scheduleIndexCacheDay = ""
     private var savedDrafts: [NativeWorkoutEntry] = []
     private var savedLogs: [NativeWorkoutEntry] = []
     private(set) var widgetOverviewDay: String?
@@ -206,15 +207,19 @@ final class NativeWorkoutStore: ObservableObject {
     }
 
     var scheduleIndex: NativeWorkoutScheduleIndex {
-        if let scheduleIndexCache { return scheduleIndexCache }
+        let today = NativeWorkoutSession.day()
+        if let scheduleIndexCache, scheduleIndexCacheDay == today { return scheduleIndexCache }
         let shared = partnerLogs
         let completedRecords = (logs + shared).sorted(by: newestRecord)
         let completions = Dictionary(grouping: completedRecords.compactMap { record in
-            record.planKey.map { (key: $0, record: record) }
+            finishedPlanKey(record).map { (key: $0, record: record) }
         }, by: { $0.key }).mapValues { $0.map { $0.record } }
         let pendingPlans = plans.filter {
+            if $0.owner == owner { return completions[$0.key] == nil && !hasCompletedPlan(id: $0.id) }
+            // 搭子共享的计划由我自己的打卡算完成。搭子先练完时，当天还可以一起练或补练，过了那天才收起。
+            if completions[$0.key]?.contains(where: { $0.owner == owner }) == true { return false }
             // 搭子的打卡只读到近期。更早的计划分不清练没练完，不当作待训练。
-            completions[$0.key] == nil && ($0.owner == owner ? !hasCompletedPlan(id: $0.id) : $0.day >= (recentHistoryStart ?? ""))
+            return $0.day >= today || completions[$0.key] == nil && $0.day >= (recentHistoryStart ?? "")
         }.sorted { $0.day < $1.day }
         let records = logs + shared.filter { $0.planKey.flatMap { plansByKey[$0] } != nil }
         let index = NativeWorkoutScheduleIndex(
@@ -226,7 +231,15 @@ final class NativeWorkoutStore: ObservableObject {
             completedRecords: completedRecords
         )
         scheduleIndexCache = index
+        scheduleIndexCacheDay = today
         return index
+    }
+
+    /// 这次打卡完成的是哪一项计划。练了搭子共享的计划，打卡记在我名下，计划在搭子名下。
+    private func finishedPlanKey(_ record: NativeWorkoutEntry) -> NativeWorkoutEntry.Key? {
+        guard let key = record.planKey, record.owner == owner, plansByKey[key] == nil else { return record.planKey }
+        let shared = NativeWorkoutEntry.Key(owner: partnerID, id: key.id)
+        return plansByKey[shared] == nil ? key : shared
     }
 
     func anatomyVariant(for personID: String) -> NativeAnatomyVariant? {

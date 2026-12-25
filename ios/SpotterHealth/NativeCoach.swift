@@ -1265,7 +1265,7 @@ struct NativeCoachView: View {
                     Text(message).font(.caption2).foregroundStyle(CoachColors.muted)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
-                    Button("刷新额度") { Task { await refreshQuota() } }
+                    Button("刷新额度") { Task { await refreshQuota(reporting: true) } }
                         .font(.caption2.weight(.semibold)).buttonStyle(.spotterTextPress)
                 }
                 .transition(.opacity)
@@ -1381,7 +1381,7 @@ struct NativeCoachView: View {
                     suggestion("生成训练计划", icon: "calendar") { openGuide() }
                     suggestion("看本周训练统计", icon: "chart.bar") { Task { await trainingStats() } }
                     if session.textMealLoggingEnabled == true {
-                        suggestion("记一餐", icon: "fork.knife") { text = "帮我记"; editingMessage = true }
+                        suggestion("记一餐", icon: "fork.knife") { text = "帮我记这顿："; editingMessage = true }
                     }
                     suggestion("记体重", icon: "scalemass") { askWeight() }
                     suggestion("拍照记饮食", icon: "camera") { showPhotoHelp() }
@@ -1553,7 +1553,11 @@ struct NativeCoachView: View {
                 }
             }
             let next = drink
-            Task { await recordDrink(next) }
+            Task {
+                if await recordDrink(next), session.pendingDrink == nil, NativeCoachDrinkRequest.leavesOut(input) {
+                    session.lines.append(Line(role: "local", content: "这条消息只记了蛋白粉。体重和其他吃的请单独再发一次。"))
+                }
+            }
             return
         }
         switch NativeCoachWeight.read(input, pending: session.weightPrompt) {
@@ -1572,7 +1576,13 @@ struct NativeCoachView: View {
                 session.weightPrompt = NativeCoachWeight.Pending(dateRequired: true)
                 return
             }
-            Task { await recordWeight(kg, on: day) }
+            Task {
+                guard await recordWeight(kg, on: day) else { return }
+                let food = "[吃喝]了(?![^,，。;；]*(?:[称测]|[前后]))|(?:[早午晚][餐饭]|加餐)\\s*(?:是|:|：|吃|喝)"
+                if input.range(of: food, options: .regularExpression) != nil {
+                    session.lines.append(Line(role: "local", content: "这条消息只记了体重，吃喝的还没记。请单独再发一次，例如「早餐吃了两个鸡蛋」。"))
+                }
+            }
             return
         case .pass(let clearsPending):
             // 换了话题：放下体重，按平常的方式处理这句话。
@@ -1882,7 +1892,7 @@ struct NativeCoachView: View {
     private func asksToRevisePlan(_ input: String) -> Bool {
         let note = input.precomposedStringWithCompatibilityMapping.lowercased()
         guard note.range(of: "^(先不|暂时不|不|别|不用|为什么|怎么|如何|怎样|what|why|how)", options: .regularExpression) == nil else { return false }
-        return note.range(of: "^(?:(?:请|能不能|可以|麻烦|帮我|给我|我想|我希望|想|把|将|这(?:次|个|份|套)(?:训练|计划|动作)?)[，, ]*)*(?:.*(?:换(?:成|为)|改(?:成|为|到)|替换|移到)|改一下|调整|取消|去掉|删掉|去除|加上|新增|增加|减掉|减少|缩短|延长|挪到|简单一点|轻松一点|短一点|change\\b|swap\\b|replace\\b|remove\\b|add\\b|adjust\\b|make it\\b|move\\b)", options: .regularExpression) != nil
+        return note.range(of: "^(?:(?:请|能不能|可以|麻烦|帮我|给我|我想|我希望|想|把|将|这(?:次|个|份|套)(?:训练|计划|动作)?)[，, ]*)*(?:.*(?:换(?:成|为)|改(?:成|为|到)|替换|[移挪]到|(?:推迟|提前)到|去掉)|改一下|调整|取消|去掉|删掉|去除|加上|新增|增加|减掉|减少|缩短|延长|挪到|简单一点|轻松一点|短一点|再(?:少|多|轻|短|长|重)一点|change\\b|swap\\b|replace\\b|remove\\b|add\\b|adjust\\b|make it\\b|move\\b)", options: .regularExpression) != nil
     }
 
     private func trainingStats() async {
@@ -1905,8 +1915,9 @@ struct NativeCoachView: View {
         } catch { self.error = error.localizedDescription }
     }
 
-    private func recordWeight(_ kg: Double, on date: String) async {
-        guard !session.busy else { return }
+    @discardableResult
+    private func recordWeight(_ kg: Double, on date: String) async -> Bool {
+        guard !session.busy else { return false }
         session.busy = true
         error = nil
         defer { session.busy = false }
@@ -1919,7 +1930,11 @@ struct NativeCoachView: View {
                       Line(role: "status", content: "已记录\(date == spotterDay() ? "" : " \(date) 的")体重 \(kg.formatted(.number.precision(.fractionLength(0...2)))) kg。")]
             text = ""; session.weightPrompt = nil; editingMessage = false; session.pendingWeight = nil
             NotificationCenter.default.post(name: .spotterNativeNutritionUpdated, object: nil)
-        } catch { self.error = error.localizedDescription }
+            return true
+        } catch {
+            self.error = error.localizedDescription
+            return false
+        }
     }
 
     private var planPreview: some View {
@@ -2061,8 +2076,15 @@ struct NativeCoachView: View {
 
     private static let sharingDisabledMessage = "可在对话上方或「设置 → AI 教练」开启 AI 数据授权。"
 
-    private func refreshQuota(ifUnknown: Bool = false) async {
-        guard let result = try? await api.spotterRead("/api/ai-coach", as: QuotaResponse.self), !Task.isCancelled else { return }
+    private func refreshQuota(ifUnknown: Bool = false, reporting: Bool = false) async {
+        if reporting { error = nil }
+        let result: QuotaResponse
+        do { result = try await api.spotterRead("/api/ai-coach", as: QuotaResponse.self) }
+        catch {
+            if reporting, !Task.isCancelled { self.error = error.localizedDescription }
+            return
+        }
+        guard !Task.isCancelled else { return }
         session.textMealLoggingEnabled = result.mealLoggingEnabled == true
         session.mealReceiptContextEnabled = result.mealReceiptContextEnabled == true
         if let next = result.quota, !ifUnknown || session.quota == nil { session.quota = next }

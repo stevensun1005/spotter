@@ -721,8 +721,9 @@ struct NativeCatalogIndex: Sendable {
     /// 健身房里的叫法和动作库里的写法，与网页 catalog-search.ts 的 sameWords 相同。
     private static let sameWords: [(words: [String], excluded: [String])] = [
         (["肩推", "推肩", "肩部推举", "肩上推举"], []), (["夹胸", "飞鸟"], ["反向", "后束"]), (["摇摆", "甩摆", "摆荡", "摆动"], []),
-        (["举腿", "抬腿"], []), (["登山跑", "登山者"], []), (["臀推", "髋推"], []), (["箭步蹲", "弓步蹲", "弓步"], []),
+        (["举腿", "抬腿"], []), (["登山跑", "登山者"], []), (["臀推", "髋推"], []), (["弓箭步蹲", "弓箭步", "箭步蹲", "弓步蹲", "弓步"], []),
         (["翻握", "反握"], []), (["单手", "单臂"], []), (["龙门架", "绳索"], []), (["助力", "辅助"], []),
+        (["史密斯机", "史密斯"], []), (["保加利亚分腿蹲", "保加利亚深蹲", "保加利亚蹲"], []),
     ]
 
     /// 「坐姿哑铃肩推」拆成坐姿、哑铃和肩推，每一部分都要对得上。
@@ -731,7 +732,7 @@ struct NativeCatalogIndex: Sendable {
             + "|杠铃|哑铃|壶铃|弹力带|自重|史密斯|器械|上斜|下斜|平板|跪姿|坐姿|站姿|单腿|负重|后踢"
         let known = substrings(in: phrase, matching: pattern)
         let rest = phrase.replacingOccurrences(of: pattern, with: " ", options: .regularExpression).split(separator: " ").map(String.init)
-        guard !known.isEmpty, rest.allSatisfy({ $0.count > 1 }) else { return nil }
+        guard !known.isEmpty, rest.allSatisfy({ $0.count > 1 || $0 == "臀" }) else { return nil }
         return (known + rest).map { part in
             guard let same = Self.sameWords.first(where: { $0.words.contains(part) }) else { return (words: [part], excluded: []) }
             // 搜「反向飞鸟」时不排除反向的动作。

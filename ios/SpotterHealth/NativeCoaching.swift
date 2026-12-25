@@ -133,19 +133,32 @@ struct NativeCoachingView: View {
 
     var body: some View {
         List {
-            if let failure {
+            if home == nil, let failure {
                 Section {
                     Text(failure).foregroundStyle(SpotterPalette.danger)
                     Button("重新读取") { Task { await reload() } }
                 }
             }
-            if let notice { Text(notice).foregroundStyle(.secondary) }
             if isBusy { ProgressView("正在同步") }
             if let home {
                 relationships(home.links)
                 invitations
                 if !students.isEmpty { assignmentForm }
                 assignments(home.assignments)
+            }
+        }
+        // 「发给学员」「婉拒」在列表靠下的位置，结果固定在顶部才看得到。
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if notice != nil || home != nil && failure != nil {
+                // 已经发出、只是随后重读失败时，两句都要看到，免得再发一次。
+                VStack(alignment: .leading, spacing: 4) {
+                    if let notice { Text(notice).foregroundStyle(SpotterPalette.ink) }
+                    if home != nil, let failure { Text(failure).foregroundStyle(SpotterPalette.danger) }
+                }
+                .font(.footnote)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16).padding(.vertical, 10)
+                .background(.bar)
             }
         }
         .navigationTitle("教练与学员")

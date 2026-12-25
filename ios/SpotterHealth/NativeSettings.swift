@@ -389,6 +389,7 @@ struct NativeSettings: View {
             if let othersNotice { SecondaryNotice(message: othersNotice, warning: othersFailed) }
         }
         .sheet(isPresented: $showProfileEditor) { profileEditor }
+        .task { if account.needsReconnect { await account.restore(quietly: true) } }
     }
 
     private var privacyContent: some View {
@@ -535,9 +536,13 @@ struct NativeSettings: View {
         do {
             let result = try await account.api.spotterRead("/api/auth/profile", as: NativeHandleResponse.self)
             if let name = result.profile.name, !name.isEmpty { try useProfileName(name) }
+            // 等回复时可能已经开始输入新的用户名，改过的不覆盖。
+            let editing = showProfileEditor && handle != nil && (username != handle?.username || usernameTag != handle?.tag)
             handle = result.profile
-            username = result.profile.username
-            usernameTag = result.profile.tag
+            if !editing {
+                username = result.profile.username
+                usernameTag = result.profile.tag
+            }
             handleNotice = nil
         } catch is CancellationError { }
         catch { handleNotice = error.localizedDescription; handleError = true }
@@ -597,7 +602,7 @@ struct NativeSettings: View {
             HStack {
                 Label(provider, systemImage: icon).font(.subheadline.weight(.semibold))
                 Spacer()
-                SecondaryBadge(text: option.linked ? "已绑定" : option.enabled ? "绑定" : "待开通", green: option.linked)
+                SecondaryBadge(text: option.linked ? "已绑定" : option.enabled ? "绑定" : account.needsReconnect ? "联网后显示" : "待开通", green: option.linked)
             }.padding(.horizontal, 11).frame(minHeight: 45).secondaryCard(radius: 10).contentShape(Rectangle())
         }
         .buttonStyle(.spotterPress).foregroundStyle(SpotterPalette.ink)

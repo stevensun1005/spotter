@@ -1480,6 +1480,8 @@ private struct SecondaryFriendDetail: View {
     @State private var showAppointments = false
     @State private var loadError: String?
     @State private var actionError: String?
+    /// 从右上角菜单解除或删除失败的原因，固定在页面顶部。
+    @State private var removalError: String?
     @State private var loadRevision = 0
     @State private var reminderSending = false
     @State private var reminderError: String?
@@ -1534,6 +1536,13 @@ private struct SecondaryFriendDetail: View {
                 if let actionError { SecondaryNotice(message: actionError, warning: true) }
             }.secondaryPage()
         }.background(SpotterPalette.background)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if let removalError {
+                    SecondaryNotice(message: removalError, warning: true)
+                        .padding(.horizontal, 14).padding(.vertical, 8)
+                        .background(SpotterPalette.background)
+                }
+            }
             .navigationTitle(friend.buddy ? "训练搭子" : "好友").navigationBarTitleDisplayMode(.inline).toolbar(.visible, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
@@ -1587,7 +1596,7 @@ private struct SecondaryFriendDetail: View {
     private func unpair() async {
         guard !busy else { return }
         busy = true
-        actionError = nil
+        removalError = nil
         defer { busy = false }
         do {
             let data = try await api.request("/api/workout?scope=overview", method: "GET", json: nil, for: owner)
@@ -1599,7 +1608,7 @@ private struct SecondaryFriendDetail: View {
             }
             await changed()
             dismiss()
-        } catch { actionError = error.localizedDescription }
+        } catch { removalError = error.localizedDescription }
     }
 
     private var profileCard: some View {
@@ -1956,6 +1965,7 @@ private struct SecondaryFriendDetail: View {
         guard !busy else { return }
         busy = true
         actionError = nil
+        removalError = nil
         defer { busy = false }
         do {
             let response = try await api.spotterSend(listPath, body: body)
@@ -1969,7 +1979,9 @@ private struct SecondaryFriendDetail: View {
             }
             await changed()
             if remove { dismiss() }
-        } catch { actionError = error.localizedDescription }
+        } catch {
+            if remove { removalError = error.localizedDescription } else { actionError = error.localizedDescription }
+        }
     }
 }
 

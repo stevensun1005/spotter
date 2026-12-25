@@ -233,6 +233,7 @@ struct NativeBodyData: View {
     @State private var shownRecords = 30
     @State private var profileMessage: String?
     @State private var removal: NativeBodyLibrary.Record?
+    @State private var removalFailure: (id: String, text: String)?
     @State private var selected = "weight"
     @State private var date = Date.now
     @State private var observedToday = spotterDay()
@@ -442,6 +443,9 @@ struct NativeBodyData: View {
                     .buttonStyle(.spotterPress).foregroundStyle(SpotterPalette.muted).disabled(busy)
                     .accessibilityLabel("删除 " + record.day + " " + metric.name)
                 }
+                if let removalFailure, removalFailure.id == record.id {
+                    Text(removalFailure.text).font(.footnote).foregroundStyle(SpotterPalette.danger)
+                }
             }
         }
     }
@@ -598,6 +602,7 @@ struct NativeBodyData: View {
     private func remove(_ record: NativeBodyLibrary.Record) async {
         guard !busy else { return }
         busy = true
+        removalFailure = nil
         defer { busy = false }
         do {
             try await api.spotterSend("/api/library", body: ["action": "remove", "kind": "nutrition", "id": record.id, "expectedOwner": owner])
@@ -608,7 +613,7 @@ struct NativeBodyData: View {
             message = "已删除 \(record.day) 的\(metric.name)记录。"
             await load(updateProfile: false)
             NotificationCenter.default.post(name: .spotterNativeNutritionUpdated, object: nil)
-        } catch { message = error.localizedDescription }
+        } catch { removalFailure = (record.id, error.localizedDescription) }
     }
 }
 

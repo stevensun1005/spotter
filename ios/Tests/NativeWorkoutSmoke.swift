@@ -3,6 +3,7 @@ import Foundation
 @main
 struct NativeWorkoutSmoke {
     static func main() throws {
+        performedPlans()
         try backupParts()
         func expect(_ value: @autoclosure () -> Bool, _ description: String) { precondition(value(), description) }
         let started: Int64 = 1_795_536_000_000
@@ -562,6 +563,29 @@ struct NativeWorkoutSmoke {
         let twoDays = try pasted(days)
         expect(twoDays.exercises.map { $0["name"].string } == ["A1 Bench", "B2 Row"] && NativePlanImport.unreadLines(days) == ["热身 10分钟", "Day 2 Pull"],
                "A warm-up without sets and a second day are listed")
+        let afterDash = try pasted("Bench Press – 4×8 – 90s\n卧推 4×8-10 - 90秒\nSquat 5x5 – 2 min rest\n悬垂举腿 4×12 – 60s\n平板支撑 3×20 - 40秒\n深蹲 4×6 节奏30X1\n推举 4组 8到12次 休息90到120秒")
+        expect(afterDash.exercises.map { $0["reps"].number } == [8, 8, 5, 12, 0, 6, 8] && afterDash.exercises.map { $0["restSeconds"].number } == [90, 90, 120, 60, 0, 0, 90] &&
+               afterDash.exercises[4]["seconds"].number == 20 && afterDash.exercises[5]["tempo"].string == "3-0-X-1" && afterDash.exercises[6]["repsMax"].number == 12,
+               "A time after a dash is the rest, except for a hold")
+        let cut = "农夫行走 3×40米\n跑步 5×400m\n深蹲 60kg×10×2，80kg×8×2\n卧推 4×8,3×12\n卧推 4×12,10,8,6"
+        expect(NativePlanImport.unreadLines(cut + "\n划船 3×8, 8 RPE\n下拉 4×8，60 kg\n推胸 4×8, 3 min rest") == cut.components(separatedBy: "\n"),
+               "Distances and further sets on the line are listed")
+        let week = try pasted("| 日期 | 动作 | 组数 | 次数 | 重量(kg) |\n|---|---|---|---|---|\n| 周一 | 卧推 | 4 | 8 | 60 |\n| 周二 | 休息 | - | - | - |\n| 周三 | 深蹲 | 5 | 5 | 100 |")
+        expect(week.exercises.map { $0["name"].string } == ["卧推", "深蹲"] && week.exercises.map { $0["weight"].number } == [60, 100], "A rest day in a table is not a new header")
+        let englishTable = try pasted("| Exercise | Warm-up Sets | Working Sets | Reps | Weight (lb) | Rest (min) |\n|-|-|-|-|-|-|\n| Bench | 2 | 4 | 6-8 | 225 | 2-3 |")
+        expect(englishTable.exercises[0]["sets"].number == 4 && englishTable.exercises[0]["weight"].number == 225 && englishTable.exercises[0]["unit"].string == "lb" &&
+               englishTable.exercises[0]["restSeconds"].number == 120, "The working sets and the unit of the rest come from the header")
+        let percent = try pasted("| 动作 | 组×次 | 重量(%1RM) |\n|-|-|-|\n| 深蹲 | 5×5 | 75 |\n\n| 动作 | 组×次 | 重量 |\n|-|-|-|\n| 卧推 | 4×8 | 60 |")
+        expect(percent.exercises.map { $0["weight"].number } == [0, 60], "A percentage is not a weight, and a plain weight has the default unit")
+        let hands = try pasted("哑铃卧推 每只20kg 4×10\n哑铃卧推 每手20kg 4×10\n哑铃卧推 20kg/手 4×10\n哑铃卧推 20kg（每手） 4×10\n哑铃划船 单手 20kg 4×10")
+        expect(hands.exercises.prefix(4).allSatisfy { $0["name"].string == "哑铃卧推" && $0["weight"].number == 20 && NativeWorkoutSession.isPerSideLoad($0) } &&
+               hands.exercises[4]["name"].string == "哑铃划船 单手", "The load of one hand may stand before the sets")
+        let listed = try pasted("1）卧推 4×8\n②划船 4×10\n3️⃣ 飞鸟 4组×8-12次\n✅高位下拉 4×12\n**5. 深蹲** 5×5\n### 6. 硬拉 3×5\n（上斜）推胸 4×8\n2.5kg 侧平举 3×15")
+        expect(listed.exercises.map { $0["name"].string } == ["卧推", "划船", "飞鸟", "高位下拉", "深蹲", "硬拉", "（上斜）推胸", "侧平举"], "List markers are not part of the name")
+        let twoDaysMore = "推日\n卧推 4×8\n拉日\n划船 4×10\n跳绳 10分钟\nWednesday: Legs"
+        let cardioDay = try pasted("推日+有氧 60分钟\n卧推 4×8"), stretched = try pasted("动态拉伸 5分钟\n卧推 4×8\n跳绳 10分钟")
+        expect(NativePlanImport.unreadLines(twoDaysMore) == ["拉日", "跳绳 10分钟", "Wednesday: Legs"] && cardioDay.title == "推日+有氧 60分钟" && cardioDay.raw["minutes"].number == 60 &&
+               stretched.title == "导入的力量训练" && stretched.raw["minutes"].number == 0, "A second day and timed parts are listed, and do not set the title or the length")
         let warmedUp = try pasted("热身 10分钟\n卧推 4×8")
         expect(warmedUp.title == "导入的力量训练", "A warm-up is not the title")
         let videos = try NativePlanImport.parse("https://b23.tv/test\nhttps://b23.tv/test", today: "2026-11-24")
@@ -712,6 +736,31 @@ struct NativeWorkoutSmoke {
         free.addExercise(other)
         precondition(free.removeExercise(at: 0)?.selectedMove == nil && free.plan.exercises.isEmpty,
                "An unlinked workout can remove its last exercise and stay an editable draft")
+    }
+
+    private static func performedPlans() {
+        func move(_ name: String, _ extra: [String: NativeJSON] = [:]) -> NativeJSON {
+            .object(["name": .string(name), "sets": .number(3), "reps": .number(10), "weight": .number(0), "unit": .string("kg"), "seconds": .number(0)].merging(extra) { $1 })
+        }
+        func line(_ weight: Double, _ reps: Double, _ extra: [String: NativeJSON] = [:]) -> NativeJSON {
+            .object(["weight": .number(weight), "reps": .number(reps), "seconds": .number(0), "done": .bool(true)].merging(extra) { $1 })
+        }
+        func session(_ moves: [NativeJSON], _ rows: [[NativeJSON]], planID: String = "") -> NativeWorkoutSession {
+            NativeWorkoutSession(raw: .object(["plan": .object(["title": .string("合成训练"), "exercises": .array(moves)]), "planId": .string(planID), "rows": .array(rows.map(NativeJSON.array))]))
+        }
+        // 例子与 cloudflare/tests/workout-follow-up.test.mjs 相同。
+        let free = session([move("杠铃深蹲"), move("误加的动作"), move("平板支撑", ["reps": .number(0), "seconds": .number(30)]), move("哑铃卧推")], [
+            [line(60, 8, ["kind": .string("warmup")])] + Array(repeating: line(102.5, 5), count: 5) + [line(80, 12, ["kind": .string("drop")])],
+            [line(0, 10, ["done": .bool(false)])], [line(0, 0, ["seconds": .number(60)]), line(0, 0, ["seconds": .number(60)])], [line(20, 10), line(22.5, 8), line(25, 6)],
+        ]).performedPlan.exercises
+        precondition(free.map { $0["name"].string } == ["杠铃深蹲", "平板支撑", "哑铃卧推"] && free.map { $0["sets"].number } == [5, 2, 3] && free.map { $0["weight"].number } == [102.5, 0, 25] &&
+                     free.map { $0["reps"].number } == [5, 0, 6] && free.map { $0["seconds"].number } == [0, 60, 0], "A template holds the sets that were done")
+        let planned = session([move("卧推", ["reps": .number(8), "repsMax": .number(12), "weight": .number(60)]), move("划船", ["loadPercent": .object(["percent": .number(80)])]), move("未做的动作", ["weight": .number(10)])],
+                              [[line(62.5, 10), line(62.5, 10)], [line(85, 5)], [line(10, 10, ["done": .bool(false)])]], planID: "plan").performedPlan.exercises
+        precondition(planned.map { $0["weight"].number } == [62.5, 85, 10] && planned[0]["reps"].number == 8 && planned[0]["repsMax"].number == 12 && planned[1]["loadPercent"] == .null,
+                     "A planned move that was skipped stays, and a range that was met stays")
+        precondition(NativeExerciseHistory.recordsAssistance(named: "助力引体向上") && !NativeExerciseHistory.recordsAssistance(named: "引体向上（助力带）") &&
+                     !NativeExerciseHistory.recordsAssistance(named: "负重辅助绳引体向上"), "Lifting straps are not assistance")
     }
 
     private static func backupParts() throws {

@@ -27,7 +27,9 @@ class SimulatorCase: XCTestCase {
             app.swipeUp(velocity: .slow)
             _ = tap("spotter-login-submit")
         }
-        _ = dock.waitForExistence(timeout: 30)
+        let began = Date()
+        for _ in 0..<60 where !dock.exists { sleep(1) }
+        note("DOCK after \(Int(Date().timeIntervalSince(began))) s")
         for label in ["稍后再说", "以后再说", "暂不", "稍后", "以后", "好", "不允许", "知道了"] {
             let button = app.buttons[label]
             if button.exists && button.isHittable { button.tap() }
@@ -76,10 +78,17 @@ class SimulatorCase: XCTestCase {
 
     /// Taps the topmost hittable control with the text. Sheets come last in the tree.
     @discardableResult
-    func top(_ text: String, wait: TimeInterval = 4) -> Bool {
+    func top(_ text: String, wait: TimeInterval = 6) -> Bool {
         let query = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@ AND (elementType == 9 OR elementType == 75 OR elementType == 48)", text))
         guard query.firstMatch.waitForExistence(timeout: wait) else { note("MISSING top \(text)"); return false }
-        for element in query.allElementsBoundByIndex.reversed() where element.isHittable { element.tap(); return true }
+        // A menu or sheet that is still moving has no point to tap yet.
+        for _ in 0..<6 {
+            for element in query.allElementsBoundByIndex.reversed() where element.exists && element.isHittable && element.isEnabled {
+                sleep(1)
+                if element.exists && element.isHittable { element.tap(); return true }
+            }
+            sleep(1)
+        }
         note("NOT HITTABLE \(text)")
         return false
     }
