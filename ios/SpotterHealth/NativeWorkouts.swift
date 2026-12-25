@@ -67,6 +67,7 @@ struct NativeWorkoutView: View {
     @State private var cataloguePlanMove: NativeCataloguePlanMove?
     @State private var queuedCatalogueDraft: NativePlanDraft?
     @State private var recordSheet: RecordSheet?
+    @State private var showsInvitation = false
     @State private var draftToDiscard: NativeWorkoutEntry?
     @State private var draftToRestart: NativeWorkoutEntry?
     @State private var cheering = false
@@ -446,6 +447,12 @@ struct NativeWorkoutView: View {
         withAnimation(motion) { nutritionCollapsed = collapsed }
     }
 
+    /// 搭子发来、还没回复的下一次训练邀约。旧服务端不返回它。
+    private var invitationDate: Date? {
+        let starts = store.room["invitation"]["startsAt"].number / 1_000
+        return starts > Date.now.timeIntervalSince1970 ? Date(timeIntervalSince1970: starts) : nil
+    }
+
     private var partnerCard: some View {
         let day = selectedDay
         let isToday = day == spotterDay()
@@ -484,6 +491,19 @@ struct NativeWorkoutView: View {
                     .accessibilityIdentifier("spotter-home-checkin-self")
                 member(partnerDisplayName, avatarName: partnerDisplayName, id: connected ? store.partnerID : nil, checked: canSeePartner && partner,
                        connected: connected, purple: true, statusOverride: canSeePartner ? nil : "打卡未公开")
+            }
+            if isToday, connected, let invited = invitationDate {
+                Button { showsInvitation = true } label: {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("搭子约你训练 · 待回复").font(.caption).foregroundStyle(SpotterPalette.muted)
+                            Text(invited, format: .dateTime.month().day().weekday().hour().minute()).font(.subheadline.weight(.bold))
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right").accessibilityHidden(true)
+                    }.frame(minHeight: 44).contentShape(Rectangle())
+                }.buttonStyle(.spotterPress)
+                    .accessibilityHint("接受或婉拒这次邀约")
             }
             if canSeePartner, let latest, latest.day >= (lastDay ?? "") {
                 let showsDay = latest.day == day && partnerDay.count > 1
@@ -527,6 +547,9 @@ struct NativeWorkoutView: View {
             }
             if isToday, let cheerError { Text(cheerError).font(.caption).foregroundStyle(SpotterPalette.muted) }
         }.padding(14).spotterCard()
+            .sheet(isPresented: $showsInvitation, onDismiss: { Task { await store.load() } }) {
+                SecondaryBuddyAppointments(api: store.api, owner: store.owner, buddyID: store.partnerID, buddyName: partnerDisplayName)
+            }
     }
 
     private func member(_ name: String, avatarName: String, id: String?, checked: Bool, connected: Bool, purple: Bool,

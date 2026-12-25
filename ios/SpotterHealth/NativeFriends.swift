@@ -1217,7 +1217,11 @@ struct NativeFriends: View {
             }
             if body["action"] as? String == "social-preferences" { invalidateFeed() }
             report(confirmation)
-        } catch { report(error.localizedDescription, failure: true) }
+        } catch {
+            report(error.localizedDescription, failure: true)
+            // 申请可能已在别处处理或撤回，换成最新的列表，提示保留。
+            if body["decision"] != nil { await load(quiet: true) }
+        }
     }
 
     private func inviteDate(_ value: String) -> Date? {
@@ -1253,8 +1257,9 @@ private struct SecondaryToggle: View {
     }
 }
 
+/// 好友详情和首页「搭子约你训练」共用。
 @MainActor
-private struct SecondaryBuddyAppointments: View {
+struct SecondaryBuddyAppointments: View {
     let api: NativeAPI
     let owner: String
     let buddyID: String
