@@ -5,7 +5,8 @@ import { Check, Copy, Plus, Trash2 } from "lucide-react";
 import { Dialog } from "@/shared/ui";
 import { weekdayIndex, weekdays } from "@/shared/dates";
 import { PlanFields } from "@/features/plans/plan-fields";
-import { planBlank, type Plan } from "@/features/plans/model";
+import { cleanPlan, type Plan } from "@/features/plans/model";
+import { startPlan } from "@/features/plans/new-plan";
 import { buildProgram } from "./builder";
 import type { CoachingRules, Program } from "./model";
 
@@ -17,6 +18,16 @@ export function programError(reason: unknown) {
   return reason instanceof Error ? reason.message : "操作未完成，请稍后重试。";
 }
 
+/** The same clean-up as saving one plan: empty lines are dropped, and the message names the day to correct. */
+function checkedPlan(day: string, plan: Plan): Plan {
+  const { success, data } = cleanPlan(snapshot(plan));
+  if (success) return data;
+  const problem = !plan.title.trim() ? "请填写训练名称。"
+    : !plan.video && !plan.exercises.some((move) => move.name.trim()) ? "请至少添加一个动作或视频。"
+    : "请检查动作的组数、次数、重量和视频链接。";
+  throw new Error(day + "：" + problem);
+}
+
 const snapshot = (plan: Plan): Plan => ({ ...structuredClone(plan), templateId: undefined, shared: false });
 
 export function CreateProgram({ today, templates, close, save }: {
@@ -25,7 +36,7 @@ export function CreateProgram({ today, templates, close, save }: {
   const [title, setTitle] = useState("");
   const [startDate, setStartDate] = useState(today);
   const [weeks, setWeeks] = useState(4);
-  const [slots, setSlots] = useState<Slot[]>(() => [1, 3, 5].map((day) => ({ day, templateId: "", plan: planBlank(today) })));
+  const [slots, setSlots] = useState<Slot[]>(() => [1, 3, 5].map((day) => ({ day, templateId: "", plan: startPlan(today) })));
   const [phases, setPhases] = useState<Program["phases"]>(() => [{ id: crypto.randomUUID(), name: "训练阶段", fromWeek: 1, toWeek: 4, color: "mint" }]);
   const [weightPerWeek, setWeightPerWeek] = useState("0");
   const [repsPerWeek, setRepsPerWeek] = useState("0");
@@ -40,7 +51,7 @@ export function CreateProgram({ today, templates, close, save }: {
   function toggleDay(day: number) {
     setSlots((current) => current.some((item) => item.day === day)
       ? current.filter((item) => item.day !== day)
-      : [...current, { day, templateId: "", plan: planBlank(startDate || today) }].sort((a, b) => a.day - b.day));
+      : [...current, { day, templateId: "", plan: startPlan(startDate || today) }].sort((a, b) => a.day - b.day));
   }
 
   async function submit(event: FormEvent) {
@@ -48,7 +59,7 @@ export function CreateProgram({ today, templates, close, save }: {
     try {
       const selectedDeloadWeeks = deloadWeeks.trim() ? deloadWeeks.split(/[,，、\s]+/).filter(Boolean).map(Number) : [];
       if (selectedDeloadWeeks.some((week) => !Number.isInteger(week) || week < 1 || week > weeks)) throw new Error("减量周请填写周期内的周次，用逗号分隔。");
-      const input = { title, startDate, weeks, phases, days: slots.map(({ day, plan }) => ({ day, plan: snapshot(plan) })),
+      const input = { title, startDate, weeks, phases, days: slots.map(({ day, plan }) => ({ day, plan: checkedPlan(dayLabel(day), plan) })),
         progression: { weightPerWeek: Number(weightPerWeek), repsPerWeek: Number(repsPerWeek), deloadWeeks: selectedDeloadWeeks, deloadPercent } };
       // Building again would give new ids, and a retry after a lost answer would then add a second program.
       const key = JSON.stringify(input);
@@ -90,7 +101,7 @@ export function CreateProgram({ today, templates, close, save }: {
             <div className="program-slot-line">
               <label>{dayLabel(slot.day)}<select value={slot.templateId} onChange={(event) => {
                 const selected = templates.find((item) => item.id === event.target.value);
-                setSlots((current) => current.map((item) => item.day === slot.day ? { ...item, templateId: selected?.id ?? "", plan: selected ? snapshot(selected.plan) : planBlank(startDate || today) } : item));
+                setSlots((current) => current.map((item) => item.day === slot.day ? { ...item, templateId: selected?.id ?? "", plan: selected ? snapshot(selected.plan) : startPlan(startDate || today) } : item));
               }}><option value="">自定义训练</option>{templates.map((item) => <option value={item.id} key={item.id}>{item.plan.title}</option>)}</select></label>
               <button className="button outline small" type="button" onClick={() => setEditDay(slot.day)}>编辑训练</button>
             </div>
@@ -121,9 +132,8 @@ export function CreateProgram({ today, templates, close, save }: {
           <p className="muted">{weeks || 0} 周 × 每周 {slots.length} 节，共 {(weeks || 0) * slots.length} 节草稿。生成后每节仍可调整。</p>
           <p className="muted">进阶改变重量时，该节改用计算后的固定重量，原百分比负荷目标不再沿用。</p>
         </details>
-        {error && <p className="inline-error" role="alert">{error}</p>}
       </fieldset>
-      <div className="dialog-footer"><button className="button outline" type="button" disabled={busy} onClick={close}>取消</button><button className="button primary" disabled={busy || !slots.length}><Check size={17} />{busy ? "正在保存" : "创建周期草稿"}</button></div>
+      <div className="dialog-footer program-form-footer">{error && <p className="inline-error" role="alert">{error}</p>}<button className="button outline" type="button" disabled={busy} onClick={close}>取消</button><button className="button primary" disabled={busy || !slots.length}><Check size={17} />{busy ? "正在保存" : "创建周期草稿"}</button></div>
     </form>
   </Dialog>;
 }

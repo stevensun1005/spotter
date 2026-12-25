@@ -3,7 +3,7 @@ import type { Move } from "@/features/plans/model";
 import type { TrainingEntry } from "@/shared/state";
 import type { SetLine } from "./model";
 import { isWarmupMove } from "./sequence";
-import { isPerSideLoad, toKg } from "./volume";
+import { convertWeight, isPerSideLoad } from "./volume";
 
 type Load = { weight: number; rightWeight?: number };
 export type LoadSuggestion = Load & { reason: "history" | "current" | "increase" | "backoff" };
@@ -62,7 +62,7 @@ const workable = (line: SetLine, minimum: number) =>
   line.done && line.weight > 0 && (line.right?.weight ?? line.weight) > 0 && repsDone(line) >= Math.max(2, minimum);
 
 function recordedLoad(line: SetLine, from: Move["unit"], to = from): Load {
-  const convert = (weight: number) => from === to ? weight : roundWeight(toKg(weight, from) / toKg(1, to));
+  const convert = (weight: number) => convertWeight(weight, from, to);
   return { weight: convert(line.weight), ...(line.right && { rightWeight: convert(line.right.weight) }) };
 }
 
@@ -83,6 +83,8 @@ function maintainedLoad(a: Load, b: Load) {
 }
 
 function historyProfile(move: Move, history: LoadHistory) {
+  // Loads missed for the repetitions of this plan in newer workouts. An older and heavier success is out of date then.
+  const missed: Load[] = [];
   for (const previous of matchingHistory(move, history)) {
     const sameLoadBasis = isPerSideLoad(previous.move) === isPerSideLoad(move);
     const loads = previous.rows.map((line) => {
@@ -93,7 +95,15 @@ function historyProfile(move: Move, history: LoadHistory) {
     });
     const solid = loads.filter((load): load is Load => Boolean(load));
     const latest = solid.at(-1);
-    if (!latest) continue;
+    if (!latest) {
+      missed.push(...previous.rows.flatMap((line) => {
+        if (!line.done || repsDone(line) >= move.reps || !line.right && !sameLoadBasis) return [];
+        const value = recordedLoad(line, previous.move.unit, move.unit);
+        return validLoad(value) ? [value] : [];
+      }));
+      continue;
+    }
+    if (missed.length && solid.some((proven) => missed.every((load) => heavierLoad(proven, load)))) continue;
     // A successful heavier finish becomes the next baseline. Preserve descending set profiles
     // when the lifter recorded back-off sets, and use the latest proven load for extra sets.
     const raised = solid.some((load) => heavierLoad(latest, load)) && solid.every((load) => atLeastLoad(latest, load));

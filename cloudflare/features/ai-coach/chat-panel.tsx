@@ -10,7 +10,7 @@ import type { MealEntry } from "@/features/library/model";
 import type { CoachMealSubmission } from "@/features/nutrition/coach-meal-save";
 import { saveExistingProtein, type CoachProteinReceipt, type CoachProteinSubmission,
   type SavedProteinReceipt, type SavedProteinRequest } from "@/features/nutrition/coach-protein-save";
-import { answersProteinQuestion, isSavedProteinCommand } from "@/features/nutrition/saved-protein-command";
+import { answersProteinQuestion, isSavedProteinCommand, reportsOtherFood } from "@/features/nutrition/saved-protein-command";
 import { maxMealPhotoHistory, maxPhotoNoteLength, type FoodPhotoRequest } from "@/features/nutrition/food-photo-request";
 import { recognizeMealPhoto, recognizeProteinPhoto, validatePhotoFile } from "@/features/nutrition/food-photo-client";
 import { CoachPhotoQuota } from "@/features/nutrition/food-photo";
@@ -381,7 +381,7 @@ export function AiCoachPanel({ active, compact, onExpand, owner, today, selected
       const follows = held && !held.duplicate && (question === "重试" || !held.final && answersProteinQuestion(question));
       // Any other message is a new topic, and the unfinished shake must not be attached to it.
       if (held && !held.duplicate && !follows) setSavedDrink(undefined);
-      if (isSavedProteinCommand(question) || follows) {
+      if (isSavedProteinCommand(question) && !(available && reportsOtherFood(question)) || follows) {
         const next: SavedProteinRequest = follows
           ? { ...held.request, text: question === "重试" ? held.request.text : held.request.text + "，" + question }
           : { action: "record-saved", expectedOwner: owner, recordId: crypto.randomUUID(), localDate: asDate(), text: question,

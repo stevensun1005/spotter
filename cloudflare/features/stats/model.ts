@@ -141,6 +141,7 @@ export function summarize(records: TrainingEntry[], catalogue: CatalogEntry[], m
       const performance = exercises.get(id) ?? { name: catalog?.name ?? name, catalogueId: catalog?.id ?? move.catalogueId, sets: 0 };
       performance.sets += work.length;
       work.forEach((line) => {
+        if (line.seconds > 0) return;
         for (const side of [line, line.right]) {
           if (!side || side.weight <= 0 || side.reps <= 0) continue;
           const weight = toKg(side.weight, move.unit);

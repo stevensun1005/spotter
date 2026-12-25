@@ -16,18 +16,38 @@ export function equipmentOptions(rows: readonly Pick<CatalogEntry, "equipment" |
   return [...counts.keys()].sort((a, b) => counts.get(b)! - counts.get(a)! || a.localeCompare(b));
 }
 
+const modifierWords = /杠铃|哑铃|壶铃|绳索|弹力带|自重|史密斯|器械|上斜|下斜|平板|跪姿|坐姿|站姿|单臂|单腿|负重|助力|后踢/g;
+// Words used in the gym, and the ones the catalogue has for the same thing.
+const sameWords: { words: string[]; not?: RegExp }[] = [
+  { words: ["肩推", "推肩", "肩部推举", "肩上推举"] }, { words: ["夹胸", "飞鸟"], not: /反向|后束/ },
+  { words: ["摇摆", "甩摆", "摆荡", "摆动"] }, { words: ["举腿", "抬腿"] }, { words: ["登山跑", "登山者"] },
+  { words: ["臀推", "髋推"] }, { words: ["箭步蹲", "弓步蹲", "弓步"] }, { words: ["翻握", "反握"] },
+  { words: ["单手", "单臂"] }, { words: ["龙门架", "绳索"] }, { words: ["助力", "辅助"] },
+];
+const knownWords = new RegExp([...sameWords.flatMap(({ words }) => words), modifierWords.source].join("|"), "g");
+
+/** Splits 坐姿哑铃肩推 into the parts that each have to fit: 坐姿, 哑铃 and 肩推. */
+function looseParts(phrase: string) {
+  const known = phrase.match(knownWords) ?? [];
+  const rest = phrase.replace(knownWords, " ").split(" ").filter(Boolean);
+  if (!known.length || rest.some((part) => part.length < 2)) return;
+  return [...known, ...rest].map((part) => sameWords.find(({ words }) => words.includes(part)) ?? { words: [part] });
+}
+
 export function filterRows<T extends Pick<CatalogEntry, "id" | "name" | "en" | "part" | "target" | "equipment" | "type" | "muscles" | "needs">>(rows: readonly T[], {
   query, part, type, equipment, terms, any, gear, families,
 }: {
   query: string; part: string; type: string; equipment: string; terms: string[]; any: boolean; gear: string[];
   families?: ReadonlyMap<string, ExerciseFamily>;
 }) {
-  const phrase = normalizeSearch(query);
+  // The library writes push-up, however the person spells it.
+  const phrase = normalizeSearch(query).replace(/\b(push|pull|chin|sit|step) ?ups?\b/g, "$1 up");
   const words = phrase.split(" ").filter(Boolean);
   const benchQuery = phrase.match(/^([^ ]*?)(平板|上斜|下斜)([^ ]*)卧推$/);
   const benchEquipment = benchQuery ? benchQuery[1] + benchQuery[3] : "";
   const preferredFamily = families && preferredFamilyForQuery(phrase);
-  const modifiers = phrase.match(/杠铃|哑铃|壶铃|绳索|弹力带|自重|史密斯|器械|上斜|下斜|平板|跪姿|坐姿|站姿|单臂|单腿|负重|助力|后踢/g) ?? [];
+  const modifiers = phrase.match(modifierWords) ?? [];
+  const loose = looseParts(phrase);
   const groups = terms.map(termMuscles);
   const score = new Map<string, number>();
   const scoped = rows.filter((row) => {
@@ -51,7 +71,13 @@ export function filterRows<T extends Pick<CatalogEntry, "id" | "name" | "en" | "
     const benchMatch = benchQuery && (!benchEquipment || benchEquipment === label(row.equipment)) &&
       /\bbench press\b/.test(english) && !/\b(?:floor|bridge|side lying|stability ball|exercise ball|form check|catch)\b/.test(english) &&
       benchQuery[2] === (/\bincline(?:d)?\b/.test(english) ? "上斜" : /\bdecline(?:d)?\b/.test(english) ? "下斜" : "平板");
-    if (!words.every((word) => ownText.includes(word)) && !familyMatch && !benchMatch) return false;
+    if (!words.every((word) => ownText.includes(word)) && !familyMatch && !benchMatch) {
+      // The parts in another order or wording come after every direct match, the shortest name first.
+      if (!loose?.every(({ words, not }) => words.some((word) => relatedText.includes(word)) && (!not || not.test(phrase) || !not.test(name))) ||
+        !modifiers.every((term) => (sameWords.find(({ words }) => words.includes(term))?.words ?? [term]).some((word) => ownText.includes(word)))) return false;
+      score.set(row.id, phrase.length / (phrase.length + name.length));
+      return true;
+    }
     score.set(row.id, name === phrase || english === phrase ? 4 : benchMatch || (familyMatch && commonNames.includes(phrase)) ? 3 :
       name.startsWith(phrase) || english.startsWith(phrase) ? 2 : 1);
     return true;

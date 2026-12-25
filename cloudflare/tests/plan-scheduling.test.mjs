@@ -198,3 +198,16 @@ test("template and schedule edits check revisions and stale template deletion do
   await saveLibrary(owner, moved, first);
   await assert.rejects(saveLibrary(owner, settings, first), conflict);
 });
+
+test("editing the date of a started plan says why it was refused", async (t) => {
+  const { db, entry, read } = fixture(t);
+  const planId = id();
+  entry(planId, "plan", plan("上肢", date("25")));
+  entry(id(), "draft", { planId, date: date("25"), rows: [] });
+  const save = (data, revision = stamp) => writePlans(db, owner, [{ id: planId, data, revision }], "2026-11-24T13:00:00.000Z", {});
+  await assert.rejects(save(plan("上肢", date("26"))), (error) => conflict(error) && /保留原日期/.test(error.message));
+  await assert.rejects(save(plan("上肢", date("26")), "2026-11-20T00:00:00.000Z"), (error) => conflict(error) && /另一处变更/.test(error.message));
+  assert.equal(read(planId).data.date, date("25"));
+  await save(plan("上肢 A", date("25")));
+  assert.equal(read(planId).data.title, "上肢 A");
+});

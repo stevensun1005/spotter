@@ -9,7 +9,7 @@ registerHooks({ resolve(specifier, context, next) {
   if (base && existsSync(new URL(base.href + ".ts"))) return next(base.href + ".ts", context);
   return next(specifier, context);
 } });
-const { answersProteinQuestion, interpretSavedProtein, isSavedProteinCommand, savedProteinCommand } = await import("../features/nutrition/saved-protein-command.ts");
+const { answersProteinQuestion, interpretSavedProtein, isSavedProteinCommand, reportsOtherFood, savedProteinCommand } = await import("../features/nutrition/saved-protein-command.ts");
 const { monthDay, spokenDay, spokenDays, spokenNumber } = await import("../shared/spoken.ts");
 
 const product = { id: "p", name: "合成乳清", scoopGrams: 30, cupMl: 300, powder: { calories: 380, protein: 80, carbs: 10, fat: 2 } };
@@ -107,4 +107,11 @@ test("days are read or asked for, and an answer ends the question", () => {
 test("only details of the shake continue an unfinished record", () => {
   for (const text of ["昨天", "2%牛奶", "全脂", "两杯", "30g", "加水", "2026-12-18"]) assert.equal(answersProteinQuestion(text), true, text);
   for (const text of ["帮我制定训练计划", "那我今天练什么好", "牛奶多少热量？"]) assert.equal(answersProteinQuestion(text), false, text);
+});
+
+test("a message about a whole meal is told apart from one about the shake alone", () => {
+  for (const text of ["早餐吃了两个鸡蛋，喝了一杯蛋白粉", "喝了一杯蛋白粉，还吃了一根香蕉", "午饭是鸡胸饭，喝了一杯蛋白粉", "晚餐：牛排，喝了蛋白粉"])
+    assert.equal(reportsOtherFood(text), true, text);
+  for (const text of ["喝了一杯蛋白粉", "吃完晚饭喝了一杯蛋白粉", "刚吃了饭，喝了一杯蛋白粉", "吃过早餐后喝了一杯蛋白粉", "没吃早餐，喝了一杯蛋白粉",
+    "没吃过东西，喝了一杯蛋白粉", "早餐喝了一杯蛋白粉", "练后喝了两杯蛋白粉"]) assert.equal(reportsOtherFood(text), false, text);
 });

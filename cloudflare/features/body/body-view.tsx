@@ -9,6 +9,8 @@ import { circumferenceMeasurements, compositionMeasurements, measurements, type 
 import { readBodyInputs, type AnatomyVariant } from "./profile";
 import { bodyNumber, BodyProfileForm } from "./profile-form";
 
+const rowsPerPage = 30;
+
 export function BodyView({ enabled, today, onProfileSaved }: {
   enabled: boolean; today: string; onProfileSaved?: (sex: AnatomyVariant | undefined) => void;
 }) {
@@ -20,6 +22,7 @@ export function BodyView({ enabled, today, onProfileSaved }: {
   // Kept until the reading is stored, so a retry after a lost reply cannot add it twice.
   const [newId, setNewId] = useState(() => crypto.randomUUID());
   const [removing, setRemoving] = useState("");
+  const [shown, setShown] = useState(rowsPerPage);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
   const profileRow = body.rows.find((row) => row.kind === "body-profile");
@@ -33,6 +36,11 @@ export function BodyView({ enabled, today, onProfileSaved }: {
     return [];
   }).sort((a, b) => a.date.localeCompare(b.date) || a.updated.localeCompare(b.updated));
   const latest = rows.at(-1);
+  // The date of a corrected reading must not carry over to the next new one.
+  function stopEditing() {
+    if (id) setDate(today);
+    setId(""); setValue("");
+  }
   async function save(event: FormEvent) {
     event.preventDefault();
     if (busy) return;
@@ -40,7 +48,7 @@ export function BodyView({ enabled, today, onProfileSaved }: {
     try {
       await body.save({ kind: "nutrition", id: id || newId, date, entry: metric === "weight"
         ? { type: "weight", kg: Number(value) } : { type: "measurement", metric, value: Number(value) } });
-      setValue(""); setId(""); setNewId(crypto.randomUUID()); setStatus("已保存到云端");
+      stopEditing(); setNewId(crypto.randomUUID()); setStatus("已保存到云端");
     } catch (error) { setStatus(error instanceof Error ? error.message : "无法保存，请重试。"); }
     finally { setBusy(false); }
   }
@@ -49,7 +57,7 @@ export function BodyView({ enabled, today, onProfileSaved }: {
     setBusy(true); setStatus("");
     try {
       await body.remove("nutrition", row.id, row.updated);
-      if (id === row.id) { setId(""); setValue(""); }
+      if (id === row.id) stopEditing();
       setRemoving(""); setStatus("已删除 " + row.date + " 的记录");
     } catch (error) {
       if (error instanceof ClientError && error.status === 409) { void body.load(); setStatus("这条记录已在另一处变更，已重新读取。请核对后再删除。"); }
@@ -65,7 +73,7 @@ export function BodyView({ enabled, today, onProfileSaved }: {
     <section className="card padded feature-stack">
       <div className="section-head"><h2>记录身体测量</h2></div>
       <form className="form-fields" onSubmit={save}>
-        <label>测量项目<select value={metric} onChange={(e) => { setMetric(e.target.value as BodyMetric); setValue(""); setId(""); setNewId(crypto.randomUUID()); setRemoving(""); setStatus(""); }}>
+        <label>测量项目<select value={metric} onChange={(e) => { setMetric(e.target.value as BodyMetric); stopEditing(); setShown(rowsPerPage); setNewId(crypto.randomUUID()); setRemoving(""); setStatus(""); }}>
           <option value="weight">{measurements.weight.name}</option>
           <optgroup label="身体成分">{Object.entries(compositionMeasurements).map(([key, item]) => <option key={key} value={key}>{item.name}</option>)}</optgroup>
           <optgroup label="围度">{Object.entries(circumferenceMeasurements).map(([key, item]) => <option key={key} value={key}>{item.name}</option>)}</optgroup>
@@ -75,7 +83,7 @@ export function BodyView({ enabled, today, onProfileSaved }: {
           <label>{details.name}{details.unit && `（${details.unit}）`}<input type="number" inputMode="decimal" step="0.01" min={details.min} max={details.max} value={value} onChange={(e) => setValue(e.target.value)} required /></label>
         </div>
         <div className="exercise-toolbar">
-          {id && <button type="button" className="button outline" onClick={() => { setId(""); setValue(""); }}>取消编辑</button>}
+          {id && <button type="button" className="button outline" onClick={() => { stopEditing(); setStatus(""); }}>取消编辑</button>}
           <button className="button primary" disabled={!enabled || busy}>{id ? "更新记录" : "保存测量"}</button>
         </div>
       </form>
@@ -95,7 +103,7 @@ export function BodyView({ enabled, today, onProfileSaved }: {
             <Line dataKey="value" stroke="#2c6b4a" strokeWidth={2.5} isAnimationActive={false} />
           </LineChart>
         </ResponsiveContainer></div>
-        {[...rows].reverse().slice(0, 30).map((row) => <div key={row.id} className="list-line">
+        {[...rows].reverse().slice(0, shown).map((row) => <div key={row.id} className="list-line">
           <div><strong>{showValue(row.value)}</strong><small>{row.date}</small></div>
           {removing === row.id ? <div className="nutrition-row-actions">
             <button type="button" className="button outline small" disabled={busy} onClick={() => void remove(row)}>确认删除</button>
@@ -105,6 +113,7 @@ export function BodyView({ enabled, today, onProfileSaved }: {
             <button type="button" className="icon-button" aria-label={"删除 " + row.date + " 的" + details.name} disabled={busy} onClick={() => setRemoving(row.id)}><Trash2 size={16} aria-hidden="true" /></button>
           </div>}
         </div>)}
+        {rows.length > shown && <button type="button" className="button outline" onClick={() => setShown(shown + rowsPerPage)}>显示更多</button>}
       </>}
     </section>
   </div>;

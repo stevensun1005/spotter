@@ -149,6 +149,15 @@ function photoPost(user, body, suppliedOrigin = origin) {
 }
 const photoTool = (name, input) => () => providerMessage({ stop_reason: "tool_use", content: [{ type: "tool_use", name, input }] });
 
+test("replies are asked for and returned as plain text, without touching sums and ranges", async (t) => {
+  const { calls, respond } = setup(t);
+  const answer = "## 今天的安排\n**先练下肢**，再做核心：\n- 深蹲 4*8*60 公斤\n* 硬拉 3 组 8~12 次\n-5 公斤也可以\n2**3 不是加粗，1. 休息 60 秒";
+  respond(() => providerMessage({ stop_reason: "end_turn", content: [{ type: "text", text: answer }] }));
+  const { reply } = await checked(post(owner, chat));
+  assert.match(calls[0].system, /不用 Markdown/u);
+  assert.equal(reply, "今天的安排\n先练下肢，再做核心：\n深蹲 4*8*60 公斤\n硬拉 3 组 8~12 次\n-5 公斤也可以\n2**3 不是加粗，1. 休息 60 秒");
+});
+
 test("text meal logging estimates the confirmed meal in the same conversation", async (t) => {
   const { calls, respond, sqlite } = setup(t);
   const localDate = "2026-11-26";

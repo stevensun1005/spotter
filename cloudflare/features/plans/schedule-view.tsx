@@ -19,7 +19,9 @@ export function ScheduleSettings({ settings, restDay, close, save }: {
   async function submit(event: FormEvent) {
     event.preventDefault();
     setBusy(true); setError("");
-    try { await save(value); close(); }
+    // A date still in the field is meant to be saved too.
+    const dates = day && !value.dates.includes(day) && value.dates.length < 180 ? [...value.dates, day].sort() : value.dates;
+    try { await save({ ...value, dates }); close(); }
     catch (reason) { setError(errorText(reason)); }
     finally { setBusy(false); }
   }

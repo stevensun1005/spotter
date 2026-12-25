@@ -18,7 +18,9 @@ function setMetrics(line: SetLine, move: Move, formula: MaxFormula) {
   return {
     volume: setVolumeKg(line, move),
     weight: Math.max(left, right),
-    max: Math.max(estimatedMax(left, line.reps, formula) ?? 0, estimatedMax(right, line.right?.reps ?? 0, formula) ?? 0) || null,
+    // A timed set has no repetitions to estimate from, even when an old count is stored with it.
+    max: line.seconds > 0 ? null
+      : Math.max(estimatedMax(left, line.reps, formula) ?? 0, estimatedMax(right, line.right?.reps ?? 0, formula) ?? 0) || null,
   };
 }
 
@@ -35,7 +37,7 @@ export function exerciseHistory(name: string, logs: TrainingEntry[], owner: stri
       return sets.length ? [{
         id: log.id + ":" + index, title: log.data.plan.title, date: log.data.date, started: log.data.started,
         unit: move.unit, sets, volume: sets.reduce((sum, item) => sum + item.volume, 0),
-        weight: Math.max(...sets.map((item) => item.weight)), max: Math.max(...sets.map((item) => item.max ?? 0)),
+        weight: Math.max(...sets.map((item) => item.weight)), max: Math.max(...sets.map((item) => item.max ?? 0)) || null,
       }] : [];
     })
   ).sort((a, b) => b.date.localeCompare(a.date) || b.started - a.started);

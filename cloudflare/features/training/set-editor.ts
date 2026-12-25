@@ -1,4 +1,5 @@
 import type { Session, SetLine } from "./model";
+import { convertWeight } from "./volume";
 
 export type NumberField = "weight" | "reps" | "seconds" | "rightWeight" | "rightReps" | "rpe";
 export type SetTarget = { move: number; row: number; field: NumberField };
@@ -49,7 +50,7 @@ export function copySetNumber(session: Session, target: SetTarget, direction: -1
 export function flipWeightUnit(session: Session, move: number) {
   const exercise = session.plan.exercises[move];
   const unit = exercise.unit === "kg" ? "lb" : "kg";
-  const convert = (weight: number) => Math.round((unit === "kg" ? weight * 0.45359237 : weight / 0.45359237) * 100) / 100;
+  const convert = (weight: number) => convertWeight(weight, exercise.unit, unit);
   const group = session.rows[move];
   if (convert(exercise.weight) > limits.weight || group.some((line) => convert(Math.max(line.weight, line.right?.weight ?? 0)) > limits.weight)) return session;
   return {

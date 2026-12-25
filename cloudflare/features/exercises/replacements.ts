@@ -162,6 +162,8 @@ export function recommendReplacements(data: Catalog, prior: Move, options: Repla
 }
 
 export function defaultCatalogMove(choice: ExerciseChoice, item?: CatalogEntry, prior?: Move): Move {
+  // A move opened from a plan or template brings its own prescription.
+  if (!prior && (choice.reps !== undefined || choice.seconds)) return { ...moveBlank(), ...choice };
   const timed = item ? Boolean(item.hold || item.type === "isometric" || item.type === "cardio") : Boolean(prior?.seconds);
   const reps = timed ? 0 : item?.distance ? 1 : prior?.reps || 10;
   return {
@@ -170,6 +172,13 @@ export function defaultCatalogMove(choice: ExerciseChoice, item?: CatalogEntry, 
       repsMax: !timed && !item?.distance && prior.repsMax && prior.repsMax >= reps ? prior.repsMax : undefined } : {}),
     ...choice, reps, seconds: timed ? prior?.seconds || 30 : 0,
   };
+}
+
+/** A move added from the library. The account's own starting values apply when it brings no prescription. */
+export function newCatalogMove(choice: ExerciseChoice, item?: CatalogEntry, defaults?: Pick<Move, "sets" | "reps" | "unit">): Move {
+  const move = defaultCatalogMove(choice, item);
+  if (!defaults || choice.reps !== undefined || choice.seconds) return move;
+  return { ...move, ...defaults, reps: move.reps <= 1 ? move.reps : defaults.reps };
 }
 
 export function replacementPlan(context: ReplacementContext, move: Move) {

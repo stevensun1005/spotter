@@ -44,7 +44,9 @@ import type { WhoopStatus } from "@/features/heart/whoop";
 import { ExerciseDetail } from "@/features/exercises/exercise-view";
 import { AnatomySubject } from "@/features/exercises/anatomy";
 import { OpenGymCatalogue } from "@/features/exercises/open-gym-catalogue";
-import { defaultCatalogMove } from "@/features/exercises/exercise-picker";
+import { blankProfile } from "@/features/library/model";
+import { newCatalogMove } from "@/features/exercises/replacements";
+import { OwnMoves } from "@/features/exercises/own-moves";
 import type { CatalogEntry, ExerciseChoice } from "@/features/exercises/open-gym";
 import { mealForNow } from "@/features/nutrition/meal-now";
 import type { CoachMealRequest } from "@/features/nutrition/meal-editor";
@@ -58,6 +60,7 @@ import { useContactRemarks } from "@/features/friends/remarks-client";
 import { planCompletions } from "@/features/plans/completion";
 import { isFollowAlong } from "@/features/plans/model";
 import { PlanSections } from "@/features/plans/plan-sections";
+import { newMoveValues, startPlan } from "@/features/plans/new-plan";
 import { planDisplayTitle, planWeekDay } from "@/features/plans/scheduled-title";
 import { withoutTemplateLink } from "@/features/plans/template-link";
 
@@ -532,7 +535,7 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
   }, [activity, lastRecorded]);
   const routeDraft = drafts.find(([id]) => id === trainingNav.id);
   const completedWorkout = logs.find((log) => log.owner === me.id && log.id === trainingNav.id);
-  const profiles = library.rows.filter((item) => item.kind === "exercise").map(({ item }) => item);
+  const profiles = useMemo(() => library.rows.filter((item) => item.kind === "exercise").map(({ item }) => item), [library.rows]);
   const templates = library.rows.filter((item) => item.kind === "template");
   const proteinPreference = viewer ? library.rows.find((item) => item.kind === "protein-preference") : undefined;
   const proteinWarehouse = viewer ? library.rows.find((item) => item.kind === "protein-warehouse") : undefined;
@@ -541,10 +544,15 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
   const trackProtein = Boolean(viewer && (proteinPreference?.enabled ?? proteinProducts.length > 0));
   const scheduleRow = library.rows.find((item) => item.kind === "schedule");
   const schedule = scheduleRow?.values ?? openSchedule;
-  const exerciseNames = [
-    ...plans.filter((plan) => plan.owner === me.id).flatMap((plan) => plan.data.exercises.map((item) => item.name)),
+  const exerciseNames = useMemo(() => [
+    ...entries.filter((entry): entry is PlanEntry => entry.kind === "plan" && entry.owner === me.id).flatMap((plan) => plan.data.exercises.map((item) => item.name)),
     ...logs.filter((log) => log.owner === me.id).flatMap((log) => log.data.plan.exercises.map((item) => item.name)),
-  ].map((name) => parsePlanMove(name).name);
+  ].map((name) => parsePlanMove(name).name), [entries, logs, me.id]);
+  const ownMoves = useMemo(() => ({ profiles, names: exerciseNames }), [profiles, exerciseNames]);
+  // Today and later first, then overdue plans from the newest.
+  const plansToExtend = pendingPlans.filter((item) => item.owner === me.id && item.data.exercises.length < 30)
+    .sort((a, b) => Number(a.data.date < today) - Number(b.data.date < today) ||
+      (a.data.date < today ? b.data.date.localeCompare(a.data.date) : a.data.date.localeCompare(b.data.date)));
   const todaysPlans = pendingPlans.filter((item) => item.data.date === selected)
     .sort((a, b) => Number(b.owner === me.id) - Number(a.owner === me.id));
   const selectedPlanCompletions = completedPlans.filter((item) => item.data.date === selected);
@@ -693,7 +701,7 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
     finally { setBusy(false); }
   }
 
-  function newPlan(data = planBlank(selected)) {
+  function newPlan(data = startPlan(selected)) {
     setPlanStatus("pending");
     open({ kind: "editor", plan: { id: crypto.randomUUID(), data } });
   }
@@ -714,7 +722,7 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
     await refresh(); setToast("已更新 " + revised + " 个现有计划");
   }
 
-  function openTemplate(plan = planBlank(selected), id = crypto.randomUUID(), revision?: string) {
+  function openTemplate(plan = startPlan(selected), id = crypto.randomUUID(), revision?: string) {
     setConfirmRemoveTemplate(false);
     open({ kind: "template", item: { id, revision, data: { ...withoutTemplateLink(plan), title: planDisplayTitle(plan), shared: false } },
       editing: Boolean(revision) });
@@ -727,8 +735,9 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
 
   function applyPlanExercise() {
     if (!planPick) return;
-    const move = defaultCatalogMove(planPick.choice, planPick.row);
-    const plan = plans.find((item) => item.owner === me.id && item.id === targetPlan && item.data.exercises.length < 30);
+    // The place in a template's circuit means nothing in another plan.
+    const move = { ...newCatalogMove(planPick.choice, planPick.row, newMoveValues()), block: undefined, sourceSlot: undefined };
+    const plan = plansToExtend.find((item) => item.id === targetPlan);
     if (targetPlan && !plan) { setWarning("这个计划已更新，请重新选一个。"); return; }
     const next = plan ? { ...plan.data, templateId: undefined, exercises: [...plan.data.exercises, move] }
       : { ...planBlank(selected), title: move.name, exercises: [move] };
@@ -933,19 +942,19 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
     ready={libraryReady} save={async (item) => {
       if (!libraryReady) { void library.load(); throw new Error("还没有读到这个动作已保存的资料，请稍后再试。"); }
       await library.save({ kind: "exercise", item });
-    }} addToPlan={trainingNav.id ? undefined : planExercise} />;
+    }} addToPlan={trainingNav.id || overlay?.kind === "template" ? undefined : planExercise} />;
 
   if (sessionRedirect) return <main className="content" role="status">正在验证登录状态…</main>;
 
   const toastNotice = <Toast text={toast} />;
   if (trainingNav.id) {
     if (overlay?.kind === "session" && overlay.id === trainingNav.id && !completedWorkout) {
-      return <AnatomySubject.Provider value={me.anatomyVariant}><Workout key={overlay.id} onExercise={setExercise} data={overlay.data} trackProtein={trackProtein}
+      return <AnatomySubject.Provider value={me.anatomyVariant}><OwnMoves.Provider value={ownMoves}><Workout key={overlay.id} onExercise={setExercise} data={overlay.data} trackProtein={trackProtein}
         proteinProducts={proteinProducts} defaultProteinProductId={defaultProteinProductId} close={() => { close(); trainingNav.leave(); }}
         loadHistory={loadHistory}
         update={(data) => updateSession(overlay.id, overlay.data, data)} lastRecorded={lastRecorded(overlay.id, overlay.data)}
         finish={(endedAt) => void finishSession(overlay.id, overlay.data, endedAt)} error={warning} pending={busy}
-        sync={cloud === signedOut ? "登录已过期，训练先保存在这个浏览器里" : sync} />{exerciseDialog}{toastNotice}</AnatomySubject.Provider>;
+        sync={cloud === signedOut ? "登录已过期，训练先保存在这个浏览器里" : sync} />{exerciseDialog}{toastNotice}</OwnMoves.Provider></AnatomySubject.Provider>;
     }
     return <TrainingNotice loading={!draftsReady || cloud === "正在连接" || Boolean(routeDraft)}
       unavailable={!recordsLoaded} onRetry={() => void refresh()} finished={Boolean(completedWorkout)} onBack={trainingNav.leave}
@@ -961,7 +970,7 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
   const activeTab = view === "programs" ? "plans"
     : view === "coaching" ? "friends" : view === "body" ? "stats" : view;
   const calendarOpen = view === "stats" && statsTab === "history";
-  return <AnatomySubject.Provider value={me.anatomyVariant}><div className={calendarOpen ? "app app-history" : "app"}>
+  return <AnatomySubject.Provider value={me.anatomyVariant}><OwnMoves.Provider value={ownMoves}><div className={calendarOpen ? "app app-history" : "app"}>
     <div className="stage">
       <main className={view === "today" ? "content content-today" : view === "nutrition" ? "content content-nutrition" : assistantPage ? "content content-coach" : "content"}>
         {cloud === signedOut && <section className="card sync-notice" role="alert">
@@ -1071,7 +1080,8 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
         </div>}
 
         {view === "plans" && <PlanSections key={planTab ?? "plans"} date={selected} templates={templates} initial={planTab}
-          exerciseLibrary={<OpenGymCatalogue names={exerciseNames} profiles={profiles} choose={setExercise} quick={planExercise} />}
+          exerciseLibrary={<OpenGymCatalogue names={exerciseNames} profiles={profiles} choose={setExercise} quick={planExercise}
+            create={viewer && libraryReady ? (name) => library.save({ kind: "exercise", item: blankProfile(name) }) : undefined} />}
           schedule={newPlan} newTemplate={() => openTemplate()} edit={(row) => openTemplate(row.plan, row.id, row.updated)}
           exerciseProfiles={profiles} onExercise={setExercise}><section className="card padded plans-list-card">
           <div className="section-head plans-list-heading">
@@ -1279,9 +1289,7 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
         <p>{planPick.choice.name}</p>
         <label>选择训练计划<select value={targetPlan} onChange={(event) => setTargetPlan(event.target.value)}>
           <option value="">新建训练计划</option>
-          {plans.filter((item) => item.owner === me.id && item.data.exercises.length < 30)
-            .sort((a, b) => a.data.date.localeCompare(b.data.date))
-            .map((item) => <option value={item.id} key={item.id}>{item.data.date} · {item.data.title}</option>)}
+          {plansToExtend.map((item) => <option value={item.id} key={item.id}>{item.data.date} · {item.data.title}</option>)}
         </select></label>
         {plans.some((item) => item.owner === me.id && item.id === targetPlan && item.data.templateId) &&
           <p className="muted">保存这次的动作改动后，这一节会成为独立计划。</p>}
@@ -1325,5 +1333,5 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
       </div>
     </Dialog>}
     {toastNotice}
-  </div></AnatomySubject.Provider>;
+  </div></OwnMoves.Provider></AnatomySubject.Provider>;
 }

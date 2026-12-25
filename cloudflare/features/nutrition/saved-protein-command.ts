@@ -27,6 +27,11 @@ export function isSavedProteinCommand(message: string) {
     (drank.test(note) || logs.test(note)) && powderName.test(note);
 }
 
+/** 早餐吃了两个鸡蛋，喝了一杯蛋白粉 is a whole meal. The saved shake alone would leave the eggs out. */
+export function reportsOtherFood(message: string) {
+  return /(?<![没不好])吃(?:了|过|的是)\s*(?!(?:早|午|中|晚)?(?:餐|饭)|饱|药|完|点?东西|蛋白粉)[^\s,，。;；]|(?:餐|饭|夜宵|宵夜)(?:是|有|[:：])\s*(?!蛋白粉)[^\s,，。;；]/u.test(message.normalize("NFKC"));
+}
+
 /**
  * The part of a message to record, if any. Installed iPhone apps add what is typed next to a sentence that was refused, so the
  * last part counts when it names an amount on its own and nothing before it says not to record.

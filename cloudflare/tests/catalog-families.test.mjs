@@ -50,6 +50,19 @@ test("cable movements with similar names stay in their correct joint-action fami
   assert.equal(families.has("5066"), false);
 });
 
+test("a move name in another word order still finds the library entry, after every direct match", () => {
+  const search = (query) => {
+    const { rows: found, score } = filterRows(rows, { query, part: "", type: "", equipment: "", terms: [], any: false, gear: [], families });
+    return found.toSorted((a, b) => score.get(b.id) - score.get(a.id));
+  };
+  for (const query of ["哑铃肩推", "杠铃肩推", "壶铃摇摆", "绳索夹胸", "悬垂举腿", "单臂哑铃划船", "器械臀推", "上斜哑铃飞鸟",
+    "史密斯卧推", "器械划船", "绳索卷腹", "助力引体向上", "pushup", "Push-ups", "pullup", "sit ups"]) assert.ok(search(query).length, query);
+  assert.ok(search("哑铃肩推").slice(0, 5).every((row) => row.equipment === "dumbbell"));
+  assert.equal(families.get(search("杠铃卧推")[0].id)?.title, "杠铃卧推");
+  assert.equal(search("pushup")[0].name, "俯卧撑");
+  assert.equal(search("完全不存在的动作").length, 0);
+});
+
 test("bench press families preserve equipment and bench angle", () => {
   const flat = families.get("0025");
   const incline = families.get("0047");

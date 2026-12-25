@@ -4,16 +4,22 @@ import { useEffect, useRef, useState } from "react";
 import { displayNumber } from "@/shared/ui";
 import type { ExerciseSession } from "./history";
 
-const charts = [
+const charts: { label: string; unit: string; color: string; value: (row: ExerciseSession) => number | null }[] = [
   { label: "总容量", unit: "kg", color: "#9e5331", value: (row: ExerciseSession) => row.volume },
   { label: "完成组数", unit: "组", color: "#7466aa", value: (row: ExerciseSession) => row.sets.length },
   { label: "最大重量", unit: "kg", color: "#42694c", value: (row: ExerciseSession) => row.weight },
   { label: "估算 1RM", unit: "kg", color: "#2a658a", value: (row: ExerciseSession) => row.max },
 ];
 
-function Plot({ rows, metric }: { rows: ExerciseSession[]; metric: typeof charts[number] }) {
+/** A session with no set of 1 to 10 repetitions has no estimate. It is left out instead of drawn as 0 kg. */
+const measured = (rows: ExerciseSession[], metric: typeof charts[number]) => rows.flatMap((row) => {
+  const value = metric.value(row);
+  return value === null ? [] : [{ date: row.date, value }];
+});
+
+function Plot({ rows, metric }: { rows: ReturnType<typeof measured>; metric: typeof charts[number] }) {
   const ref = useRef<HTMLCanvasElement>(null);
-  const values = rows.map(metric.value);
+  const values = rows.map(({ value }) => value);
   const floor = Math.min(...values);
   const ceiling = Math.max(...values);
   useEffect(() => {
@@ -56,11 +62,13 @@ export function ExerciseProgress({ history }: { history: ExerciseSession[] }) {
   const [year, setYear] = useState("all");
   const filtered = year === "all" ? history : history.filter((item) => item.date.startsWith(year));
   const rows = [...filtered].reverse();
+  const plots = charts.map((metric) => ({ metric, points: measured(rows, metric) }));
   if (!rows.length) return <p className="empty-copy">完成这个动作的打卡后，就能在这里查看变化。</p>;
   return <div className="feature-stack">
     <label className="exercise-period">时间范围<select value={year} onChange={(event) => setYear(event.target.value)}><option value="all">全部</option>{years.map((item) => <option key={item}>{item}</option>)}</select></label>
-    <div className="exercise-records">{charts.filter((item) => item.unit === "kg").map((metric) => <div key={metric.label}><small>{metric.label}纪录</small><strong>{displayNumber(Math.max(...rows.map(metric.value)))} <small>kg</small></strong></div>)}</div>
-    {charts.map((metric) => <Plot key={metric.label} rows={rows} metric={metric} />)}
+    <div className="exercise-records">{plots.filter(({ metric }) => metric.unit === "kg").map(({ metric, points }) => <div key={metric.label}><small>{metric.label}纪录</small><strong>{points.length
+      ? <>{displayNumber(Math.max(...points.map(({ value }) => value)))} <small>kg</small></> : "—"}</strong></div>)}</div>
+    {plots.map(({ metric, points }) => points.length > 0 && <Plot key={metric.label} rows={points} metric={metric} />)}
     <p className="muted">1RM 由 1–10 次的负重组估算，分侧动作按单侧较高值计算。</p>
   </div>;
 }

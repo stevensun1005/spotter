@@ -9,6 +9,7 @@ import { anthropicRequester, askAnthropic } from "./anthropic";
 import { guidedContext } from "./guided";
 import { coachCalendarRange, coachModel, type CoachConfig, type CoachQuota, type CoachRequest, type CoachResponse } from "./model";
 import { readCoachQuota } from "./quota";
+import { plainReply } from "./plain-text";
 import { productHelpReply } from "./product-help";
 
 const maxCalendarPlans = 8;
@@ -126,5 +127,5 @@ export async function coachReply(owner: string, request: CoachRequest, signal: A
         ({ date, title, category, minutes, durationNote, defaultRestSeconds, video, exercises }))));
   }
   const reply = await askAnthropic(send, request, context.join("\n\n"));
-  return { ...reply, quota };
+  return { ...reply, reply: plainReply(reply.reply), quota };
 }

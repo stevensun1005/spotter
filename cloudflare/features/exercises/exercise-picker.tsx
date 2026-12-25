@@ -1,32 +1,31 @@
 "use client";
 
-import { useMemo, useState, type FormEvent } from "react";
+import { useContext, useMemo, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
 import { ChevronLeft, Plus } from "lucide-react";
 import { Dialog } from "@/shared/ui";
-import type { Move } from "@/features/plans/model";
-import { type ExerciseProfile } from "@/features/library/model";
+import { countOrTime, type Move } from "@/features/plans/model";
 import { readGymEquipment } from "@/features/settings/equipment-settings";
 import { blockTitle } from "@/features/training/sequence";
 import { catalogueCover, catalogueDemo } from "./catalogue-demo";
 import { parsePlanMove } from "./move-name";
 import { OpenGymCatalogue } from "./open-gym-catalogue";
+import { OwnMoves } from "./own-moves";
 import { useCatalogue, type CatalogEntry, type ExerciseChoice } from "./open-gym";
 import { label } from "./labels";
 import { exerciseTempo, tempoMaxLength, tempoNotationHint } from "./tempo";
-import { barbellReplacementGear, cableReplacementGear, commonReplacementGear, defaultCatalogMove, recommendReplacements, replacementEquipment, replacementGearLabel, replacementPlan,
+import { barbellReplacementGear, cableReplacementGear, commonReplacementGear, defaultCatalogMove, newCatalogMove, recommendReplacements, replacementEquipment, replacementGearLabel, replacementPlan,
   replacementReference, sameReplacementStation, type ReplacementContext, type ReplacementOptions } from "./replacements";
 
 export { defaultCatalogMove } from "./replacements";
 
 const defaultOptions: ReplacementOptions = { sameStationOnly: true, available: [], avoidKneeling: false, avoidJumping: false };
 
-export function ExercisePicker({ onUse, close, title, prior, profiles, names, allowBlank = true, replacementContext, identityOnly, newMoveDefaults, useLoadHistory }: {
+export function ExercisePicker({ onUse, close, title, prior, names, allowBlank = true, replacementContext, identityOnly, newMoveDefaults, useLoadHistory }: {
   onUse: (move: Move) => void;
   close: () => void;
   title?: string;
   prior?: Move;
-  profiles?: ExerciseProfile[];
   names?: string[];
   allowBlank?: boolean;
   replacementContext?: ReplacementContext;
@@ -35,6 +34,7 @@ export function ExercisePicker({ onUse, close, title, prior, profiles, names, al
   useLoadHistory?: boolean;
 }) {
   const catalogue = useCatalogue();
+  const own = useContext(OwnMoves);
   const [config, setConfig] = useState<{ move: Move; item?: CatalogEntry; station?: "same" | "changed" | "unknown" }>();
   const [mode, setMode] = useState<"suggested" | "catalogue">("suggested");
   const [options, setOptions] = useState(() => prior ? { ...defaultOptions, available: readGymEquipment() } : defaultOptions);
@@ -46,8 +46,7 @@ export function ExercisePicker({ onUse, close, title, prior, profiles, names, al
   const preview = replacementContext && config ? replacementPlan(replacementContext, config.move) : undefined;
 
   function pickedMove(choice: ExerciseChoice, item?: CatalogEntry) {
-    const move = defaultCatalogMove(choice, item, prior);
-    return !prior && newMoveDefaults ? { ...move, ...newMoveDefaults, reps: move.reps <= 1 ? move.reps : newMoveDefaults.reps } : move;
+    return prior ? defaultCatalogMove(choice, item, prior) : newCatalogMove(choice, item, newMoveDefaults);
   }
 
   function configure(choice: ExerciseChoice, item?: CatalogEntry) {
@@ -88,8 +87,9 @@ export function ExercisePicker({ onUse, close, title, prior, profiles, names, al
         {prior && <p className="muted">{config.station === "same" ? "可沿用原站器械。" : config.station === "changed" ? "这项动作可能需要换站，请确认器械。" : "这项动作的器械未核对。"}{useLoadHistory ? "如果有同一动作的有效记录，会沿用上次重量。" : "新动作的重量从零开始记录。"}</p>}
         <div className="field-grid">{fields.map(({ label, key, low, high }) => <label key={key}>{label}
           <input type="number" min={low} max={high} required={key === "sets"} value={config.move[key] ?? ""}
-            onChange={(event) => setConfig({ ...config, move: { ...config.move, [key]: key === "restSeconds" && !event.target.value
-              ? undefined : Number(event.target.value) } })} /></label>)}</div>
+            onChange={(event) => setConfig({ ...config, move: key === "reps" || key === "seconds"
+              ? countOrTime(config.move, { [key]: Number(event.target.value) })
+              : { ...config.move, [key]: key === "restSeconds" && !event.target.value ? undefined : Number(event.target.value) } })} /></label>)}</div>
         <label>节奏<input maxLength={tempoMaxLength} title={tempoNotationHint} value={config.move.tempo ?? ""}
           placeholder={exerciseTempo(config.move, config.item).text}
           onChange={(event) => setConfig({ ...config, move: { ...config.move, tempo: event.target.value || undefined } })} /></label>
@@ -140,7 +140,7 @@ export function ExercisePicker({ onUse, close, title, prior, profiles, names, al
           </>}
         </section>}
         {(!prior || mode === "catalogue") && <OpenGymCatalogue picker choose={identityOnly ? use : configure}
-          quick={identityOnly ? undefined : use} names={names} profiles={profiles} />}
+          quick={identityOnly ? undefined : use} names={names} own={own.names} profiles={own.profiles} />}
       </>}
     </div>
   </Dialog>, document.body);

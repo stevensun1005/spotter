@@ -60,7 +60,14 @@ export async function writePlans(db: D1Database, owner: string, items: PlanWrite
       " JOIN entries e ON e.owner=? AND e.id=i.id AND e.kind='plan' WHERE e.payload=" + (reviseExisting ? revisedPayload : planPayload) +
       (reviseExisting ? "" : " OR e.payload=i.payload")
     ).bind(JSON.stringify(items), owner).first<{ count: number }>();
-    if (stored?.count !== items.length) throw stale();
+    if (stored?.count !== items.length) {
+      const moved = !reviseExisting && await db.prepare(
+        "SELECT 1 AS moved FROM (SELECT json_extract(value,'$.id') AS id,json_extract(value,'$.data') AS payload,json_extract(value,'$.revision') AS stamp" +
+        " FROM json_each(?)) i JOIN entries e ON e.owner=? AND e.id=i.id WHERE " + matches + " AND NOT " + sameDateOrNotStarted + " LIMIT 1"
+      ).bind(JSON.stringify(items), owner).first();
+      if (moved) throw new HttpError(409, "已开始或已完成的训练保留原日期，请改回原来的日期再保存。");
+      throw stale();
+    }
   }
   return reviseExisting ? { revised: items.length } : { ok: true };
 }

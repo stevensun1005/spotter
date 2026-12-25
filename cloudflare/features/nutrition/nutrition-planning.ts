@@ -94,7 +94,9 @@ export function plannedTargetForDate(rows: readonly LibraryRow[], date: string, 
     const grams = cycle.basis === "target"
       ? cycle.auto ? automaticCarbGrams(target) : carbGramsFromTarget(target.carbs) : cycle.grams;
     const carbs = grams[kind];
-    return { ...target, calories: Math.max(0, target.calories + 4 * (carbs - target.carbs)), carbs };
+    // With only a calorie goal there is no carb goal to compare with, so the medium day stands for it.
+    const reference = target.carbs || grams["中碳"];
+    return { ...target, calories: Math.max(0, target.calories + 4 * (carbs - reference)), carbs };
   }
   return target;
 }

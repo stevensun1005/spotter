@@ -6,7 +6,9 @@ import { fromCatalogue, useCatalogue, type ExerciseChoice } from "@/features/exe
 import { exerciseTempo, tempoMaxLength, tempoNotationHint } from "@/features/exercises/tempo";
 import { Plus, Trash2 } from "lucide-react";
 import { defaultRest } from "@/features/training/sequence";
-import { categories, prescribedWeight, type Move, type Plan } from "./model";
+import { useWorkoutPreferences } from "@/features/settings/workout-prefs";
+import { newMoveValues } from "./new-plan";
+import { categories, countOrTime, prescribedWeight, type Move, type Plan } from "./model";
 import { resolvePlanTemplate } from "./template-link";
 import { addPlanMove, phaseOf, setMovePhase, type MovePhase } from "./move-phase";
 
@@ -18,6 +20,7 @@ export function PlanFields({ value, change, template = false, templates, allowSh
 }) {
   const [picker, setPicker] = useState<MovePhase | number>();
   const { data: catalogue } = useCatalogue();
+  const prefs = useWorkoutPreferences();
   const linked = !template && Boolean(value.templateId);
   const ownExercises = linked && value.ownExercises === true;
   const selected = templates?.find((item) => item.id === value.templateId);
@@ -67,7 +70,7 @@ export function PlanFields({ value, change, template = false, templates, allowSh
     {!template && (linked || value.week !== undefined || value.day !== undefined) && <div className="field-grid">
       <label>周次（可选）<input type="number" min={1} max={104} inputMode="numeric" value={value.week ?? ""}
         onChange={(event) => edit("week", event.target.value ? Number(event.target.value) : undefined)} /></label>
-      <label>练次（可选）<input type="number" min={1} max={7} inputMode="numeric" value={value.day ?? ""}
+      <label>{value.programId ? "周内第几天（可选）" : "练次（可选）"}<input type="number" min={1} max={7} inputMode="numeric" value={value.day ?? ""}
         onChange={(event) => edit("day", event.target.value ? Number(event.target.value) : undefined)} /></label>
     </div>}
     {linked && <>
@@ -123,10 +126,10 @@ export function PlanFields({ value, change, template = false, templates, allowSh
         </div>
         <div className="move-grid">
           <label>组数<input aria-label={"动作 " + (index + 1) + " 组数"} type="number" min={1} max={30} value={item.sets || ""} onChange={(e) => editMove(index, { sets: Number(e.target.value) })} /></label>
-          <label>次数<input aria-label={"动作 " + (index + 1) + " 次数"} type="number" min={0} max={999} value={item.reps} onChange={(e) => editMove(index, { reps: Number(e.target.value), repsMax: item.repsMax && item.repsMax >= Number(e.target.value) && Number(e.target.value) > 0 ? item.repsMax : undefined })} /></label>
+          <label>次数<input aria-label={"动作 " + (index + 1) + " 次数"} type="number" min={0} max={999} value={item.reps} onChange={(e) => editMove(index, countOrTime(item, { reps: Number(e.target.value) }))} /></label>
           <label>重量<input aria-label={"动作 " + (index + 1) + " 重量"} type="number" min={0} max={2000} step="any" value={item.weight} disabled={Boolean(item.loadPercent)} onChange={(e) => editMove(index, { weight: Number(e.target.value), ...(fixWeights ? { fixedLoad: Number(e.target.value) > 0 ? true : undefined } : {}) })} /></label>
           <label>单位<select value={item.unit} onChange={(e) => editMove(index, { unit: e.target.value as Move["unit"] })}><option>kg</option><option>lb</option></select></label>
-          <label>秒数<input aria-label={"动作 " + (index + 1) + " 秒数"} type="number" min={0} max={18000} value={item.seconds} onChange={(e) => editMove(index, { seconds: Number(e.target.value) })} /></label>
+          <label>秒数<input aria-label={"动作 " + (index + 1) + " 秒数"} type="number" min={0} max={18000} value={item.seconds} onChange={(e) => editMove(index, countOrTime(item, { seconds: Number(e.target.value) }))} /></label>
         </div>
         <div className="field-grid">
           <label>次数上限（可选）<input type="number" min={Math.max(1, item.reps)} max={999} value={item.repsMax ?? ""} disabled={!item.reps} onChange={(event) => editMove(index, { repsMax: Number(event.target.value) || undefined })} /></label>
@@ -141,6 +144,7 @@ export function PlanFields({ value, change, template = false, templates, allowSh
       </div>)}
       </section>)}
       {picker !== undefined && <ExercisePicker names={value.exercises.map((item) => item.name)}
+        newMoveDefaults={newMoveValues(prefs)}
         identityOnly={typeof picker === "number"} close={() => setPicker(undefined)} onUse={usePickedMove} />}
     </>}
   </div>;

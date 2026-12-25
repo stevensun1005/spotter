@@ -72,6 +72,20 @@ test("one-rep overload immediately backs off and is not reused next time", () =>
   assert.equal(get([completed(32.5, 1), ...Array.from({ length: 3 }, () => completed(30, 12)), pending()]).at(-1), null);
 });
 
+test("a heavier old weight is not suggested after newer sets missed the target at less", () => {
+  const move = trainingMove({ name: "杠铃卧推", catalogueId: "0025", sets: 3, weight: 60, unit: "kg" });
+  const june = log({ ...move, weight: 100 }, [completed(100, 8), completed(100, 8)], "2026-06-10");
+  const missed = log(move, [completed(60, 6), completed(60, 6), completed(60, 5)], "2026-12-20");
+  const rows = Array.from({ length: 3 }, () => pending(60));
+  assert.deepEqual(recommendLoads(move, rows, history([missed, june])), [null, null, null]);
+  const lighter = log(move, [completed(55, 8)], "2026-12-10");
+  assert.deepEqual(recommendLoads(move, rows, history([missed, lighter, june])), rows.map(() => ({ weight: 55, reason: "history" })));
+  // A light day that missed only its own higher count says nothing about this plan's five repetitions.
+  const heavy = { ...move, reps: 5, weight: 100 };
+  const lightDay = log({ ...move, reps: 12 }, [completed(60, 10), completed(60, 9)], "2026-12-20");
+  assert.equal(recommendLoads(heavy, rows, history([lightDay, log(heavy, [completed(100, 5)], "2026-12-10")]))[0].weight, 100);
+});
+
 test("a failed recent overload stays on cooldown until another workout proves the baseline", () => {
   const move = trainingMove({ repsMax: 12 });
   const stable = Array.from({ length: 3 }, () => completed(30, 12));
@@ -133,10 +147,10 @@ test("per-side loads preserve both actual weights, and the weaker side controls 
   assert.deepEqual(baseline, { weight: 20.41, rightWeight: 22.68, reason: "history" });
 });
 
-test("a per-side weight counts both sides whether 单臂 or 每手 stands in the name or in the cue", async () => {
+test("a per-side weight counts both sides for 每手 in the name or cue and for 单臂 in the name", async () => {
   const { setVolumeKg } = await import("../features/training/volume.ts");
   const volume = (name, cue) => setVolumeKg(completed(20, 10), { name, cue, unit: "kg" });
-  for (const [name, cue] of [["哑铃划船", "单臂交替"], ["单臂哑铃划船", ""], ["哑铃卧推（每手）", undefined], ["A1 哑铃卧推（每手）", "慢放"],
+  for (const [name, cue] of [["单臂哑铃划船", ""], ["单手哑铃划船", "慢放"], ["哑铃卧推（每手）", undefined], ["A1 哑铃卧推（每手）", "慢放"],
     ["哑铃卧推", "每手 20 公斤"], ["Single-arm row", undefined]]) assert.equal(volume(name, cue), 400, name + " / " + cue);
-  for (const [name, cue] of [["杠铃卧推", ""], ["单臂哑铃划船", "总重"], ["哑铃推举（只做左侧）", "单臂"]]) assert.equal(volume(name, cue), 200, name + " / " + cue);
+  for (const [name, cue] of [["杠铃卧推", ""], ["哑铃深蹲", "单臂扶稳架子"], ["单臂哑铃划船", "总重"], ["哑铃推举（只做左侧）", "单臂"]]) assert.equal(volume(name, cue), 200, name + " / " + cue);
 });
