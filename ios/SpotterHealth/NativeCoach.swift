@@ -1651,6 +1651,19 @@ struct NativeCoachView: View {
                 } else { results = [] }
             }
             if Task.isCancelled { return }
+            // 本机没听懂的动作问题（「推荐多重」「不伤膝盖的」）交给教练回答，不说动作库里没有。
+            if results.isEmpty, query.subject == .exercise, query.name != nil, query.excluded.isEmpty,
+               NativeCoachConsent.isAllowed(owner: owner), session.quota?.limitMessage == nil,
+               cleanText.isEmpty, session.lines.last?.role == "local-user" {
+                text = input
+                if cleanText == input {
+                    // send 会重新写入这句话。
+                    session.lines.removeLast()
+                    session.busy = false
+                    await send(.chat)
+                    return
+                }
+            }
             session.recommendationQuery = query
             let summary: String
             if results.isEmpty {
@@ -1685,9 +1698,14 @@ struct NativeCoachView: View {
         let otherFood = "(?i)吃(?:了|的|过)(?![^，,。；;、和跟加喝]{0,16}(?:蛋白粉|乳清|whey))"
             // 「记录午餐：鸡胸肉沙拉和一杯蛋白粉」：餐次后面先写了别的。
             + "|(?:餐|饭|夜宵|宵夜)(?:是|有|[:：])\\s*(?:喝(?:了|完了)?\\s*)?(?![^，,。；;、和跟加喝]{0,16}(?:蛋白粉|乳清|whey))[^\\s,，。;；喝]"
-            // 「一杯蛋白粉和两个鸡蛋」：别的写在后面。
-            + "|(?:蛋白粉|乳清|whey)\\s*(?:和|跟|加|、|,|，|还有|以及|外加)+\\s*(?:还?吃了)?[一二两三四五六七八九十半几\\d.]+\\s*(?:个|根|片|碗|块|只|颗|盘|串|包|条)"
         guard command.range(of: otherFood, options: .regularExpression) == nil else { return false }
+        // 「喝了一杯蛋白粉和两个鸡蛋」：别的写在后面。服务器只认「喝了」开头或写明餐次的记餐，其他说法仍按这一杯记。
+        let foodAfter = "(?i)(?:蛋白粉|乳清|whey)\\s*(?:和|跟|加|、|,|还有|以及|外加)+\\s*(?:还?吃了)?[一二两三四五六七八九十半几\\d.]+\\s*(?:个(?!半?小时)|根|片|碗|块|只|颗|盘|串|条)"
+        let drank = "^(?:我|刚才|刚刚|刚|今天|今早|昨天|早上|中午|下午|晚上|[早午晚][餐饭]|加餐|[的又只,\\s])*喝(?:完)?了"
+        if session.textMealLoggingEnabled != false,
+           command.range(of: foodAfter, options: .regularExpression) != nil,
+           command.range(of: drank, options: .regularExpression) != nil
+            || NativeCoachPlanRequest.reportsMeal(command, answeringPlan: false) { return false }
         let noLogging = "[？?]|要不要|是否|怎么|如何|在哪|几杯|多少|可以吗|好吗|吗[。！!]?$|不想喝|没喝|不喝|别记|不要记|不用记|已经记|喝过了吗|仓库|入库"
         return command.range(of: noLogging, options: .regularExpression) == nil &&
             command.range(of: "喝(?:了|完了)|饮用(?:了)?|记(?:录|一下|入)?|帮我加", options: .regularExpression) != nil &&

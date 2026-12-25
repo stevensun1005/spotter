@@ -639,7 +639,8 @@ struct SecondaryMusclePanel: View {
         var totals = Array(repeating: 0, count: Self.groups.count)
         var regionCounts = [String: Int]()
         forEachCompletedMovement(catalogue) { muscles, count in
-            let regions = Set(muscles.compactMap { name, value -> String? in
+            // 只标了胸大肌的动作也算进上束和下束，和「参与」视图一样。
+            let regions = Set(SecondaryAnatomy.expandedMuscles(muscles).compactMap { name, value -> String? in
                 name != "cardiovascular system" && value > 0 && (layer == .primary ? value >= 75 : value < 75) ? name : nil
             })
             for region in regions { regionCounts[region, default: 0] += count }

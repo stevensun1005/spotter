@@ -387,7 +387,11 @@ extension NativeWatchHeartRate: HKWorkoutSessionDelegate {
             case .running:
                 if context?.isRunning == false { workoutSession.pause() }
                 else { handle(.running) }
-            case .paused: handle(.paused)
+            case .paused:
+                // 暂停后马上继续：继续时手表还没停下来，这里补一次。
+                if finishing == nil, context?.isRunning == true {
+                    if workoutSession.state == .paused { workoutSession.resume() }
+                } else { handle(.paused) }
             case .stopped, .ended:
                 if finishing == nil { handle(.ended) }
             default: break
@@ -487,12 +491,17 @@ struct NativeWorkoutWatchPanel: View {
     @Environment(\.dismiss) private var dismiss
     let context: NativeWatchWorkoutContext
     var cardio: NativeWorkoutSession.CardioActivity?
+    @State private var confirmsDisconnect = false
 
     var body: some View {
         ScrollView {
             connectionCard
                 .padding(16)
         }
+        .confirmationDialog("断开 Apple Watch？", isPresented: $confirmsDisconnect, titleVisibility: .visible) {
+            Button("断开", role: .destructive) { watch.end() }
+            Button("取消", role: .cancel) {}
+        } message: { Text("手表会停止记录心率和热量，本次已记录的热量不会保存。iPhone 上的训练会继续。") }
         .background(SpotterPalette.background)
         .navigationTitle("Apple Watch")
         .navigationBarTitleDisplayMode(.inline)
@@ -546,7 +555,9 @@ struct NativeWorkoutWatchPanel: View {
             .buttonStyle(.spotterPress)
             .accessibilityLabel(connection == .idle ? "连接 Apple Watch" : "重试连接 Apple Watch")
         case .connecting, .measuring, .paused:
-            Button { watch.end() } label: {
+            Button {
+                if connection == .connecting { watch.end() } else { confirmsDisconnect = true }
+            } label: {
                 Image(systemName: "xmark").font(.caption.weight(.semibold))
                     .frame(width: 44, height: 40).background(SpotterPalette.wash, in: Capsule())
             }

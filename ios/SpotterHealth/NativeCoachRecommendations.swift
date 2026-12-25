@@ -123,13 +123,18 @@ struct NativeCoachRecommendationQuery: Sendable {
         if noBench { query.noBench = true }
         if today { query.today = true }
         if query.subject == .exercise && asking {
+            // 「在家能做的」「适合新手的」是条件，上面已经认出来了，不当成动作名去搜。
             let askedName = value.replacingOccurrences(
-                of: #"^.*?(?:推荐|挑几个|找几个|找个|recommend|suggest|find)\s*(?:一下|几个|一些|一两个|两个|个|适合)?\s*|(?:动作|练习|exercises?|movements?)[。！？!? ]*$"#,
+                of: #"^.*?(?:推荐|挑几个|挑个|挑些|找几个|找个|recommend|suggest|find)\s*(?:一下|几个|一些|一两个|[一两二三四五六1-6]个|个|些|some\b)?\s*|的?(?:动作|练习|exercises?|movements?)(?:吗|吧|呢)?[。！？!? ]*$"#,
+                with: "", options: .regularExpression
+            ).replacingOccurrences(
+                of: #"适合|在家里?|居家|家里|今天|今日|新手|初学者|初级|入门|增肌|塑形|减脂|减肥|减重|(?:能|可以)?做的?|(?<!训)练的?|^用|的$"#,
                 with: "", options: .regularExpression
             ).trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
-            if !askedName.isEmpty && askedName.count <= 36 &&
-                area == nil && gear?.terms.contains(askedName) != true &&
-                !["适合新手", "推荐", "动作库", "训练", "健身"].contains(askedName) {
+            let withoutGear = equipment.flatMap(\.terms).reduce(askedName) { $0.replacingOccurrences(of: $1, with: "") }
+                .trimmingCharacters(in: CharacterSet(charactersIn: "和或与跟的、 "))
+            if !withoutGear.isEmpty && askedName.count <= 36 && area == nil &&
+                !["推荐", "动作库", "训练", "健身"].contains(askedName) {
                 query.name = askedName
             }
         } else if query.subject == .exercise && (gear != nil || area != nil) {
@@ -203,7 +208,10 @@ enum NativeCoachRecommendationSource {
                                       desiredGear == "barbell" ? "olympic barbell" : nil].compactMap { $0 })
         let results = index.results(query: query.name ?? "", area: query.area ?? "", gear: gears)
         let candidates = results.featured + results.sections.flatMap(\.rows)
-        let starter = noCriteria ? ["1760", "0293", "0276"].compactMap { index.entry(withID: $0) } : []
+        // 只说「在家能做的」时先给深蹲、俯卧撑和死虫式，不从棍棒训练和跳箱开始。
+        let homeOnly = query.home && query.area == nil && query.gear == nil && query.name == nil
+        let starter = (noCriteria ? ["1760", "0293", "0276"] : homeOnly ? ["1197", "0662", "0276"] : [])
+            .compactMap { index.entry(withID: $0) }
         let grounded = (starter + candidates).filter { entry in
             !entry.isPersonal && (gears.isEmpty || gears.contains(entry.equipment))
         }

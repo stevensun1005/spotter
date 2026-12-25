@@ -190,6 +190,11 @@ struct NativeWatchHeartRateSmoke {
         // 第二天才在表上结束：按最后一次操作的时间保存。接着练时中间的几个小时不算。
         let forgotten = try draft.finalizing(now: now + 10 * 3_600_000)
         precondition(forgotten.finished["ended"].number == Double(now + 83_000) && forgotten.finished["minutes"].number == 1)
+        // 先按暂停再结束也一样：暂停只是停表。
+        var paused = draft
+        precondition(paused.apply(.init(token: draft.id, revision: 5, action: .setRunning, running: false), now: now + 10 * 3_600_000))
+        let pausedFirst = try paused.finalizing(now: now + 10 * 3_600_000 + 60_000)
+        precondition(pausedFirst.finished["ended"].number == Double(now + 83_000) && pausedFirst.finished["minutes"].number == 1)
         let another = NativeWatchWorkoutCommand(token: draft.id, revision: 5, action: .completeSet, position: secondA1, weight: 15, reps: 8)
         precondition(draft.apply(another, now: now + 10 * 3_600_000))
         precondition(draft.workout.elapsedMilliseconds(at: now + 10 * 3_600_000) == 32_000)

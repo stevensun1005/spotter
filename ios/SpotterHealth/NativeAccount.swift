@@ -228,6 +228,13 @@ actor NativeAPI {
         didReadVault = true
     }
 
+    /// 上次的登录还没核对过、登录页又开始新的登录时，先从内存放下。钥匙串里的保留，取消后「重新连接」仍能读回来。
+    fileprivate func setAsideUnverifiedSession() {
+        guard let credential, credential.cachedProfile() == nil else { return }
+        replaceCredential(nil)
+        didReadVault = false
+    }
+
     fileprivate func finishLogin(_ path: String, body: Data, requireOAuthStatus: Bool) async throws -> NativeProfile {
         guard token == nil else { throw NativeAPIError.accountChanged }
         let result = try await accepted(path, method: "POST", json: body, cookie: nil)
@@ -423,6 +430,7 @@ final class NativeAccount: NSObject, ObservableObject, ASWebAuthenticationPresen
 
     func signIn(email: String, accessCode: String, allowAI: Bool = false) async {
         await perform {
+            await api.setAsideUnverifiedSession()
             let entry = AccessCodeSignIn(email: email.trimmingCharacters(in: .whitespacesAndNewlines),
                                          accessCode: accessCode.trimmingCharacters(in: .whitespacesAndNewlines))
             let signedIn = try await api.finishLogin("/api/auth/sign-in", body: JSONEncoder().encode(entry), requireOAuthStatus: false)
@@ -517,6 +525,7 @@ final class NativeAccount: NSObject, ObservableObject, ASWebAuthenticationPresen
             let owner = profile?.id
             guard (mode == .link) == (owner != nil) else { throw NativeAPIError.accountChanged }
             guard let window = Self.activeWindow() else { throw NativeAPIError.invalidResponse }
+            if mode == .login { await api.setAsideUnverifiedSession() }
             let verifier = try Self.newVerifier()
             let challenge = Self.base64URL(Data(SHA256.hash(data: Data(verifier.utf8))))
             let body = try JSONEncoder().encode(FlowStart(mode: mode.rawValue, challenge: challenge,

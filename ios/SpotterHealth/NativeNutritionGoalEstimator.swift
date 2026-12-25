@@ -177,6 +177,7 @@ struct NativeNutritionGoalEstimator: View {
     /// 网页的减脂规划和碳循环存在同一条里。
     private let nutritionPlan: NutritionPayload.Row?
     @State private var cutStopped = false
+    @State private var confirmsCutStop = false
     @State private var cutError: String?
     @State private var showsBodyProfile = false
     @State private var bodyData: NativeNutritionGoalBody?
@@ -773,7 +774,11 @@ struct NativeNutritionGoalEstimator: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("减脂规划正在生效：\(stage.date) 起每天 \(amount(stage.calories)) 千卡。它会替换这里保存的热量，三大营养素按比例换算。")
                 .font(.footnote).fixedSize(horizontal: false, vertical: true)
-            Button("停用减脂规划") { Task { await stopCut() } }.buttonStyle(.spotterControl)
+            Button("停用减脂规划") { confirmsCutStop = true }.buttonStyle(.spotterControl).disabled(saving)
+                .confirmationDialog("停用减脂规划？", isPresented: $confirmsCutStop, titleVisibility: .visible) {
+                    Button("停用", role: .destructive) { Task { await stopCut() } }
+                    Button("取消", role: .cancel) {}
+                } message: { Text("网页上填的全部阶段会删除，碳循环保留。要恢复需要在网页重新填写。") }
             if let cutError { Text(cutError).font(.footnote).foregroundStyle(SpotterPalette.danger) }
         }
         .padding(14).frame(maxWidth: .infinity, alignment: .leading).spotterCard(radius: 20)

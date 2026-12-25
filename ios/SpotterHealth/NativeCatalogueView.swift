@@ -1938,11 +1938,9 @@ private struct NativeExerciseLogDetail: View {
         .accessibilityElement(children: .combine)
     }
 
-    /// 助力器械上填的是减轻的重量，不能当负重估 1RM，也不是越大越好。
     private var usesAssistance: Bool {
         guard let entry else { return false }
-        return entry.en.range(of: #"(?i)\bassisted\b.*\b(?:pull[- ]?up|chin[- ]?up|dip)\b"#, options: .regularExpression) != nil
-            || entry.name.range(of: "(?:辅助|助力).*(?:引体|臂屈伸)", options: .regularExpression) != nil
+        return NativeExerciseHistory.recordsAssistance(named: entry.en) || NativeExerciseHistory.recordsAssistance(named: entry.name)
     }
 
     private var statistics: some View {

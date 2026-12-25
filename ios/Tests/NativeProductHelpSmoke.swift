@@ -153,12 +153,14 @@ struct NativeProductHelpSmoke {
             ("今天练腿，午餐吃了一碗牛肉面，帮我记一下", false), ("午餐吃了一碗牛肉面，帮我记一下", true),
             ("吃了两个鸡蛋", true), ("中午吃了一碗牛肉面", true), ("记录晚饭：米饭和鱼", true),
             ("午餐吃了牛肉面，之后喝了杯咖啡", true), ("吃了饭团", true), ("晚饭吃了饭和排骨", true),
+            ("刚吃了早饭，两个包子一杯豆浆", true), ("吃了晚饭 牛肉面一碗", true), ("刚吃了早饭，包子两个，豆浆一杯", true),
         ] {
             precondition(NativeCoachPlanRequest.reportsMeal(note, answeringPlan: answering), "Expected a meal report for \(note)")
         }
         for note in ["帮我排一个增肌计划，记得避开晚饭时间", "给我排一个减脂计划，我晚饭吃得少", "晚饭吃了很多，帮我排个减脂计划",
                      "三天，吃完晚饭之后", "晚饭吃完再练，每周三天", "不要给我写饮食计划，帮我制定下周的训练计划", "三天，家里有哑铃",
-                     "吃了晚饭再去健身房", "晚上吃了饭才有时间", "刚吃了饭，一小时后可以"] {
+                     "吃了晚饭再去健身房", "晚上吃了饭才有时间", "刚吃了饭，一小时后可以",
+                     "刚吃了饭，两个半小时后可以", "吃了晚饭，可以做五个动作", "吃了饭，有两只哑铃"] {
             precondition(!NativeCoachPlanRequest.reportsMeal(note, answeringPlan: !NativeCoachPlanRequest.matches(note)), "Expected a plan message for \(note)")
         }
         for (note, earlier, days) in [("帮我排一个四周的增肌计划", nil, 28), ("每周三天，下周一开始", 28, 28), ("给我安排下周训练", nil, 14),

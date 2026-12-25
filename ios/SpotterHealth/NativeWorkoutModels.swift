@@ -402,12 +402,14 @@ enum NativePlanImport {
     private static func prescribed(_ line: String) -> [String]? {
         let plain = wholeSeconds(line)
         // 「卧推 每组8次 4组」「平板支撑 90秒×3组」：次数写在组数前面。
-        let reordered = plain.replacingOccurrences(of: #"(?:每组\s*)?(?<![\d×xX*.])(\d{1,3}(?:\s*[-–~～至]\s*\d{1,3})?)\s*(次|秒|分钟(?=\s*[×xX*]))\s*[×xX*，,、]?\s*(\d{1,2})\s*组(?!间)"#,
+        let reordered = plain.replacingOccurrences(of: #"(?:每组\s*)?(?:(?:(?:左右)?每[侧边腿]|左右各|单[侧边])\s*)?(?<![\d×xX*.])(\d{1,3}(?:\s*[-–~～至]\s*\d{1,3})?)\s*(次|秒|分钟(?=\s*[×xX*]))\s*[×xX*，,、]?\s*(\d{1,2})\s*组(?!间)"#,
                                                    with: " $3组×$1$2", options: .regularExpression)
-        for text in [plain, reordered] {
-            if let fields = captures(prescription, in: text).first, readable(fields) { return fields }
-        }
-        return nil
+        if let fields = captures(prescription, in: plain).first, readable(fields) { return fields }
+        // 「10次，休息90秒，4组」「冲刺30秒，慢跑90秒，8组」：紧挨组数的是休息或另一段，按没识别处理。
+        guard let fields = captures(prescription, in: reordered).first, readable(fields),
+              fields[1].range(of: #"\d\s*(?:次|秒|分)|(?:休息|间歇|间隔|组间|歇)\s*[:：约]?\s*$|每[周天次]$"#,
+                              options: .regularExpression) == nil else { return nil }
+        return fields
     }
 
     /// 「12×4组」是次数在前，「4组，60秒休息」的秒数是休息，「每个动作3组12次」是说明。
@@ -458,7 +460,11 @@ enum NativePlanImport {
             var detail = fields[6]
             // 「卧推（60kg）4×8」「哑铃卧推（每手20kg）4×10」：重量写在括号里。
             if weight == nil, let inside = captures(#"^(.*?\S)\s*[(（]([^()（）\d]*)(\d+(?:\.\d+|,\d)?)\s*(kg|lbs?|公斤|千克|磅)([^()（）\d]*)[)）]$"#, in: name).first {
-                name = inside[1].trimmingCharacters(in: separators)
+                // 「（上斜，20kg）」里的「上斜」是另一个动作，留在名字里。
+                let note = (inside[2] + inside[5]).trimmingCharacters(in: separators)
+                let loadOnly = note.range(of: #"^(?:(?:每|单)[手只侧边个](?:重量|负重|配重)?|[/／]?[手只侧边个]|负重|重量|配重|each(?: hand| side)?|per hand)?$"#,
+                                          options: [.regularExpression, .caseInsensitive]) != nil
+                name = inside[1].trimmingCharacters(in: separators) + (loadOnly ? "" : "（\(note)）")
                 weight = [inside[0], inside[3], inside[4]]
                 detail += " " + inside[2] + inside[5]
             }
@@ -476,11 +482,13 @@ enum NativePlanImport {
             // 「每手 20kg」决定训练量怎么算，留在备注里。「每侧 10 次」说的是次数，不算。
             if let side = captures("每手|单手|每侧(?:重量|配重|负重)|[/／]手", in: detail).first {
                 move["cue"] = .string(side[0].hasPrefix("每侧") ? "每侧重量" : "每手")
-            } else if line.range(of: "每[侧边]|[/／][侧边]", options: .regularExpression) != nil {
+            } else if line.range(of: #"(?:每[侧边腿]|左右各|单[侧边](?=\s*\d)|(?<!kg|lb|bs|公斤|千克|磅)[/／][侧边])(?![平支卧桥蹲弓举拉绳压推向]|\s*(?:各|加|挂|配)?\s*\d+(?:\.\d+)?\s*(?:kg|lbs?|公斤|千克|磅))"#,
+                                 options: [.regularExpression, .caseInsensitive]) != nil {
+                // 「每侧 40kg」说的是配重片，「前平举/侧平举」是两个动作，都不是分侧做。
                 move["cue"] = .string("每侧分别做")
             }
-            // 「@8」「RPE 7」是目标 RPE，「@80%」「@60kg」不是。
-            if let effort = captures(#"(?:@|rpe\s*[:：]?)\s*(10|[1-9](?:\.5)?)(?![\d.]|\s*(?:%|％|kg|lbs?|公斤|千克|磅))"#, in: fields[6]).first.flatMap({ Double($0[1]) }) {
+            // 「@8」「RPE 7」是目标 RPE，「@80%」「@60kg」「@2RIR」「@6RM」和节奏「@3-1-1」不是。
+            if let effort = captures(#"(?:@|rpe\s*[:：]?)\s*(10|[1-9](?:\.5)?)(?![\d.]|\s*[-–—/]\s*\d+\s*[-–—/]\s*[\dx]|\s*(?:kg|lbs?|公斤|千克|磅)|\s*(?:[-–~～至]\s*\d+(?:\.\d+)?\s*)?(?:%|％|rm|rir))"#, in: fields[6]).first.flatMap({ Double($0[1]) }) {
                 move["targetRpe"] = .number(effort)
             }
             if let tempo = NativeExerciseTempo.fromCue(fields[6]) { move["tempo"] = .string(tempo) }
@@ -1451,7 +1459,7 @@ struct NativeExerciseHistory: Sendable {
 
     func increase(for move: NativeJSON) -> Increase? {
         guard move["seconds"].number <= 0, !move["fixedLoad"].bool, move["loadPercent"] == .null,
-              move["reps"].number >= 2, !NativeExerciseLabel(move).warmup else { return nil }
+              move["reps"].number >= 2, !NativeExerciseLabel(move).warmup, !Self.recordsAssistance(move) else { return nil }
         let comparable = matching(Identity(move)).filter { $0.strength && !$0.isTimed && !$0.warmup }
         guard let latest = comparable.first, let earlier = comparable.first(where: { $0.workoutID != latest.workoutID }) else { return nil }
         let perSide = NativeWorkoutSession.isPerSideLoad(move)
@@ -1494,6 +1502,20 @@ struct NativeExerciseHistory: Sendable {
     }
 
     static func unit(of move: NativeJSON) -> String { move["unit"].string == "lb" ? "lb" : "kg" }
+
+    /// 助力器械上填的是减轻的重量，不能当负重估 1RM，也不是越大越好。
+    static func recordsAssistance(_ move: NativeJSON) -> Bool {
+        [move["name"].string, move["sourceName"].string].contains(where: recordsAssistance(named:))
+    }
+
+    static func recordsAssistance(named name: String) -> Bool {
+        if name.contains("辅助") || name.contains("助力") {
+            // 「辅助引体机站姿单腿下踩」只是借用这台机器，填的是真实负重。
+            return name.range(of: "(?:辅助|助力)(?!引体机.*(?:下踩|腿)).*(?:引体|臂屈伸)", options: .regularExpression) != nil
+        }
+        return name.range(of: "assisted", options: .caseInsensitive) != nil
+            && name.range(of: #"(?i)\bassisted\b.*\b(?:pull[- ]?up|chin[- ]?up|dip)s?\b"#, options: .regularExpression) != nil
+    }
 
     static func convert(_ value: Double, from: String, to: String) -> Double {
         guard value.isFinite, value >= 0 else { return 0 }

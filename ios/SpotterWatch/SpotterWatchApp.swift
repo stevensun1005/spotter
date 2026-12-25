@@ -451,7 +451,8 @@ private final class SpotterWatchWorkout: NSObject, ObservableObject {
         let archiveEnd = local.checkins.first(where: { $0.id == id }).map {
             Date(timeIntervalSince1970: $0.finished["ended"].number / 1_000)
         } ?? end
-        let trimmed = Self.collectedTooLong(after: archiveEnd)
+        let clock = local.checkins.first { $0.id == id }?.finished["clock"]["elapsed"].number
+        let trimmed = Self.collectedTooLong(builder, after: archiveEnd, clockMilliseconds: clock)
         let end = min(archiveEnd, end)
         Task {
             do {
@@ -479,7 +480,11 @@ private final class SpotterWatchWorkout: NSObject, ObservableObject {
     }
 
     /// 忘了结束、按更早的时间保存时，表上累计的热量和心率包含之后的几个小时，不能算进这次训练。
-    private static func collectedTooLong(after end: Date) -> Bool { Date.now.timeIntervalSince(end) > 1_800 }
+    /// 隔了三小时以上接着练也一样：计时去掉了中间这段，表上累计的没有。
+    private static func collectedTooLong(_ builder: HKWorkoutBuilder, after end: Date, clockMilliseconds: Double?) -> Bool {
+        if Date.now.timeIntervalSince(end) > 1_800 { return true }
+        return clockMilliseconds.map { builder.elapsedTime(at: end) - $0 / 1_000 > 7_200 } ?? false
+    }
 
     private func healthSummary(from builder: HKLiveWorkoutBuilder, start: Date, end: Date) -> NativeWorkoutHealthSummary {
         let kcal = HKUnit.kilocalorie()
@@ -641,12 +646,14 @@ private final class SpotterWatchWorkout: NSObject, ObservableObject {
         pendingFinish = nil
         let end = min(pending.end, date)
         guard end > start else { finish(current, as: .ended); return }
+        let clock = workoutState.map { Double($0.snapshot.elapsed(at: end)) }
+        let trimmed = Self.collectedTooLong(builder, after: end, clockMilliseconds: clock)
         Task {
             do {
                 try await builder.endCollection(at: end)
                 guard session === current else { return }
                 let summary = healthSummary(from: builder, start: start, end: end)
-                if !Self.collectedTooLong(after: end), let data = NativeWatchWorkoutSummaryPacket(token: pending.token, data: summary).encoded() {
+                if !trimmed, let data = NativeWatchWorkoutSummaryPacket(token: pending.token, data: summary).encoded() {
                     // Background delivery carries the same one-time token and survives the mirrored session ending.
                     if WCSession.isSupported() {
                         queuedSummaries.append(data)

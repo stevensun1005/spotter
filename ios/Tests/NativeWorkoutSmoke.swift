@@ -523,6 +523,17 @@ struct NativeWorkoutSmoke {
         let bracket = try pasted("卧推（60kg）4×8\n哑铃卧推（每手20kg）4×10\n卧推（宽握）4×8")
         expect(bracket.exercises.map { $0["name"].string } == ["卧推", "哑铃卧推", "卧推（宽握）"] && bracket.exercises.map { $0["weight"].number } == [60, 20, 0] &&
                bracket.exercises[1]["cue"].string == "每手", "A weight in brackets is read as the weight")
+        let intervals = "卧推 4×8\n卧推 60kg 10次，休息90秒，4组\n波比跳 40秒，休息20秒，4组\n冲刺30秒，慢跑90秒，8组\n每组间隔60秒，4组\n胸肌 每周2次 16组"
+        let intervalPlan = try pasted(intervals)
+        expect(intervalPlan.exercises.count == 1 && NativePlanImport.unreadLines(intervals).count == 5,
+               "A rest or a recovery next to the sets is not the exercise")
+        let qualified = try pasted("哑铃卧推（上斜，20kg）4×10\n弓步蹲 左右各10次 3组\n弓步蹲 每腿10次×3组\n侧平板 每侧30秒×3组\n腿举 4×10 每侧40kg\n前平举/侧平举 3×12\n杠铃卧推（每侧20kg）4×8")
+        expect(qualified.exercises.map { $0["name"].string } == ["哑铃卧推（上斜）", "弓步蹲", "弓步蹲", "侧平板", "腿举", "前平举/侧平举", "杠铃卧推"] &&
+               qualified.exercises.map { $0["cue"].string } == ["", "每侧分别做", "每侧分别做", "每侧分别做", "", "", ""] &&
+               qualified.exercises[0]["weight"].number == 20 && qualified.exercises[3]["seconds"].number == 30,
+               "Other words in the bracket stay in the name, and plates per side are not one-sided work")
+        let efforts = try pasted("卧推 3×8 @2RIR\n卧推 3×8 @2-3 RIR\n卧推 4×6 @6RM\n卧推 4×6 @3-1-1-0\n卧推 4×6 @8-9\n卧推 4×6 @8")
+        expect(efforts.exercises.map { $0["targetRpe"].number } == [0, 0, 0, 0, 8, 8], "Reps in reserve, a rep maximum and a tempo are not an RPE")
         let heading = try pasted("胸部训练 60分钟（组间休息90秒）\n卧推 4×8")
         expect(heading.title == "胸部训练 60分钟（组间休息90秒）" && heading.raw["minutes"].number == 60, "A rest note in brackets keeps the heading")
         let titles = try ["深蹲日\n深蹲 5×5 100kg\n最后拉伸10分钟", "5×5 力量计划\n深蹲 5×5", "深蹲 5×5\n最后拉伸10分钟"].map { try pasted($0).title }
@@ -547,6 +558,9 @@ struct NativeWorkoutSmoke {
         } catch is NativePlanImport.Problem { }
         expect(String(repeating: "练", count: 1499).appending("💪").limited(toUTF16: 1500).utf16.count == 1499 && "练💪".limited(toUTF16: 3) == "练💪",
                "Text limits count UTF-16 units like the server")
+        expect(["辅助引体向上", "助力引体机", "Assisted Pull-Up", "assisted triceps dips"].allSatisfy(NativeExerciseHistory.recordsAssistance(named:)) &&
+               !["引体向上", "辅助引体机站姿单腿下踩", "assisted hamstring stretch", "负重臂屈伸"].contains(where: NativeExerciseHistory.recordsAssistance(named:)),
+               "Assistance is not a load to beat")
         func perSide(_ name: String, _ cue: String = "") -> Bool {
             NativeWorkoutSession.isPerSideLoad(.object(["name": .string(name), "cue": .string(cue)]))
         }

@@ -225,6 +225,14 @@ struct NativeWatchOfflineWorkout: Codable, Equatable, Sendable {
         if workout.isRunning, let quietSince, now - quietSince > NativeWorkoutSession.idleLimit {
             workout.pause(at: quietSince)
             workout.clearRest()
+            // 隔夜后先按暂停：只是停表，不算新的操作，结束时仍按最后一次操作的时间保存。
+            if command.action == .setRunning, command.running == false {
+                countdown = nil
+                raw = workout.raw
+                revision += 1
+                touched = quietSince
+                return true
+            }
             workout.resume(at: now)
         }
         switch command.action {

@@ -1151,7 +1151,7 @@ private struct SecondaryPerformance: View {
                 // 去掉「A1」这类编号再比较，同一个动作不会分成两张卡片。热身动作不计入。
                 // 「（宽握）」这类说明保留，和训练历史一样分开比较。
                 let label = NativeExerciseLabel(move, preservingNameQualifiers: true)
-                guard !label.warmup else { continue }
+                guard !label.warmup, !NativeExerciseHistory.recordsAssistance(move) else { continue }
                 let title = label.name
                 let identifier = move["catalogueId"].string
                 let key = identifier.isEmpty ? title.lowercased() : identifier

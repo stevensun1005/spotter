@@ -234,7 +234,8 @@ final class HealthKitReader {
         try await store.requestAuthorization(toShare: [], read: workoutSummaryReadTypes)
     }
 
-    func readWorkoutSummary(_ window: WorkoutWindow) async throws -> NativeWorkoutHealthSummary? {
+    /// `clockSeconds` 是这次训练的计时。手表记录比它长两小时以上，说明包含了训练中间离开的几个小时，不采用。
+    func readWorkoutSummary(_ window: WorkoutWindow, clockSeconds: Double = 0) async throws -> NativeWorkoutHealthSummary? {
         guard Self.nativeDataAvailable, window.canRead, window.end > window.start else { return nil }
         let nearby = try await samples(HKObjectType.workoutType(),
                                        from: window.start.addingTimeInterval(-60), to: window.end.addingTimeInterval(60),
@@ -247,7 +248,8 @@ final class HealthKitReader {
             let endError = abs(workout.endDate.timeIntervalSince(window.end))
             let span = max(workout.endDate.timeIntervalSince(workout.startDate), window.end.timeIntervalSince(window.start))
             let overlap = min(workout.endDate, window.end).timeIntervalSince(max(workout.startDate, window.start))
-            guard startError <= 60, endError <= 60, overlap >= 0.8 * span else { return nil }
+            guard startError <= 60, endError <= 60, overlap >= 0.8 * span,
+                  clockSeconds <= 0 || workout.duration - clockSeconds <= 7_200 else { return nil }
             return (workout, startError + endError)
         }.sorted { $0.1 < $1.1 }
         guard let (workout, difference) = candidates.first,

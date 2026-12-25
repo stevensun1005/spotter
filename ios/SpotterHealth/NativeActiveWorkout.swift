@@ -655,6 +655,8 @@ struct NativeActiveWorkoutView: View {
                                             activate(.init(move: position.move, row: position.row, key: key, right: right), value: value)
                                         },
                                         onAdjust: { key, right, step in
+                                            // 数字键盘还开着旧数字，再按「向下填」会把它写回去。
+                                            edit = nil
                                             guard let line = store.active?.session?.line(at: position) else { return }
                                             let value = (right ? line["right"] : line)[key].number + step
                                             if right { store.setRightNumber(move: position.move, row: position.row, key: key, value: value) }

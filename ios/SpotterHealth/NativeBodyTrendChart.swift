@@ -60,7 +60,7 @@ struct NativeBodyTrendChart: View {
         .chartXScale(domain: snapshot.dateDomain)
         .chartYScale(domain: 0.0...1.0)
         .chartXAxis {
-            AxisMarks(values: .automatic(desiredCount: 4)) { tick in
+            AxisMarks(values: dateTicks) { tick in
                 if let date = tick.as(Date.self) {
                     AxisValueLabel {
                         Text(axisDate(date)).font(.caption2).foregroundStyle(.primary.opacity(0.65))
@@ -158,6 +158,12 @@ struct NativeBodyTrendChart: View {
             Text(title).font(.caption.weight(.semibold)).foregroundStyle(color)
         }
         .opacity(available ? 1 : 0.55)
+    }
+
+    /// 只有几天时按天标日期。自动刻度会按小时排，同一天重复好几次。
+    private var dateTicks: AxisMarkValues {
+        let span = snapshot.calendar.dateComponents([.day], from: snapshot.firstDay, to: snapshot.lastDay).day ?? 0
+        return span < 4 ? .stride(by: .day, calendar: snapshot.calendar) : .automatic(desiredCount: 4)
     }
 
     private func axisDate(_ date: Date) -> String {
