@@ -26,6 +26,10 @@ struct NativeCatalogueSmoke {
         let cable = index.results(query: "绳索下压")
         precondition(cable.sections.flatMap(\.rows).count == 1)
         precondition(index.family(for: cable.sections[0].rows[0])?.id == "cable-triceps")
+        for name in ["绳索夹胸", "史密斯卧推", "器械划船", "哑铃推胸", "绳索卷腹", "助力引体向上", "pushup", "pull ups"] {
+            precondition(index.results(query: name).count > 0, "Common names find catalogue moves: \(name)")
+        }
+        precondition(index.results(query: "没有这个动作").count == 0)
         let guide = try index.details(for: barbell.rows[0])
         precondition(guide?.steps.isEmpty == false)
         try verifyDemos(index, root: root)

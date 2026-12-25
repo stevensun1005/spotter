@@ -1757,7 +1757,7 @@ struct NativeCataloguePlanMove: Identifiable {
         let timed = entry.hold || entry.type == "isometric" || entry.type == "cardio"
         let repetitions = entry.distance ? 1.0 : Double(NativePreferenceKey.newMoveReps)
         var move: NativeJSON = .object([
-            "name": .string(String(entry.name.prefix(100))),
+            "name": .string(entry.name.limited(toUTF16: 100)),
             "sets": .number(Double(NativePreferenceKey.newMoveSets)),
             "reps": .number(timed ? 0 : repetitions),
             "weight": .number(0),

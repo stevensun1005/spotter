@@ -141,11 +141,13 @@ struct SpotterWidgetSnapshot: Codable, Equatable, Sendable {
     let weekly: Weekly?
     let year: Year?
     let progressWeek: [WeekDay]?
+    /// 这份内容写入时，当天的训练和搭子还没有同步。
+    let trainingPending: Bool?
 
     init(updatedAt: Date, day: String, todayCompleted: Int, weekStart: String, weekCheckins: [Bool],
          nextWorkout: Workout?, activeWorkout: Active?, buddy: Buddy? = nil, nutrition: Nutrition? = nil,
          weekly: Weekly? = nil, year: Year? = nil, progressWeek: [WeekDay]? = nil,
-         laterWorkout: Workout? = nil) {
+         laterWorkout: Workout? = nil, trainingPending: Bool? = nil) {
         self.updatedAt = updatedAt
         self.day = day
         self.todayCompleted = todayCompleted
@@ -159,6 +161,7 @@ struct SpotterWidgetSnapshot: Codable, Equatable, Sendable {
         self.weekly = weekly
         self.year = year
         self.progressWeek = progressWeek
+        self.trainingPending = trainingPending
     }
 
     /// 这一天起最近的一堂计划。
@@ -312,7 +315,7 @@ struct SpotterWidgetSnapshot: Codable, Equatable, Sendable {
         day == other.day && todayCompleted == other.todayCompleted && weekStart == other.weekStart &&
             weekCheckins == other.weekCheckins && nextWorkout == other.nextWorkout && laterWorkout == other.laterWorkout && activeWorkout == other.activeWorkout &&
             buddy == other.buddy && nutrition == other.nutrition && weekly == other.weekly && year == other.year &&
-            progressWeek == other.progressWeek
+            progressWeek == other.progressWeek && trainingPending == other.trainingPending
     }
 }
 

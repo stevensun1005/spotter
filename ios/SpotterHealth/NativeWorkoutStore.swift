@@ -1388,6 +1388,13 @@ final class NativeWorkoutStore: ObservableObject {
     /// 把被云端拒绝的打卡放回队列再上传一次。
     func retryRejectedCheckin(id: String) async {
         guard rejectedCheckins[id] != nil else { return }
+        // 旧版本可能存下超过服务器长度的心得或名称，重试前截到能上传的长度。
+        if let index = pendingCheckins.firstIndex(where: { $0.id == id }) {
+            var data = pendingCheckins[index].data
+            if data["note"] != .null { data["note"] = .string(data["note"].string.limited(toUTF16: 1500)) }
+            data["plan"]["title"] = .string(data["plan"]["title"].string.limited(toUTF16: 100))
+            pendingCheckins[index].data = data
+        }
         rejectedCheckins[id] = nil
         persist()
         await syncLocalChanges()

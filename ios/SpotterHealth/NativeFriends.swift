@@ -277,6 +277,8 @@ struct NativeFriends: View {
         let value: SecondaryFriendFeed.Day.Item.Cheer
     }
     private struct FriendDestination {
+        /// 每次打开都重建详情页，否则会留着上一位好友或上一天的内容和共享开关。
+        let id = UUID()
         let friend: SecondaryFriend
         let day: String?
     }
@@ -333,6 +335,10 @@ struct NativeFriends: View {
         .task { await load() }
         .task(id: notificationRequest?.id) { await openRequestedNotification() }
         .task(id: widgetBuddyRequest?.id) { await openRequestedWidgetDay() }
+        // 好友详情还盖在上面时，换一天或换一位也马上打开。
+        .onChange(of: widgetBuddyRequest?.id) { id in
+            if id != nil { Task { await openRequestedWidgetDay() } }
+        }
         .onAppear {
             isOnScreen = true
             presentRequestedBuddySearch()
@@ -367,7 +373,7 @@ struct NativeFriends: View {
             await refreshRemarks
         }
         .navigationDestination(isPresented: Binding(get: { notificationDestination != nil }, set: { if !$0 { notificationDestination = nil } })) {
-            if let destination = notificationDestination { friendDetail(destination.friend, day: destination.day) }
+            if let destination = notificationDestination { friendDetail(destination.friend, day: destination.day).id(destination.id) }
         }
         .sheet(isPresented: $showNotifications, onDismiss: {
             if let item = inboxSelection {
@@ -891,7 +897,11 @@ struct NativeFriends: View {
             }
             if let results {
                 if results.isEmpty {
-                    SecondaryNotice(message: inviteKind == .buddy ? "暂无匹配用户。请核对用户名，或请对方开启用户名搜索。" : "暂无匹配用户。请核对用户名、请对方开启用户名搜索，或使用邀请码。")
+                    let hasBuddy = data?.friends.contains(where: \.buddy) == true
+                    SecondaryNotice(message: inviteKind == .buddy
+                        ? (hasBuddy ? "你已有训练搭子，每人同时只能有 1 位，所以搜不到其他人。"
+                                    : "暂无匹配用户。请核对用户名，或请对方开启用户名搜索。对方已有搭子时也搜不到。")
+                        : "暂无匹配用户。请核对用户名、请对方开启用户名搜索，或使用邀请码。")
                 }
                 ForEach(results) { result in
                     let waiting = social?.outgoing.contains { $0.personId == result.id && $0.connectionKind == inviteKind } == true
@@ -1229,7 +1239,12 @@ struct NativeFriends: View {
                 await refreshPlans()
             }
             if body["action"] as? String == "social-preferences" { invalidateFeed() }
-            report(confirmation)
+            if body["action"] as? String == "request", let id = body["id"] as? String, let kind = body["kind"] as? String,
+               updated.incoming.contains(where: { $0.personId == id && $0.connectionKind.rawValue == kind }) {
+                report("对方已先向你发了申请，点「处理申请」接受。")
+            } else {
+                report(confirmation)
+            }
         } catch {
             report(error.localizedDescription, failure: true)
             // 申请可能已在别处处理或撤回，换成最新的列表，提示保留。
@@ -1830,9 +1845,12 @@ private struct SecondaryFriendDetail: View {
     }
 
     private func workoutHeader(_ workout: NativeJSON) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        let minutes = Int(workout["minutes"].number), sets = Int(workout["sets"].number)
+        let summary = [minutes > 0 ? "\(minutes) 分钟" : nil, sets > 0 ? "\(sets) 组" : nil]
+            .compactMap { $0 }.joined(separator: " · ")
+        return VStack(alignment: .leading, spacing: 4) {
             Text(workout["title"].string).font(.subheadline.weight(.semibold)).foregroundStyle(SpotterPalette.ink)
-            Text("\(Int(workout["minutes"].number)) 分钟 · \(Int(workout["sets"].number)) 组").font(.caption).foregroundStyle(SpotterPalette.muted)
+            if !summary.isEmpty { Text(summary).font(.caption).foregroundStyle(SpotterPalette.muted) }
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 

@@ -150,13 +150,14 @@ struct NativeCoachingView: View {
                     if let failure { Text(failure).foregroundStyle(SpotterPalette.danger) }
                     Button("确认加入训练日程") {
                         Task {
-                            await mutate({
-                                try await api.spotterSend(endpoint, body: [
+                            await mutate {
+                                let data = try await api.spotterSend(endpoint, body: [
                                     "action": "accept", "assignmentId": review.id, "revision": review.preview.revision,
                                     "previewToken": review.preview.token, "confirmed": true
                                 ])
                                 assignmentPreview = nil
-                            }, success: "已加入训练日程。")
+                                notice = acceptedNotice(data)
+                            }
                         }
                     }
                     .disabled(isBusy)
@@ -169,6 +170,14 @@ struct NativeCoachingView: View {
             }
             .presentationDragIndicator(.visible)
         }
+    }
+
+    /// 落在不安排训练的日子上的课，服务器不会写进日程。
+    private func acceptedNotice(_ data: Data) -> String {
+        guard let counts = try? JSONDecoder().decode(CoachingAcceptResponse.self, from: data).result else { return "已接收训练计划。" }
+        let written = counts.added + counts.updated
+        if written == 0 { return "没有加入日程：这些日期设为不安排训练。计划保留在「训练周期」里。" }
+        return counts.skipped > 0 ? "已加入训练日程 \(written) 堂，跳过 \(counts.skipped) 堂不安排训练的日子。" : "已加入训练日程。"
     }
 
     private func relationships(_ links: [CoachingRelationship]) -> some View {
@@ -328,7 +337,7 @@ struct NativeCoachingView: View {
         defer { isBusy = false }
         do {
             try await action()
-            notice = success
+            if let success { notice = success }
             if refresh { try await loadHome() }
         } catch is CancellationError {
             return
@@ -336,6 +345,11 @@ struct NativeCoachingView: View {
             failure = (error as? LocalizedError)?.errorDescription ?? "教练功能暂时无法同步。请检查网络后重试。"
         }
     }
+}
+
+private struct CoachingAcceptResponse: Decodable {
+    struct Counts: Decodable { let added: Int; let updated: Int; let skipped: Int }
+    let result: Counts
 }
 
 private enum CoachingViewError: LocalizedError {

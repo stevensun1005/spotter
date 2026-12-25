@@ -1088,6 +1088,13 @@ private struct SpotterWatchTrainingView: View {
             pendingEdit = nil
             editing = nil
         }
+        .onChange(of: workout.workoutState?.revision) { _, _ in
+            // 这一组的数值已经变过（改动已写入，或在 iPhone 上改过），之后以训练里的数值为准。
+            guard let edit = pendingEdit, let snapshot = workout.workoutState?.snapshot else { return }
+            let set = snapshot.exercises.first { $0.index == edit.position.move }?.sets.first { $0.index == edit.position.row }
+            guard set.map({ WatchSetValues($0) }) != edit.original else { return }
+            pendingEdit = nil
+        }
         .onOpenURL(perform: openTrainingURL)
         .task(id: restCue) { await remindAtEnd(restCue, haptic: .notification) { restCue == $0 } }
         .task(id: setCue) { await remindAtEnd(setCue, haptic: .success) { setCue == $0 } }

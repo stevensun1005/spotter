@@ -470,6 +470,22 @@ struct NativeWorkoutSmoke {
             do { _ = try NativePlanImport.parse(invalid, today: "2026-11-24"); preconditionFailure("Invalid plan import should fail") }
             catch is NativePlanImport.Problem { }
         }
+        let byAssistant = try NativePlanImport.parse(#"[{"title":"推日","date":"2026-11-24","category":"力量训练","minutes":45,"video":"","week":0,"exercises":[{"name":"卧推","sets":3,"reps":8,"repsMax":null,"weight":0,"unit":"kg","seconds":0,"restSeconds":null,"cue":"","block":"a1","sourceSlot":"","fixedLoad":false}]}]"#, today: "2026-11-24")[0]
+        let writtenMove = byAssistant["exercises"].array[0]
+        expect(writtenMove["block"].string == "A" && writtenMove["sourceSlot"].string == "A1", "A slot written as a block is split")
+        expect(["repsMax", "restSeconds", "cue", "fixedLoad"].allSatisfy { writtenMove.object[$0] == nil } && byAssistant.object["week"] == nil,
+               "Blank optional plan fields are dropped")
+        do {
+            _ = try NativePlanImport.parse(json.replacingOccurrences(of: "\"sets\"", with: "\"cue\":\"\(String(repeating: "长", count: 221))\",\"sets\""), today: "2026-11-24")
+            preconditionFailure("A cue over the server limit should fail in the preview")
+        } catch is NativePlanImport.Problem { }
+        expect(String(repeating: "练", count: 1499).appending("💪").limited(toUTF16: 1500).utf16.count == 1499 && "练💪".limited(toUTF16: 3) == "练💪",
+               "Text limits count UTF-16 units like the server")
+        func perSide(_ name: String, _ cue: String = "") -> Bool {
+            NativeWorkoutSession.isPerSideLoad(.object(["name": .string(name), "cue": .string(cue)]))
+        }
+        expect(perSide("哑铃卧推（每手）") && perSide("单臂哑铃划船") && perSide("哑铃卧推", "每手 20 kg") &&
+               !perSide("哑铃划船", "单臂支撑，背部放平") && !perSide("哑铃卧推", "两侧总重"), "A supporting arm in the cue is not a per-side load")
         if CommandLine.arguments.contains("--contract-fixture") {
             struct Upload: Encodable { let action = "log"; let expectedOwner = "synthetic-owner"; let id: String; let data: NativeJSON }
             let data = try JSONEncoder().encode(Upload(id: id, data: result.raw))
@@ -543,6 +559,8 @@ struct NativeWorkoutSmoke {
         precondition(!session.setExerciseRest(-1, at: 0) && session.setExerciseRest(0, at: 0) &&
                session.restBetween(first, and: second).seconds == 0,
                "Explicit zero overrides the workout default for the selected exercise")
+        precondition(session.setExerciseRest(90, at: 0) && session.restBetween(first, and: second).seconds == 35,
+               "A longer round rest does not apply while switching inside a superset round")
         precondition(session.setExerciseRest(nil, at: 0) && session.plan.exercises[0].object["restSeconds"] == nil &&
                session.restBetween(first, and: second).seconds == 35,
                "Clearing a prescription omits the optional key and restores the workout default")

@@ -125,7 +125,9 @@ struct NativePlanImportView: View {
         editingText = false
         receipt = nil
         do {
-            previews = try NativePlanImport.parse(source, today: spotterDay()).map { plan in
+            let plans = try NativePlanImport.parse(source, today: spotterDay())
+            for plan in plans { try NativeTrainingProgram.validatePlan(plan) }
+            previews = plans.map { plan in
                 var draft = NativePlanDraft(day: plan["date"].string)
                 draft.plan = plan
                 return draft
@@ -143,7 +145,7 @@ struct NativePlanImportView: View {
         busy = true
         defer { busy = false }
         do {
-            for draft in previews { try NativePlanImport.validate(draft.plan) }
+            for draft in previews { try NativeTrainingProgram.validatePlan(draft.plan) }
             let body: NativeJSON = .object([
                 "action": .string("plans"), "expectedOwner": .string(owner), "skipExisting": .bool(true),
                 "items": .array(previews.map { .object(["id": .string($0.id), "data": $0.plan]) })

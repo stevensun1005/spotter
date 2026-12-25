@@ -646,7 +646,7 @@ private struct NativeProgramMetadataFields: View {
 
     var body: some View {
         Section("周期安排") {
-            TextField("周期名称", text: $draft.title).onChange(of: draft.title) { draft.title = String($0.prefix(100)) }
+            TextField("周期名称", text: $draft.title).onChange(of: draft.title) { draft.title = $0.limited(toUTF16: 100) }
             DatePicker("第一周开始日期", selection: Binding(get: { NativeTrainingProgram.pickerDate(draft.startDate) ?? .now }, set: {
                 draft.startDate = NativeTrainingProgram.dayString($0, timeZone: .current)
             }), displayedComponents: .date)
@@ -1006,11 +1006,11 @@ private struct NativeProgramRulesEditor: View {
         Form {
             Section {
                 TextField("训练原则", text: $draft.principles, axis: .vertical).lineLimit(3...6)
-                    .onChange(of: draft.principles) { draft.principles = String($0.prefix(4000)) }
+                    .onChange(of: draft.principles) { draft.principles = $0.limited(toUTF16: 4000) }
                 TextField("进阶习惯", text: $draft.progression, axis: .vertical).lineLimit(3...6)
-                    .onChange(of: draft.progression) { draft.progression = String($0.prefix(2000)) }
+                    .onChange(of: draft.progression) { draft.progression = $0.limited(toUTF16: 2000) }
                 TextField("可用器械", text: $draft.equipment, axis: .vertical).lineLimit(3...6)
-                    .onChange(of: draft.equipment) { draft.equipment = String($0.prefix(1000)) }
+                    .onChange(of: draft.equipment) { draft.equipment = $0.limited(toUTF16: 1000) }
                 TextField("需要避开的动作，每行一个", text: $avoid, axis: .vertical).lineLimit(3...8)
             } footer: { Text("偏好仅你可见，授权的 AI Agent 可以读取。") }
             if let issue { Text(issue).font(.footnote).foregroundStyle(SpotterPalette.danger) }

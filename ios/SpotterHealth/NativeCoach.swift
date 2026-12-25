@@ -286,6 +286,8 @@ struct NativeCoachView: View {
         var mealEstimate: String?
         @Published var meal: String?
         var textMealPendingDate: String?
+        /// 教练刚问完这餐。换过话题后不再占着输入栏。
+        @Published var awaitsMealAnswer = false
         var textMealPendingReceiptID: String?
         var textMealHistoryStart = 0
         var isTextMealDraft = false
@@ -303,6 +305,12 @@ struct NativeCoachView: View {
         var lastDrink: SavedDrink?
         @Published var pendingProteinPhotoPrompt: String?
         var recommendationQuery: NativeCoachRecommendationQuery?
+        /// 问卷的答案和蛋白粉标签的识别结果。等待途中收起面板，重新打开还在。
+        @Published var guidedDraft: CoachGuidedSelection?
+        @Published var proteinEditor: NativeProteinRecipeEditor?
+        var proteinPhotoID = UUID().uuidString.lowercased()
+        var proteinPhotoLogsDrink = false
+        var proteinPhotoNotes = ""
         /// 还没发出的文字。收起面板再打开时放回输入栏。
         var unsentText = ""
         /// 上次没发出去的原因，和退回的文字一起显示。
@@ -381,7 +389,6 @@ struct NativeCoachView: View {
     @State private var includePlans = false
     @State private var contextDate = Date.now
     @State private var contextRange = "week"
-    @State private var guidedDraft: CoachGuidedSelection?
     @State private var sendGuidedAfterClosing = false
     @State private var ownPromptVisible = false
     @State private var ownPromptMode = "起草新计划"
@@ -392,10 +399,6 @@ struct NativeCoachView: View {
     @State private var checkedAgentInvitation = false
     @State private var copiedReply: Int?
     @State private var startedWelcomeGuide = false
-    @State private var proteinEditor: NativeProteinRecipeEditor?
-    @State private var proteinPhotoID = UUID().uuidString.lowercased()
-    @State private var proteinPhotoLogsDrink = false
-    @State private var proteinPhotoNotes = ""
     @State private var editingReceipt: MealReceipt?
     @State private var editingPhotoDraft = false
     @State private var receiptDestination: ReceiptDestination?
@@ -437,12 +440,14 @@ struct NativeCoachView: View {
         })
     }
 
+    /// 教练刚问完这餐、还在等回答。之后再补充这餐，仍能接上。
+    private var awaitsMealAnswer: Bool { session.textMealPendingDate != nil && session.awaitsMealAnswer }
     private var cleanText: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var reducesMotion: Bool { reduceMotion || systemReduceMotion }
     private var panelTransition: AnyTransition { reducesMotion ? .identity : .opacity.combined(with: .offset(y: 6)) }
     private var showsOptions: Bool { showOptions && session.picture == nil && !session.weightPrompt }
     private var showsSuggestions: Bool {
-        !showsOptions && session.picture == nil && !session.weightPrompt && session.mealDraft == nil && session.textMealPendingDate == nil
+        !showsOptions && session.picture == nil && !session.weightPrompt && session.mealDraft == nil && !awaitsMealAnswer
             && session.pendingDrink == nil && !editingMessage && cleanText.isEmpty
     }
     private var showsAgentInvitationCard: Bool {
@@ -535,7 +540,7 @@ struct NativeCoachView: View {
             if sendGuidedAfterClosing { sendGuidedAfterClosing = false; submit(.guided) }
         }) {
             NativePlanQuestions(initialGoal: initialTrainingGoal) { draft in
-                guidedDraft = draft
+                session.guidedDraft = draft
                 sendGuidedAfterClosing = true
                 showGuide = false
             }
@@ -556,9 +561,9 @@ struct NativeCoachView: View {
                 NativePlanImportView(api: api, owner: owner, didImport: {})
             }.tint(accent.tint).presentationDragIndicator(.visible)
         }
-        .sheet(item: $proteinEditor) { editor in
+        .sheet(item: $session.proteinEditor) { editor in
             NavigationStack {
-                NativeProteinEditor(initial: editor, confirmTitle: proteinPhotoLogsDrink ? "保存配方并核对记餐" : "核对无误，保存到仓库") { product, makeDefault in
+                NativeProteinEditor(initial: editor, confirmTitle: session.proteinPhotoLogsDrink ? "保存配方并核对记餐" : "核对无误，保存到仓库") { product, makeDefault in
                     await saveProteinRecipe(product, makeDefault: makeDefault)
                 }
             }.environment(\.colorScheme, surroundingColorScheme).presentationDragIndicator(.visible)
@@ -770,7 +775,7 @@ struct NativeCoachView: View {
                         Group {
                             if let error { message(Line(role: "error", content: error)).transition(panelTransition) }
                             // 问卷答完后没生成成功：保留答案，可以直接再试。
-                            if guidedDraft != nil, !session.busy, !showGuide, !sendGuidedAfterClosing {
+                            if session.guidedDraft != nil, !session.busy, !showGuide, !sendGuidedAfterClosing {
                                 coachPrimary("按刚才的选择重新生成") { submit(.guided) }
                             }
                         }
@@ -823,7 +828,8 @@ struct NativeCoachView: View {
         session.recommendationQuery = nil
         session.textMealPendingDate = nil; session.textMealPendingReceiptID = nil
         session.textMealHistoryStart = 0; session.isTextMealDraft = false
-        clearMealPhoto(); planMode = false; session.weightPrompt = false; session.pendingWeight = nil; guidedDraft = nil
+        clearMealPhoto(); planMode = false; session.weightPrompt = false; session.pendingWeight = nil
+        session.guidedDraft = nil; session.proteinEditor = nil; session.awaitsMealAnswer = false
         includePlans = false; showOptions = false; copiedReply = nil; editingMessage = false
         session.pendingDrink = nil; session.duplicateDrink = nil; session.drinkOptions = []; session.lastDrink = nil
         session.pendingProteinPhotoPrompt = nil
@@ -1223,7 +1229,7 @@ struct NativeCoachView: View {
                 .font(.footnote).padding(5).coachPanel().transition(panelTransition)
             } else if planMode || session.weightPrompt {
                 HStack {
-                    Text(session.weightPrompt ? "记录体重" : "正在调整训练草稿")
+                    Text(session.weightPrompt ? "记录体重" : session.planDrafts.isEmpty ? "正在排训练计划" : "正在调整训练草稿")
                     Spacer()
                     Button("取消") { planMode = false; session.weightPrompt = false }
                         .buttonStyle(.spotterTextPress).disabled(session.busy)
@@ -1410,10 +1416,10 @@ struct NativeCoachView: View {
         if session.picture != nil {
             return session.photoMealHistory.isEmpty ? "例如一碗粥、一杯牛奶" : "回复教练，继续这餐…"
         }
-        if session.textMealPendingDate != nil { return "继续补充这餐…" }
+        if awaitsMealAnswer { return "继续补充这餐…" }
         if session.pendingDrink != nil { return "补充这一杯的信息…" }
         if session.weightPrompt { return "例如 80.5 kg" }
-        if planMode { return "想怎么调整这份草稿？" }
+        if planMode { return session.planDrafts.isEmpty ? "回答教练，继续排计划…" : "想怎么调整这份草稿？" }
         return "问问 Spotter 教练…"
     }
 
@@ -1546,7 +1552,7 @@ struct NativeCoachView: View {
             text = ""; Task { await trainingStats() }
         } else if input == "拍照记饮食" || (session.textMealLoggingEnabled == false && ["记饮食", "记录饮食"].contains(input)) {
             text = ""; showPhotoHelp()
-        } else if !planMode, session.mealDraft == nil, session.textMealPendingDate == nil,
+        } else if !planMode, session.mealDraft == nil, !awaitsMealAnswer,
                   let workoutStore, workoutStore.owner == owner,
                   let query = NativeCoachRecommendationQuery.parse(input,
                       refining: session.lines.last?.recommendations == nil ? nil : session.recommendationQuery,
@@ -1555,7 +1561,10 @@ struct NativeCoachView: View {
         } else if !planMode && input.range(of: "^(?:(?:帮我|请|给我|我要|我想)\\s*)*(?:生成|制定|定制|起草)(?:一个|一份)?(?:训练|健身)?计划[。！!？? ]*$", options: .regularExpression) != nil {
             text = ""
             openGuide()
-        } else { submit(planMode || !session.planDrafts.isEmpty && asksToRevisePlan(input) ? .plan : .chat) }
+        } else {
+            let startsPlan = session.planDrafts.isEmpty && NativeCoachPlanRequest.matches(input)
+            submit(planMode || startsPlan || !session.planDrafts.isEmpty && asksToRevisePlan(input) ? .plan : .chat)
+        }
     }
 
     private var latestMealReceipt: MealReceipt? {
@@ -1585,7 +1594,7 @@ struct NativeCoachView: View {
 
     private func productHelpReply(to input: String) -> String? {
         guard !input.isEmpty, session.picture == nil, !session.weightPrompt,
-              !session.isTextMealDraft, session.mealDraft == nil, session.textMealPendingDate == nil,
+              !session.isTextMealDraft, session.mealDraft == nil, !awaitsMealAnswer,
               session.pendingDrink == nil, session.pendingProteinPhotoPrompt == nil,
               !isProteinRecipeCommand(input), !isDrinkCommand(input) else { return nil }
         let previous: String?
@@ -1654,6 +1663,9 @@ struct NativeCoachView: View {
 
     private func isDrinkCommand(_ input: String) -> Bool {
         let command = input.precomposedStringWithCompatibilityMapping
+        // 同一句还报了别的吃的，交给整餐估算。「吃了一勺蛋白粉」仍按仓库配方记。
+        let otherFood = "(?i)吃(?:了|的|过)(?![^，,。；;、和跟加喝]{0,16}(?:蛋白粉|乳清|whey))"
+        guard command.range(of: otherFood, options: .regularExpression) == nil else { return false }
         let noLogging = "[？?]|要不要|是否|怎么|如何|在哪|几杯|多少|可以吗|好吗|吗[。！!]?$|不想喝|没喝|不喝|别记|不要记|不用记|已经记|喝过了吗|仓库|入库"
         return command.range(of: noLogging, options: .regularExpression) == nil &&
             command.range(of: "喝(?:了|完了)|饮用(?:了)?|记(?:录|一下|入)?|帮我加", options: .regularExpression) != nil &&
@@ -2062,7 +2074,7 @@ struct NativeCoachView: View {
             await recognize()
             return
         }
-        let selection = kind == .guided ? guidedDraft : nil
+        let selection = kind == .guided ? session.guidedDraft : nil
         let user = Line(role: "user", content: selection == nil ? cleanText : "请根据我选择的条件起草训练计划。")
         guard !user.content.isEmpty else { return }
         let messageIndex = session.lines.count
@@ -2111,6 +2123,14 @@ struct NativeCoachView: View {
             }
             if attachingPlans { request["contextRange"] = contextRange }
             if let selection { request["guided"] = selection.values; request["draftDays"] = selection.days }
+            if kind == .plan, !revisesDraft {
+                // 服务器默认只排一周。说了几周或下周，就放宽日期范围。
+                if user.content.range(of: "[2-4二两三四]\\s*(?:周|个星期)", options: .regularExpression) != nil {
+                    request["draftDays"] = 28
+                } else if user.content.range(of: "下周|下个?星期", options: .regularExpression) != nil {
+                    request["draftDays"] = 14
+                }
+            }
             if revisesDraft {
                 request["priorDraft"] = ["plans": session.planDrafts.map(\.data)]
                 let dates = session.planDrafts.map(\.date).compactMap { nativePlanDate($0) }.sorted()
@@ -2129,15 +2149,18 @@ struct NativeCoachView: View {
             let response = try JSONDecoder().decode(ChatResponse.self, from: result)
             if let next = response.quota { session.quota = next }
             session.lines[messageIndex] = user
-            planMode = false
-            guidedDraft = nil
+            let object = try JSONSerialization.jsonObject(with: result) as? [String: Any]
+            let plans = (object?["draft"] as? [String: Any])?["plans"] as? [[String: Any]]
+            // 教练反问时留在计划对话里，下一句接着排。普通回答照旧退出，免得之后的记餐也被当成改计划。
+            planMode = kind == .plan && plans == nil && response.reply.range(of: "[?？]", options: .regularExpression) != nil
+            if plans != nil || kind != .guided { session.guidedDraft = nil }
             if kind == .chat, let action = response.mealAction {
                 try await applyTextMeal(action, reply: response.reply, anchorDate: mealAnchorDate, savedMealID: savedMealID)
                 return
             }
+            session.awaitsMealAnswer = false
             session.lines.append(Line(role: "assistant", content: response.reply))
-            let object = try JSONSerialization.jsonObject(with: result) as? [String: Any]
-            if let draft = object?["draft"] as? [String: Any], let plans = draft["plans"] as? [[String: Any]] {
+            if let plans {
                 let revised = plans.compactMap(PlanDraft.init(data:))
                 if kind == .plan && !session.planDrafts.isEmpty {
                     let old = Set(session.planDrafts.map { $0.date + $0.title })
@@ -2149,8 +2172,11 @@ struct NativeCoachView: View {
                 session.planDrafts = revised
             }
         } catch {
-            // 没发出去的话放回输入栏，不用重新打字。
-            if selection == nil, session.lines.indices.contains(messageIndex), session.lines[messageIndex].role == "local-user" {
+            // 没发出去的话放回输入栏，不用重新打字。问卷的答案留着，可以直接重新生成。
+            if selection != nil {
+                session.sendError = error.localizedDescription
+                session.returned.send()
+            } else if session.lines.indices.contains(messageIndex), session.lines[messageIndex].role == "local-user" {
                 session.lines.remove(at: messageIndex)
                 if session.unsentText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { session.unsentText = user.content }
                 session.sendError = error.localizedDescription
@@ -2162,6 +2188,7 @@ struct NativeCoachView: View {
 
     private func applyTextMeal(_ action: ChatResponse.MealAction, reply: String, anchorDate: String, savedMealID: String?) async throws {
         session.textMealPendingDate = action.kind == .needs ? anchorDate : nil
+        session.awaitsMealAnswer = action.kind == .needs
         session.textMealPendingReceiptID = action.kind == .needs ? savedMealID : nil
         switch action.kind {
         case .needs:
@@ -2369,13 +2396,13 @@ struct NativeCoachView: View {
                     editor.mixerName = "牛奶"
                 }
             }
-            proteinPhotoNotes = notes
-            proteinPhotoLogsDrink = proteinDiaryIntent(notes) == .record
+            session.proteinPhotoNotes = notes
+            session.proteinPhotoLogsDrink = proteinDiaryIntent(notes) == .record
             if let needs = answer.needs, !needs.isEmpty {
                 session.lines.append(Line(role: "meal", content: needs.joined(separator: "\n")))
             }
-            proteinPhotoID = UUID().uuidString.lowercased()
-            proteinEditor = editor
+            session.proteinPhotoID = UUID().uuidString.lowercased()
+            session.proteinEditor = editor
             session.pendingProteinPhotoPrompt = nil
             session.lines.append(Line(role: "local-user", content: "照片 · " + notes))
             clearMealPhoto()
@@ -2384,8 +2411,8 @@ struct NativeCoachView: View {
     }
 
     private func saveProteinRecipe(_ product: NativeJSON, makeDefault: Bool) async -> String? {
-        let id = proteinPhotoID
-        let notes = proteinPhotoNotes
+        let id = session.proteinPhotoID
+        let notes = session.proteinPhotoNotes
         do {
             let productID = try await commitProteinRecipe(product, makeDefault: makeDefault, operationID: id, reviewed: true)
             await finishProteinRecipe(notes: notes, id: id, productID: productID)

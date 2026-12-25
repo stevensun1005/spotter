@@ -508,6 +508,8 @@ private enum NativeTrainingWidgetBridge {
         let partner = knownOverview
             ? buddy(store, day: day, weekDays: weekDays, checkedInDates: checkedInDates)
             : previous?.buddy
+        // 今天已经同步过时，搭子沿用今天的内容，这个标记也一起沿用。
+        let trainingPending: Bool? = knownOverview ? nil : previous == nil ? true : previous?.trainingPending
         // 当天只读到饮食、训练还没同步时，周报、全年和本周圆环沿用上一份还有效的内容。
         let sameWeek = previous ?? (result?.weekStart == firstDay ? result : nil)
         let weekly = knownOverview
@@ -532,7 +534,8 @@ private enum NativeTrainingWidgetBridge {
         // 新的一天还没同步成功时，保留昨天的内容和日期，只更新计划和正在进行的训练。
         // 小组件会标明内容的日期，不会显示成没有搭子或没有记录。
         if !knownOverview, let result, result.day < day, nutrition == nil {
-            guard plan != nil || active != nil || result.activeWorkout != nil else { return }
+            // 今天的训练已经在本机打卡时也要更新，否则小组件还会让人开始练完的计划。
+            guard plan != nil || active != nil || result.activeWorkout != nil || checkedInDates.contains(day) else { return }
             let kept = SpotterWidgetSnapshot(
                 updatedAt: now, day: result.day, todayCompleted: result.todayCompleted,
                 weekStart: result.weekStart, weekCheckins: result.weekCheckins,
@@ -551,7 +554,7 @@ private enum NativeTrainingWidgetBridge {
             nextWorkout: nextWorkout,
             activeWorkout: active,
             buddy: partner, nutrition: nutrition, weekly: weekly, year: year, progressWeek: progressWeek,
-            laterWorkout: laterWorkout
+            laterWorkout: laterWorkout, trainingPending: trainingPending
         )
         if SpotterWidgetStore.shared.write(snapshot) { reload(previous: previous, current: snapshot) }
     }
@@ -647,7 +650,7 @@ private enum NativeTrainingWidgetBridge {
         var kinds: [String] = []
         if previous.activeWorkout != current.activeWorkout || previous.nextWorkout != current.nextWorkout ||
             previous.laterWorkout != current.laterWorkout || previous.todayCompleted != current.todayCompleted { kinds.append(SpotterWidgetStore.widgetKind) }
-        if previous.buddy != current.buddy { kinds.append(SpotterWidgetStore.buddyKind) }
+        if previous.buddy != current.buddy || previous.trainingPending != current.trainingPending { kinds.append(SpotterWidgetStore.buddyKind) }
         if previous.nutrition != current.nutrition { kinds.append(SpotterWidgetStore.nutritionKind) }
         if previous.progressWeek != current.progressWeek { kinds.append(SpotterWidgetStore.progressWeekKind) }
         if previous.weekly != current.weekly { kinds.append(SpotterWidgetStore.weeklyKind) }

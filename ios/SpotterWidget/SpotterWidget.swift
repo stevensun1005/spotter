@@ -307,7 +307,7 @@ private struct SpotterHomeCard: View {
                 }
             } else {
                 emptyState(
-                    entry.snapshot?.day == entry.day && entry.snapshot?.weekly != nil ? "还没有可显示的搭子" : "等待同步搭子打卡",
+                    entry.snapshot?.day == entry.day && entry.snapshot?.weekly != nil && entry.snapshot?.trainingPending != true ? "还没有可显示的搭子" : "等待同步搭子打卡",
                     detail: "打开 App 查看搭子"
                 )
             }

@@ -353,7 +353,7 @@ struct NativePlanEditorPanel: View {
         return VStack(alignment: .leading, spacing: 10) {
             TextField("动作名称", text: Binding(
                 get: { move["name"].string },
-                set: { setMove(index, key: "name", value: .string(String($0.prefix(100)))) }
+                set: { setMove(index, key: "name", value: .string($0.limited(toUTF16: 100))) }
             ))
             .spotterText(15, .semibold)
             .focused($focusedField, equals: .moveName(index))
@@ -376,7 +376,7 @@ struct NativePlanEditorPanel: View {
             }
             TextField("节奏（例如 2-0-1）", text: Binding(
                 get: { move["tempo"].string },
-                set: { setMove(index, key: "tempo", value: $0.isEmpty ? .null : .string(String($0.prefix(80)))) }
+                set: { setMove(index, key: "tempo", value: $0.isEmpty ? .null : .string($0.limited(toUTF16: 80))) }
             ))
             .font(.subheadline)
             .keyboardType(.numbersAndPunctuation)
@@ -551,7 +551,7 @@ struct NativePlanEditorPanel: View {
     // MARK: Editing
 
     private func text(_ key: String, maximum: Int) -> Binding<String> {
-        Binding(get: { draft.plan[key].string }, set: { draft.plan[key] = .string(String($0.prefix(maximum))) })
+        Binding(get: { draft.plan[key].string }, set: { draft.plan[key] = .string($0.limited(toUTF16: maximum)) })
     }
 
     private func number(_ key: String, maximum: Double) -> Binding<Double> {
@@ -648,7 +648,7 @@ struct NativePlanEditorPanel: View {
     }
 
     private func addManualMove() {
-        let name = String(moveName.trimmingCharacters(in: .whitespacesAndNewlines).prefix(100))
+        let name = moveName.trimmingCharacters(in: .whitespacesAndNewlines).limited(toUTF16: 100)
         guard !name.isEmpty, appendMove(NativePreferenceKey.newMove(name: name)) else { return }
         moveName = ""
     }
@@ -667,7 +667,7 @@ struct NativePlanEditorPanel: View {
         guard let store, changed, !finished else { return }
         var copy = draft
         if !typedMoveName.isEmpty, moves.count < 30 {
-            copy.plan["exercises"] = .array(moves + [NativePreferenceKey.newMove(name: String(typedMoveName.prefix(100)))])
+            copy.plan["exercises"] = .array(moves + [NativePreferenceKey.newMove(name: typedMoveName.limited(toUTF16: 100))])
         }
         NativePlanDraftRecovery.save(copy, store)
     }

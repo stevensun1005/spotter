@@ -524,7 +524,7 @@ struct NativeActiveWorkoutView: View {
     private func workoutTitleBinding(_ session: NativeWorkoutSession) -> Binding<String> {
         Binding(get: { session.plan.title == "自由训练" ? "" : session.plan.title }, set: { value in
             let title = value.trimmingCharacters(in: .whitespaces)
-            store.mutate { $0.raw["plan"]["title"] = .string(title.isEmpty ? "自由训练" : String(value.prefix(100))) }
+            store.mutate { $0.raw["plan"]["title"] = .string(title.isEmpty ? "自由训练" : value.limited(toUTF16: 100)) }
         })
     }
 
@@ -1275,7 +1275,7 @@ private struct NativeWorkoutNotePanel: View {
     @Environment(\.dismiss) private var dismiss
     var body: some View {
         VStack(spacing: 18) {
-            TextEditor(text: Binding(get: { store.active?.data["note"].string ?? "" }, set: { value in store.mutate { $0.raw["note"] = .string(String(value.prefix(1500))) } }))
+            TextEditor(text: Binding(get: { store.active?.data["note"].string ?? "" }, set: { value in store.mutate { $0.raw["note"] = .string(value.limited(toUTF16: 1500)) } }))
                 .spotterText(16).frame(minHeight: 130).padding(8).spotterCard()
             Button("完成") { dismiss() }.buttonStyle(SpotterNativeButtonStyle(primary: true)).frame(maxWidth: .infinity, alignment: .trailing)
             Spacer()
@@ -1423,7 +1423,7 @@ private struct NativeWorkoutAddPanel: View {
             if !query.isEmpty {
                 Section {
                     Button {
-                        add(NativePreferenceKey.newMove(name: String(query.prefix(100))))
+                        add(NativePreferenceKey.newMove(name: query.limited(toUTF16: 100)))
                     } label: {
                         Label("\(pick?.action ?? "添加")手输动作「\(query)」", systemImage: "plus")
                     }.buttonStyle(.spotterTextPress)

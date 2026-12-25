@@ -615,7 +615,7 @@ struct NativeCatalogIndex: Sendable {
     func results(query: String = "", area: String = "", type: String = "", equipment: String = "",
                  terms: Set<String> = [], any: Bool = false, gear: Set<String> = [], scope: NativeCatalogScope = .all,
                  favorites: Set<String> = [], frequent: Set<String> = [], personal: [NativeCatalogEntry] = [],
-                 byMuscle: Bool = false) -> NativeCatalogResults {
+                 byMuscle: Bool = false, loosened: Bool = false) -> NativeCatalogResults {
         let phrase = catalogSearchKey(canonicalName(query))
         let words = phrase.split(separator: " ").map(String.init)
         let preferredFamily = metadata.preferredFamilies[phrase]
@@ -656,6 +656,15 @@ struct NativeCatalogIndex: Sendable {
             return true
         }
 
+        if matching.isEmpty, !phrase.isEmpty, !loosened {
+            let looser = Self.looserQuery(phrase)
+            if looser != phrase {
+                return results(query: looser, area: area, type: type, equipment: equipment, terms: terms, any: any, gear: gear,
+                               scope: scope, favorites: favorites, frequent: frequent, personal: personal,
+                               byMuscle: byMuscle, loosened: true)
+            }
+        }
+
         let validTypes = Set(matching.map(\.type))
         let typeOptions = types.filter { validTypes.contains($0) }
         let activeType = typeOptions.contains(type) ? type : ""
@@ -679,13 +688,19 @@ struct NativeCatalogIndex: Sendable {
             return left.hasCover && !right.hasCover
         }
         var seenFamilies = Set<String>()
+        var shown = Set<String>()
         let collapsed = sortRows.compactMap { row -> NativeCatalogEntry? in
             guard let family = familiesByRow[row.id] else { return row }
+            // 自己置顶的变式、「置顶动作」和「常用动作」里的变式各占一张卡。
+            if scope != .all || favoriteNames.contains(row.normalizedName) {
+                seenFamilies.insert(family.id)
+                return shown.insert(row.id).inserted ? row : nil
+            }
             guard seenFamilies.insert(family.id).inserted else { return nil }
-            let keepVariant = scores[row.id] == 4 || favoriteNames.contains(row.normalizedName)
-            if !keepVariant, included.contains(family.primary), let primary = rowsByID[family.primary],
-               !row.hasCover || primary.hasCover { return primary }
-            return row
+            var pick = row
+            if scores[row.id] != 4, included.contains(family.primary), let primary = rowsByID[family.primary],
+               !row.hasCover || primary.hasCover { pick = primary }
+            return shown.insert(pick.id).inserted ? pick : nil
         }
         let custom = filtered.filter(\.isPersonal)
         let sections = words.isEmpty
@@ -697,6 +712,14 @@ struct NativeCatalogIndex: Sendable {
         return NativeCatalogResults(sections: sections, featured: featured, count: collapsed.count + custom.count,
                                     typeOptions: typeOptions, equipmentOptions: allowedEquipment,
                                     activeType: activeType, activeEquipment: activeEquipment)
+    }
+
+    /// 目录里叫「绳索站姿交叉夹胸」，常见叫法是「绳索夹胸」。整句搜不到时，把器械和姿势拆成单独的词再搜。
+    private static func looserQuery(_ phrase: String) -> String {
+        catalogSearchKey(phrase.replacingOccurrences(of: "助力", with: "辅助").replacingOccurrences(of: "肩推", with: "推肩")
+            .replacingOccurrences(of: #"\b(push|pull|chin|sit) ?ups?\b"#, with: "$1 up", options: .regularExpression)
+            .replacingOccurrences(of: "(杠铃|哑铃|壶铃|绳索|龙门架|弹力带|自重|史密斯|器械|上斜|下斜|平板|跪姿|坐姿|站姿|俯身|单臂|单腿|负重|辅助)",
+                                  with: " $1 ", options: .regularExpression))
     }
 
     private func canonicalName(_ raw: String) -> String {

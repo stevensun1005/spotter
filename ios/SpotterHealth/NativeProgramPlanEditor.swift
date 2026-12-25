@@ -189,7 +189,7 @@ struct NativeProgramPlanEditor: View {
     }
 
     private func planText(_ field: String, limit: Int) -> Binding<String> {
-        Binding(get: { plan[field].string }, set: { plan[field] = .string(String($0.prefix(limit))) })
+        Binding(get: { plan[field].string }, set: { plan[field] = .string($0.limited(toUTF16: limit)) })
     }
 
     private func planNumber(_ field: String) -> Binding<Double> {
@@ -210,7 +210,7 @@ struct NativeProgramPlanEditor: View {
                 setMove(index, "catalogueId", nil)
                 setMove(index, "sourceName", nil)
             }
-            let text = String(value.prefix(limit))
+            let text = value.limited(toUTF16: limit)
             setMove(index, field, .string(field == "block" ? text.uppercased() : text))
         })
     }

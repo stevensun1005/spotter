@@ -197,7 +197,7 @@ struct NativeWorkoutExerciseRestEditor: View {
                     }
                 }
             } footer: {
-                Text("设为 0 秒可跳过这个动作的常规组间休息。超级组轮间和换站时间按训练安排计算。")
+                Text("设为 0 秒可跳过这个动作的常规组间休息。超级组同一轮换动作最多休息训练默认时长，轮间取组内最长的休息，换站至少 60 秒。")
             }
         }
         .listStyle(.insetGrouped)

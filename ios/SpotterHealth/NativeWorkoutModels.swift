@@ -224,6 +224,16 @@ struct NativeBackupFile {
     }
 }
 
+extension String {
+    /// 服务器按 UTF-16 计长度，一个表情算两个或更多。
+    func limited(toUTF16 maximum: Int) -> String {
+        guard utf16.count > maximum else { return self }
+        var result = String(prefix(maximum))
+        while result.utf16.count > maximum { result.removeLast() }
+        return result
+    }
+}
+
 enum NativePlanImport {
     static let categories = ["力量训练", "有氧训练", "拉伸恢复", "跟练视频", "其他"]
     static let maximumBytes = 450_000
@@ -253,7 +263,11 @@ enum NativePlanImport {
             }
             let items = raw.first == "[" ? decoded.array : [decoded]
             plans = items.map { item in
-                var row = item.object
+                var row = withoutBlanks(item).object
+                if let moves = row["exercises"], case .array(let list) = moves { row["exercises"] = .array(list.map(tidiedMove)) }
+                for (key, maximum) in [("week", 104.0), ("day", 7.0)] {
+                    if let value = row[key], !number(value, in: 1...maximum, integer: true) { row.removeValue(forKey: key) }
+                }
                 for key in ["templateId", "ownExercises", "programId", "programSessionId", "phaseId"] { row.removeValue(forKey: key) }
                 row["shared"] = .bool(false)
                 return .object(row)
@@ -293,7 +307,41 @@ enum NativePlanImport {
                   move["restSeconds"] == .null || number(move["restSeconds"], in: 0...600, integer: true) else {
                 throw Problem("「\(name.isEmpty ? "未命名动作" : name)」的组数、次数、重量或时间超出范围。")
             }
+            for (key, limit, label) in [("cue", 220, "动作备注"), ("station", 60, "器械站"), ("tempo", 80, "节奏"), ("sourceName", 100, "原动作名")]
+            where move[key].string.trimmingCharacters(in: .whitespacesAndNewlines).utf16.count > limit {
+                throw Problem("「\(name)」的\(label)最多 \(limit) 个字。")
+            }
         }
+    }
+
+    /// AI 写的 JSON 常带 null 和空字符串，服务器不收。没有填的选填项直接去掉。
+    private static func withoutBlanks(_ value: NativeJSON) -> NativeJSON {
+        let optional: Set<String> = ["cue", "station", "tempo", "block", "sourceSlot", "sourceName", "catalogueId"]
+        switch value {
+        case .object(let fields):
+            return .object(fields.filter { key, item in
+                item != .null && !(optional.contains(key) && item.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }.mapValues(withoutBlanks))
+        case .array(let items): return .array(items.map(withoutBlanks))
+        default: return value
+        }
+    }
+
+    private static func tidiedMove(_ value: NativeJSON) -> NativeJSON {
+        var fields = value.object
+        func matches(_ key: String, _ pattern: String) -> Bool {
+            value[key].string.range(of: pattern, options: .regularExpression) != nil
+        }
+        if !matches("sourceSlot", "^[A-Z](?:[0-9]+|-warmup)?$") { fields.removeValue(forKey: "sourceSlot") }
+        if !matches("catalogueId", "^[0-9]{4,6}$") { fields.removeValue(forKey: "catalogueId") }
+        if !value["fixedLoad"].bool { fields.removeValue(forKey: "fixedLoad") }
+        let block = value["block"].string.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        if block.range(of: "^[A-Z][0-9]+$", options: .regularExpression) != nil {
+            // 「A1」写进组别时，A 是组别，A1 是原顺序。
+            fields["block"] = .string(String(block.prefix(1)))
+            if fields["sourceSlot"] == nil { fields["sourceSlot"] = .string(block) }
+        } else if !block.isEmpty { fields["block"] = .string(block) }
+        return .object(fields)
     }
 
     private static func number(_ value: NativeJSON, in bounds: ClosedRange<Double>, integer: Bool = false) -> Bool {
@@ -371,7 +419,7 @@ enum NativePlanImport {
         }
         let title = lines.first { line in
             !line.contains("https://") && !line.contains("|") && !moves.contains { line.contains($0["name"].string) }
-        }.map { String($0.prefix(100)) }
+        }.map { $0.limited(toUTF16: 100) }
         // 只看动作以外的文字，「平板支撑 3×1 分钟」不是整场时长。
         let minutes = captures(#"(\d{1,3})\s*(?:分钟|min\b)"#, in: others.joined(separator: "\n")).first.flatMap { Double($0[1]) } ?? 0
         var seen: Set<String> = []
@@ -631,7 +679,11 @@ struct NativeWorkoutSession: Equatable, Sendable {
     static func isPerSideLoad(_ move: NativeJSON) -> Bool {
         let description = move["name"].string + " " + move["cue"].string
         guard description.range(of: "总重|合计|总次数|(?:只做|仅做?)[左右]", options: .regularExpression) == nil else { return false }
-        return description.range(of: "每手|单手|每侧(?:重量|配重|负重)|单臂|双(?:绳索|滑轮).*推胸|(?:single|one)[ -]arm", options: [.regularExpression, .caseInsensitive]) != nil
+        // 写明「每手」「每侧重量」时，名称和备注都算；「单臂」只看动作名，备注里可能只是在说支撑手。
+        if description.range(of: "每手|单手|每侧(?:重量|配重|负重)", options: .regularExpression) != nil { return true }
+        let oneArm = #"单臂|双(?:绳索|滑轮).*推胸|\b(?:single|one)[ -]arm\b"#
+        guard move["name"].string.range(of: oneArm, options: [.regularExpression, .caseInsensitive]) != nil else { return false }
+        return NativeExerciseLabel(move).name.range(of: oneArm, options: [.regularExpression, .caseInsensitive]) != nil
     }
     static func setVolumeKg(_ line: NativeJSON, move: NativeJSON, perSide: Bool) -> Double {
         let left = line["weight"].number * line["reps"].number
@@ -792,7 +844,7 @@ struct NativeWorkoutSession: Equatable, Sendable {
     }
 
     mutating func addExercise(name: String) {
-        let title = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(100))
+        let title = name.trimmingCharacters(in: .whitespacesAndNewlines).limited(toUTF16: 100)
         addExercise(NativePreferenceKey.newMove(name: title))
     }
     mutating func addExercise(_ move: NativeJSON, previousSet: NativeJSON? = nil) {
@@ -951,7 +1003,7 @@ struct NativeWorkoutSession: Equatable, Sendable {
         guard !sameExercise else { return nil }
 
         var fields = replacement.object
-        fields["name"] = .string(String(name.prefix(100)))
+        fields["name"] = .string(name.limited(toUTF16: 100))
         for key in ["block", "station", "sourceSlot", "restSeconds"] {
             fields[key] = previous[key] == .null ? nil : previous[key]
         }
@@ -1060,7 +1112,8 @@ struct NativeWorkoutSession: Equatable, Sendable {
         let fromBlock = blocks.first { $0.contains(completed.move) } ?? [completed.move]
         let sameBlock = fromBlock.contains(next.move)
         let rest = from["restSeconds"] == .null ? fallback : from["restSeconds"].number
-        if sameBlock && completed.row == next.row && completed.move != next.move { return (rest, "换动作") }
+        // 组间／轮间休息用在一轮做完以后；同一轮里换动作用默认休息，动作写了更短的（含 0）按更短的。
+        if sameBlock && completed.row == next.row && completed.move != next.move { return (min(rest, fallback), "换动作") }
         if !sameBlock && from["station"] != .null && destination["station"] != .null && from["station"] != destination["station"] {
             return (max(60, fallback, rest), "换站")
         }
@@ -1078,7 +1131,7 @@ struct NativeWorkoutSession: Equatable, Sendable {
             guard (1...43_200).contains(cardioDuration), plan.exercises.isEmpty, plan.video.isEmpty else { throw NativeWorkoutProblem.invalidCardioDuration }
         } else if completedSets == 0 && !raw["finishedVideo"].bool { throw NativeWorkoutProblem.noCompletedSet }
         guard !raw["finishedVideo"].bool || !plan.video.isEmpty else { throw NativeWorkoutProblem.invalid }
-        guard started > 0, rows.count == plan.exercises.count, raw["note"].string.count <= 1500,
+        guard started > 0, rows.count == plan.exercises.count,
               rows.enumerated().allSatisfy({ index, lines in
                   lines.count == Int(plan.exercises[index]["sets"].number) && !lines.isEmpty && lines.count <= 30 && lines.allSatisfy { line in
                       let weight = line["weight"].number, reps = line["reps"].number, seconds = line["seconds"].number
@@ -1089,6 +1142,7 @@ struct NativeWorkoutSession: Equatable, Sendable {
                   }
               }) else { throw NativeWorkoutProblem.invalid }
         var result = self
+        result.raw["note"] = .string(raw["note"].string.limited(toUTF16: 1500))
         result.pause(at: now)
         result.raw["date"] = .string(Self.day(Date(timeIntervalSince1970: Double(now) / 1000)))
         result.raw["ended"] = .number(Double(max(started, min(now, started + 86_400_000))))

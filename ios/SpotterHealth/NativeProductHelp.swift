@@ -128,3 +128,74 @@ enum NativeProductHelp {
         index?.reply(to: question, previousQuestion: previousQuestion)
     }
 }
+
+/// 判断一句话是不是在要一份训练计划。规则和例句与网页的 `asksForTrainingPlan`（features/ai-coach/chat-intent.ts）相同，两边一起改。
+enum NativeCoachPlanRequest {
+    private static let lead = #"^(?:教练[：:\s]*)?(?:请(?:问|你)?\s*)?(?:(?:你\s*)?(?:能不能|能否|可不可以|可以|能|麻烦你?)\s*)?(?:(?:帮我|给我|替我|为我|帮忙)\s*)?"#
+    private static let action = #"^(?:生成|制定|制订|定制|创建|设计|拟定|拟|编排|规划|安排|排|做|写|出|配)\s*"#
+    private static let desire = #"^我(?:想让你|想请你|想要|想|要|需要|希望你|希望)\s*"#
+    private static let reordered = #"^把(.+?)(?:安排|编排|规划|排)(?:一下|出来|好)(?:吧|吗|嘛)?$"#
+    private static let requestedNoun = #"^(?:一?[个份套]|[上下本]周的?)"#
+    private static let plan = #"(?:计划|方案|安排|日程|训练表)"#
+    private static let training = #"(?:训练|健身|锻炼|运动|增肌|力量|举铁|有氧|跑步|体能|塑形|减脂|上肢|下肢|上半身|下半身|全身|臀腿|核心|分化|每周[一二两三四五六七1-7]\s*练)"#
+    private static let genericPlan = #"^(?:(?:一|这)?[个份套]|一下|(?:一|两|二|三|四|五|六|七|\d+)周的?)*\s*计划\s*(?:吧|嘛|吗|一下)?$"#
+    private static let otherPlan = #"(?:饮食|食谱|餐单|餐食|吃饭|膳食|营养|旅行|旅游|学习|复习|备考|理财|预算|排班|工作计划)"#
+    private static let discussion = #"^(?:不|别|先不|暂不|暂时不|无需|了解|知道|看|问|分享|把|分析|讨论|解释|评估|评价|点评|改|优化|调整|比较|学习|说明|怎么|如何|怎样)|(?:是什么|什么意思|怎么样|有什么区别|需要注意什么|要注意什么|有什么建议)|(?:计划|方案)的?(?:分析|评价|建议|解释|模板|指南|原理)"#
+    private static let session = #"^(?:我)?(?:想|要|打算)?\s*(?:今天|今日|今晚|明天|后天)\s*(?:我)?(?:想|要|打算)?\s*(?:在家|在健身房|做)?\s*练\s*(?:上半身|下半身|上肢|下肢|全身|胸|背|肩|腿|臀|核心)(?:[\d\s分钟。]*|怎么安排)$"#
+    private static let englishLead = #"^(?:please\s+)?(?:(?:can|could|would|will)\s+you\s+)?(?:please\s+)?(?:help\s+me\s+)?"#
+    private static let englishDesire = #"^(?:i (?:want|need|would like|am looking for)|i'd like)\s+"#
+    private static let englishAction = #"^(?:make|create|build|design|draft|generate|write|prepare|put together|come up with|plan|arrange|schedule)\b\s*"#
+    private static let englishTrainingPlan = #"\b(?:workout|training|gym|lifting|weightlifting|strength|exercise|fitness|running|cardio|conditioning)\s+(?:(?:training|workout)\s+)?(?:plan|program(?:me)?|routine|schedule|split)\b"#
+    private static let englishTraining = #"\b(?:workouts?|training|exercises?|fitness|lifting|running|cardio)\b"#
+    private static let englishDiscussion = #"^(?:no|not|without|how|what|why|whether|know|learn|understand|review|critique|evaluate|revise|change|adjust|improve|explain)\b|^(?:me\s+)?(?:an?|the)\s+(?:review|critique|analysis|summary|explanation|evaluation|guide|comparison)\b"#
+
+    static func matches(_ message: String) -> Bool {
+        message.precomposedStringWithCompatibilityMapping.lowercased()
+            .replacingOccurrences(of: "[’‘]", with: "'", options: .regularExpression)
+            .split(whereSeparator: { "，,。.!！？?；;\n".contains($0) }).contains { part in
+                let clause = part.trimmingCharacters(in: .whitespaces)
+                return asksInChinese(clause) || asksInEnglish(clause)
+            }
+    }
+
+    private static func asksInChinese(_ clause: String) -> Bool {
+        let request = drop(clause, lead)
+        if has(request, session) { return true }
+        let wants = has(request, desire)
+        let statement = wants ? drop(drop(request, desire), lead) : request
+        let verb = first(statement, action)
+        let moved = has(statement, reordered)
+        guard verb != nil || wants || moved || request != clause && has(request, requestedNoun) else { return false }
+        // 「把下周的训练排一下」：要排的内容在「把」和动词之间。
+        let subject = moved ? statement.replacingOccurrences(of: reordered, with: "$1", options: .regularExpression)
+            : String(statement.dropFirst(verb?.count ?? 0))
+        if has(subject, otherPlan) || has(subject, discussion) { return false }
+        if has(subject, genericPlan) { return true }
+        guard has(subject, training) else { return false }
+        return moved || has(subject, plan)
+            || ["编排", "规划", "安排", "排"].contains(verb?.trimmingCharacters(in: .whitespaces) ?? "")
+    }
+
+    private static func asksInEnglish(_ clause: String) -> Bool {
+        let request = drop(clause, englishLead)
+        let wants = has(request, englishDesire)
+        let statement = wants ? drop(drop(drop(request, englishDesire), "^(?:you\\s+)?to\\s+"), englishLead) : request
+        let verb = first(statement, englishAction)
+        guard verb != nil || wants else { return false }
+        let subject = String(statement.dropFirst(verb?.count ?? 0))
+        if has(subject, englishDiscussion) { return false }
+        return has(subject, englishTrainingPlan)
+            || ["plan", "arrange", "schedule"].contains(verb?.trimmingCharacters(in: .whitespaces) ?? "") && has(subject, englishTraining)
+    }
+
+    private static func has(_ text: String, _ pattern: String) -> Bool { text.range(of: pattern, options: .regularExpression) != nil }
+
+    private static func first(_ text: String, _ pattern: String) -> String? {
+        text.range(of: pattern, options: .regularExpression).map { String(text[$0]) }
+    }
+
+    private static func drop(_ text: String, _ pattern: String) -> String {
+        guard let match = text.range(of: pattern, options: .regularExpression) else { return text }
+        return text.replacingCharacters(in: match, with: "")
+    }
+}

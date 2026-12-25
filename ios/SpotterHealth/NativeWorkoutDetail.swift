@@ -335,13 +335,13 @@ private struct NativeWorkoutLogEditor: View {
     var body: some View {
         Form {
             Section("打卡") {
-                TextField("训练名称", text: Binding(get: { session.plan.title }, set: { session.raw["plan"]["title"] = .string(String($0.prefix(100))) }))
+                TextField("训练名称", text: Binding(get: { session.plan.title }, set: { session.raw["plan"]["title"] = .string($0.limited(toUTF16: 100)) }))
                 DatePicker("打卡日期", selection: Binding(get: { min(nativePlanDate(session.raw["date"].string) ?? today, today) },
                     set: { session.raw["date"] = .string(NativeWorkoutSession.day($0)) }), in: ...today, displayedComponents: .date)
                 if hasCardio { cardioFields }
                 else { numberField("时长（分钟）", binding: number(session.raw["minutes"], range: 0...720, integer: true) { session.raw["minutes"] = $0 }, integer: true) }
                 TextField("训练心得", text: Binding(get: { session.raw["note"].string },
-                    set: { session.raw["note"] = .string(String($0.prefix(1500))) }), axis: .vertical)
+                    set: { session.raw["note"] = .string($0.limited(toUTF16: 1500)) }), axis: .vertical)
                     .lineLimit(2...6)
             }
             ForEach(Array(session.plan.exercises.enumerated()), id: \.offset) { index, move in
@@ -410,7 +410,7 @@ private struct NativeWorkoutLogEditor: View {
             TextField("动作名称", text: Binding(get: { move["name"].string }, set: { value in
                 var moves = session.plan.exercises
                 guard moves.indices.contains(index) else { return }
-                moves[index]["name"] = .string(String(value.prefix(100)))
+                moves[index]["name"] = .string(value.limited(toUTF16: 100))
                 session.raw["plan"]["exercises"] = .array(moves)
             }))
             let rows = session.rows[index]

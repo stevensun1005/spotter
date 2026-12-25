@@ -477,7 +477,10 @@ struct NativeCatalogueBrowser: View {
     private func entryRow(
         _ entry: NativeCatalogEntry, index: NativeCatalogIndex, viewport: NativeCataloguePreviewViewport, vertical: Bool, source: String
     ) -> some View {
-        let chinese = index.family(for: entry)?.title ?? entry.name
+        let key = index.nameKey(entry.name)
+        let isPinned = browsing.snapshot?.pinnedNames.contains(key) == true
+        // 自己挑出来的变式写它自己的名字，否则宽握卧推也会显示成「杠铃卧推」。
+        let chinese = isPinned || filters.scope != .all ? entry.name : index.family(for: entry)?.title ?? entry.name
         let title = if entry.en.isEmpty || entry.en == chinese || language == "zh" {
             chinese
         } else if language == "en" {
@@ -485,8 +488,6 @@ struct NativeCatalogueBrowser: View {
         } else {
             chinese + " · " + entry.en
         }
-        let key = index.nameKey(entry.name)
-        let isPinned = browsing.snapshot?.pinnedNames.contains(key) == true
         let row = Button {
             let zoomSource = searchFocused ? nil : source
             searchFocused = false
@@ -1928,7 +1929,7 @@ private struct NativeExerciseLogDetail: View {
             Text(label).font(.caption).foregroundStyle(SpotterPalette.muted).fixedSize()
             Text(NativeExerciseHistory.amount(row, unit: record.unit)).font(.subheadline)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            if let estimate = record.estimatedMaxKg(row, formula: oneRepMax) {
+            if !usesAssistance, let estimate = record.estimatedMaxKg(row, formula: oneRepMax) {
                 Text("1RM \(loadLabel(estimate))")
                     .font(.caption).foregroundStyle(SpotterPalette.muted)
                     .accessibilityLabel("1RM 估算 \(loadLabel(estimate))")
@@ -1937,11 +1938,19 @@ private struct NativeExerciseLogDetail: View {
         .accessibilityElement(children: .combine)
     }
 
+    /// 助力器械上填的是减轻的重量，不能当负重估 1RM，也不是越大越好。
+    private var usesAssistance: Bool {
+        guard let entry else { return false }
+        return entry.en.range(of: #"(?i)\bassisted\b.*\b(?:pull[- ]?up|chin[- ]?up|dip)\b"#, options: .regularExpression) != nil
+            || entry.name.range(of: "(?:辅助|助力).*(?:引体|臂屈伸)", options: .regularExpression) != nil
+    }
+
     private var statistics: some View {
         let days = Dictionary(grouping: records, by: \.day)
         let availableLoads = loads
         let reference = referenceLoad
-        return ForEach(Metric.allCases, id: \.self) { metric in
+        let metrics = Metric.allCases.filter { !usesAssistance || ($0 != .estimatedMax && $0 != .weight) }
+        return ForEach(metrics, id: \.self) { metric in
             let points = points(for: metric, days: days, reference: reference)
             if !points.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
