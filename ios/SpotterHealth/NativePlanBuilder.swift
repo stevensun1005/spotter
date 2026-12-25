@@ -234,7 +234,7 @@ struct NativePlanEditorPanel: View {
                     .font(.caption).foregroundStyle(SpotterPalette.muted)
             }
             if let error {
-                Text(error).spotterText(13).foregroundStyle(.red)
+                Text(error).spotterText(13).foregroundStyle(SpotterPalette.danger)
                     .accessibilityIdentifier("plan-editor-error")
             }
         }
@@ -425,7 +425,7 @@ struct NativePlanEditorPanel: View {
                     .disabled(index >= moves.count - 1)
                     .accessibilityLabel("下移 \(name)")
                 Button(role: .destructive) { removeMove(index) } label: {
-                    Image(systemName: "trash").font(.caption.weight(.bold)).foregroundStyle(.red)
+                    Image(systemName: "trash").font(.caption.weight(.bold)).foregroundStyle(SpotterPalette.danger)
                 }
                 .accessibilityLabel("删除 \(name.isEmpty ? "动作" : name)")
             }
@@ -822,7 +822,7 @@ private struct NativePlanExercisePicker: View {
                         Text(added.isEmpty ? "点动作旁的 + 加入\(kindName)" : "已添加 \(added.count) 个动作")
                             .font(.subheadline.weight(.semibold))
                         if let notice {
-                            Text(notice).font(.caption).foregroundStyle(.red)
+                            Text(notice).font(.caption).foregroundStyle(SpotterPalette.danger)
                         } else if !added.isEmpty {
                             Text(added.suffix(3).joined(separator: "、")).font(.caption)
                                 .foregroundStyle(SpotterPalette.muted).lineLimit(1)

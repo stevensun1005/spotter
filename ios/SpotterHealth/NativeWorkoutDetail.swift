@@ -351,7 +351,7 @@ private struct NativeWorkoutLogEditor: View {
                     }
                 }
             }
-            if let problem { Section { Text(problem).font(.footnote).foregroundStyle(.red) } }
+            if let problem { Section { Text(problem).font(.footnote).foregroundStyle(SpotterPalette.danger) } }
         }
         .disabled(busy)
         .scrollContentBackground(.hidden)
@@ -423,7 +423,7 @@ private struct NativeWorkoutLogEditor: View {
                     Button(role: .destructive) {
                         withAnimation(motion) { removeSet(move: index, row: position) }
                     } label: { Image(systemName: "trash").frame(width: 44, height: 44).contentShape(Rectangle()) }
-                        .buttonStyle(.spotterPress).foregroundStyle(.red).accessibilityLabel("移除第 \(position + 1) 组")
+                        .buttonStyle(.spotterPress).foregroundStyle(SpotterPalette.danger).accessibilityLabel("移除第 \(position + 1) 组")
                 }
                 let isSplit = row["right"] != .null
                 let mass = move["unit"].string

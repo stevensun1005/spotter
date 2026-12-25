@@ -407,7 +407,7 @@ struct NativeSettings: View {
 
             SecondaryGroup {
                 Button(role: .destructive) { showDelete = true } label: {
-                    Label("删除账号", systemImage: "trash").font(.subheadline.weight(.semibold)).foregroundStyle(.red)
+                    Label("删除账号", systemImage: "trash").font(.subheadline.weight(.semibold)).foregroundStyle(SpotterPalette.danger)
                         .padding(.horizontal, 13).frame(maxWidth: .infinity, minHeight: 55, alignment: .leading)
                 }.buttonStyle(.spotterPress).disabled(working || account.isBusy)
             }

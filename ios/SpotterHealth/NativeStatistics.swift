@@ -905,7 +905,7 @@ private struct SecondaryDateRangeSheet: View {
 
                     if !valid {
                         Label("日期范围最长 10 年", systemImage: "exclamationmark.circle")
-                            .font(.footnote).foregroundStyle(.red)
+                            .font(.footnote).foregroundStyle(SpotterPalette.danger)
                     }
                 }.secondaryPage()
             }

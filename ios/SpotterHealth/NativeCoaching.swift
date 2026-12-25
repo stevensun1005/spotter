@@ -117,7 +117,7 @@ struct NativeCoachingView: View {
         List {
             if let failure {
                 Section {
-                    Text(failure).foregroundStyle(.red)
+                    Text(failure).foregroundStyle(SpotterPalette.danger)
                     Button("重新读取") { Task { await reload() } }
                 }
             }
@@ -147,7 +147,7 @@ struct NativeCoachingView: View {
                             }
                         }
                     }
-                    if let failure { Text(failure).foregroundStyle(.red) }
+                    if let failure { Text(failure).foregroundStyle(SpotterPalette.danger) }
                     Button("确认加入训练日程") {
                         Task {
                             await mutate({

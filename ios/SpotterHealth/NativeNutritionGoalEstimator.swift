@@ -735,7 +735,7 @@ struct NativeNutritionGoalEstimator: View {
     private func saveBar(_ estimate: NativeNutritionGoalEstimate, input: NativeNutritionGoalInput) -> some View {
         VStack(spacing: 6) {
             if let saveError {
-                Text(saveError).font(.footnote).foregroundStyle(.red).multilineTextAlignment(.center)
+                Text(saveError).font(.footnote).foregroundStyle(SpotterPalette.danger).multilineTextAlignment(.center)
             }
             Button {
                 let values = ["calories": estimate.calories, "protein": estimate.protein, "carbs": estimate.carbs,
@@ -1061,7 +1061,7 @@ private struct NativeManualNutritionGoalForm: View {
                     .listRowBackground(SpotterPalette.card)
                 }
             }
-            if let error { Text(error).font(.footnote).foregroundStyle(.red) }
+            if let error { Text(error).font(.footnote).foregroundStyle(SpotterPalette.danger) }
             Button(saving ? "保存中…" : "保存") {
                 let values = NutritionMetric.allCases.compactMap { metric -> (String, Double)? in
                     guard let value = fields[metric].flatMap(nutritionValue), (0...20000).contains(value) else { return nil }

@@ -1057,8 +1057,8 @@ private struct NativeCatalogueCustomEditor: View {
                     SpotterMenuPicker("动作类型", selection: $type,
                                       options: [("", "未指定")] + index.types.map { ($0, index.label($0)) })
                 }
-                if duplicate { Text("已存在同名动作。").foregroundStyle(.red) }
-                if let error { Text(error).foregroundStyle(.red) }
+                if duplicate { Text("已存在同名动作。").foregroundStyle(SpotterPalette.danger) }
+                if let error { Text(error).foregroundStyle(SpotterPalette.danger) }
                 Button {
                     Task { await save() }
                 } label: {
@@ -1264,7 +1264,7 @@ private struct NativeCatalogueExercisePage: View {
                 VStack(alignment: .leading, spacing: 8) { guideActions }
             }
         }
-        if let pinError { Text(pinError).font(.footnote).foregroundStyle(.red) }
+        if let pinError { Text(pinError).font(.footnote).foregroundStyle(SpotterPalette.danger) }
         if let index, let entry, !entry.muscles.isEmpty {
             let sorted = entry.muscles.keys.sorted {
                 let left = entry.muscles[$0, default: 0], right = entry.muscles[$1, default: 0]

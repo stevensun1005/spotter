@@ -1953,13 +1953,13 @@ private struct SecondaryFriendRemarkEditor: View {
                         Text("备注仅你可见。清空后显示对方昵称。")
                         Spacer(minLength: 4)
                         Text("\(length)/\(NativeSocialRemarks.maximumLength)").monospacedDigit()
-                            .foregroundStyle(validLength ? SpotterPalette.muted : .red)
+                            .foregroundStyle(validLength ? SpotterPalette.muted : SpotterPalette.danger)
                     }.font(.footnote).foregroundStyle(SpotterPalette.muted)
                     if !singleLine { SecondaryNotice(message: "备注请写在一行内。", warning: true) }
                     if let problem { SecondaryNotice(message: problem, warning: true) }
                     if !previous.isEmpty {
                         Button("移除备注", role: .destructive) { Task { await save("") } }
-                            .buttonStyle(.spotterTextPress).foregroundStyle(.red).disabled(busy)
+                            .buttonStyle(.spotterTextPress).foregroundStyle(SpotterPalette.danger).disabled(busy)
                     }
                 }.padding(14).secondaryCard().padding(14)
             }

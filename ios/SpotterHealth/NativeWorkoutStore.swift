@@ -41,7 +41,7 @@ struct NativeWorkoutSyncLabel: View {
     var body: some View {
         Label(status.title, systemImage: status.icon)
             .font(.caption.weight(.semibold))
-            .foregroundStyle(status.needsAttention ? Color.red : SpotterPalette.muted)
+            .foregroundStyle(status.needsAttention ? SpotterPalette.danger : SpotterPalette.muted)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(status.title)
             .accessibilityIdentifier("workout-sync-status")

@@ -468,7 +468,7 @@ struct NativeAgentAccessView: View {
                 .accessibilityLabel("刷新连接列表")
                 .disabled(loading || revoking != nil)
             }
-            if let errorMessage { Text(errorMessage).font(.footnote).foregroundStyle(.red) }
+            if let errorMessage { Text(errorMessage).font(.footnote).foregroundStyle(SpotterPalette.danger) }
             if loading {
                 ProgressView("读取中…").font(.footnote)
             } else if connections.isEmpty && errorMessage == nil {
@@ -606,7 +606,7 @@ private struct NativeAgentCreateView: View {
         let layout = stacked ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
         return VStack(alignment: .leading, spacing: 8) {
             if let errorMessage {
-                Text(errorMessage).font(.footnote).foregroundStyle(.red)
+                Text(errorMessage).font(.footnote).foregroundStyle(SpotterPalette.danger)
                     .fixedSize(horizontal: false, vertical: true)
             }
             layout {

@@ -2595,7 +2595,7 @@ struct NativeCoachView: View {
                         TextField("碳水 g", value: $receipt.draft.carbs, format: .number).keyboardType(.decimalPad)
                         TextField("脂肪 g", value: $receipt.draft.fat, format: .number).keyboardType(.decimalPad)
                     }
-                    if let error { Text(error).foregroundStyle(.red) }
+                    if let error { Text(error).foregroundStyle(SpotterPalette.danger) }
                 }
                 .navigationTitle(title)
                 .navigationBarTitleDisplayMode(.inline)
@@ -2977,7 +2977,7 @@ private struct NativePlanQuestions: View {
                 }
             }
             if frequency * weeks > 12 {
-                Text("每份草稿最多 12 堂，请减少周数或每周次数。").font(.caption).foregroundStyle(.red).transition(.opacity)
+                Text("每份草稿最多 12 堂，请减少周数或每周次数。").font(.caption).foregroundStyle(SpotterPalette.danger).transition(.opacity)
             }
         }.padding(12).guidePanel()
             .animation(stepMotion, value: frequency * weeks > 12)

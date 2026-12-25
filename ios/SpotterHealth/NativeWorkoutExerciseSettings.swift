@@ -128,11 +128,11 @@ struct NativeWorkoutExerciseMenu: View {
         } label: {
             HStack(spacing: 8) {
                 Image(systemName: action.symbol)
-                    .foregroundStyle(action == .delete ? Color.red : accent.tint)
+                    .foregroundStyle(action == .delete ? SpotterPalette.danger : accent.tint)
                     .frame(width: 21)
                     .accessibilityHidden(true)
                 Text(action.title)
-                    .foregroundStyle(action == .delete ? Color.red : SpotterPalette.ink)
+                    .foregroundStyle(action == .delete ? SpotterPalette.danger : SpotterPalette.ink)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .font(.subheadline.weight(.medium))

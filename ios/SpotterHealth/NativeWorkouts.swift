@@ -532,7 +532,7 @@ struct NativeWorkoutView: View {
                 Text("搭子最近打卡 · \(shortDay(lastDay))").font(.caption).foregroundStyle(SpotterPalette.muted)
             }
             if isToday, receivedCheer {
-                Label("搭子今天给你加油了", systemImage: "flame").font(.subheadline).foregroundStyle(.brown)
+                Label("搭子今天给你加油了", systemImage: "flame").font(.subheadline).foregroundStyle(SpotterPalette.caution)
             }
             HStack(spacing: 8) {
                 Button { openFriends?() } label: {
@@ -1294,7 +1294,7 @@ struct NativeRejectedCheckins: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("\(shortDay(entry.day)) · \(entry.displayTitle)").font(.footnote.weight(.semibold))
                     if let reason = store.checkinRejection(id: entry.id) {
-                        Text(reason).font(.footnote).foregroundStyle(.red)
+                        Text(reason).font(.footnote).foregroundStyle(SpotterPalette.danger)
                     }
                     HStack(spacing: 8) {
                         Button("重试上传") { Task { await store.retryRejectedCheckin(id: entry.id) } }
@@ -1416,7 +1416,7 @@ private struct NativeTemplateActionSheet: View {
                     }
                     if let problem {
                         Label(problem, systemImage: "exclamationmark.circle")
-                            .font(.footnote).foregroundStyle(.red)
+                            .font(.footnote).foregroundStyle(SpotterPalette.danger)
                     }
                     if !isRename {
                         Button(role: .destructive) { Task { await submit() } } label: {
@@ -1791,7 +1791,7 @@ struct NativeCataloguePlanPicker: View {
                     Text("保存这次的动作改动后，这一节会成为独立计划。")
                         .font(.footnote).foregroundStyle(SpotterPalette.muted)
                 }
-                if let warning { Text(warning).font(.footnote).foregroundStyle(.red) }
+                if let warning { Text(warning).font(.footnote).foregroundStyle(SpotterPalette.danger) }
                 Button {
                     let plan = plans.first { $0.id == selected }
                     guard selected.isEmpty || plan != nil else {

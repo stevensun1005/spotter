@@ -109,6 +109,9 @@ enum SpotterPalette {
     static let deep = color(0x18251d)
     static let ink = adaptive(0x1b2820, 0xe7eee9)
     static let muted = adaptive(0x59675e, 0xa6b4a9)
+    /// 出错和删除的文字。系统红在浅色底上的小字对比度只有 3.2，看不清。
+    static let danger = adaptive(0xb3261e, 0xff9b93)
+    static let caution = adaptive(0x8a4b00, 0xffb866)
     static let line = adaptive(0xe0e7dd, 0x39463d)
     static let wash = adaptive(0xeaf3df, 0x26332a)
     static let lilac = adaptive(0xeeeafb, 0x373049)
@@ -696,6 +699,7 @@ private struct NativeSignIn: View {
             .id(colorScheme)
             .frame(height: providerHeight)
             .frame(maxWidth: .infinity)
+            .opacity(account.providerStatus.apple.enabled ? 1 : 0.4)
             if !account.providerStatus.apple.enabled { providerUnavailable("Apple") }
             googleSignIn
             if !account.providerStatus.google.enabled { providerUnavailable("Google") }
@@ -727,7 +731,7 @@ private struct NativeSignIn: View {
             if let error = account.errorMessage {
                 Label(error, systemImage: "exclamationmark.circle")
                     .font(.footnote)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(SpotterPalette.danger)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityIdentifier("spotter-login-error")
             }
@@ -771,7 +775,8 @@ private struct NativeSignIn: View {
     }
 
     private func providerUnavailable(_ provider: String) -> some View {
-        Text("\(provider) 登录暂不可用")
+        // 没连上服务器时还不知道能不能用，不能说成不可用。
+        Text(account.needsReconnect ? "连上网络后可以用 \(provider) 登录" : "\(provider) 登录暂不可用")
             .font(.caption)
             .foregroundStyle(SpotterPalette.muted)
     }
@@ -857,6 +862,7 @@ private struct NativeAppleSignInButton: UIViewRepresentable {
     func updateUIView(_ button: ASAuthorizationAppleIDButton, context: Context) {
         context.coordinator.action = action
         button.isEnabled = enabled
+        if enabled { button.accessibilityTraits.remove(.notEnabled) } else { button.accessibilityTraits.insert(.notEnabled) }
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(action: action) }

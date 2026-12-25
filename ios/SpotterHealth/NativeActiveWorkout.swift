@@ -390,7 +390,7 @@ struct NativeActiveWorkoutView: View {
                             VStack(spacing: 12) { tile("dumbbell", size: 44); Text("添加动作，开始记录训练").spotterText(15, .semibold); Button("添加动作") { panel = .add }.buttonStyle(SpotterNativeButtonStyle(primary: true)) }
                                 .frame(maxWidth: .infinity).padding(30).spotterCard()
                         }
-                        if let error = store.errorMessage { Text(error).spotterText(13).foregroundStyle(.red) }
+                        if let error = store.errorMessage { Text(error).spotterText(13).foregroundStyle(SpotterPalette.danger) }
                     }.padding(14)
                 }
                 .task(id: entry.key) {
@@ -606,7 +606,7 @@ struct NativeActiveWorkoutView: View {
         return Button { panel = .sync } label: {
             Image(systemName: status.icon)
                 .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(store.syncProblem != nil || status == .localSaveFailed ? .red : SpotterPalette.muted)
+                .foregroundStyle(store.syncProblem != nil || status == .localSaveFailed ? SpotterPalette.danger : SpotterPalette.muted)
                 .frame(minWidth: 30, minHeight: 26)
                 // 图标旁只有文字，向外扩大点按区，不改变顶栏高度。
                 .padding(9)
@@ -1550,7 +1550,7 @@ private struct NativeWorkoutFinishPanel: View {
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(alignment: .leading, spacing: 8) {
-                if let error = store.errorMessage { Text(error).spotterText(13).foregroundStyle(.red) }
+                if let error = store.errorMessage { Text(error).spotterText(13).foregroundStyle(SpotterPalette.danger) }
                 HStack {
                     Button("返回训练") { dismiss() }.buttonStyle(SpotterNativeButtonStyle(primary: false))
                     Spacer()

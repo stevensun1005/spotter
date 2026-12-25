@@ -405,7 +405,7 @@ private struct NativeQuickMealStatus: View {
                 .buttonStyle(.spotterPress).disabled(pending)
             }
             Text(nutritionRecordDateLabel(receipt.day)).font(.caption).foregroundStyle(SpotterPalette.muted)
-            if let error { Text(error).font(.caption).foregroundStyle(.red) }
+            if let error { Text(error).font(.caption).foregroundStyle(SpotterPalette.danger) }
         }.padding(.horizontal, 9).padding(.bottom, 9).background(SpotterPalette.wash, in: RoundedRectangle(cornerRadius: 9))
     }
 
@@ -1039,7 +1039,7 @@ struct NativeNutritionDetail: View {
                     .buttonStyle(.spotterPress)
                     .transition(.opacity)
                 }
-                if let mutationError { Text(mutationError).font(.footnote).foregroundStyle(.red).transition(.opacity) }
+                if let mutationError { Text(mutationError).font(.footnote).foregroundStyle(SpotterPalette.danger).transition(.opacity) }
                 if hasRecords {
                     records.transition(.opacity)
                 } else if loadError == nil {
@@ -1674,7 +1674,7 @@ enum NativeWidgetMealAction {
                     Text("向左滑动一份常用餐可打开删除操作。")
                 }
             }
-            if let error { Section { Text(error).font(.footnote).foregroundStyle(.red) } }
+            if let error { Section { Text(error).font(.footnote).foregroundStyle(SpotterPalette.danger) } }
         }
         .task {
             do {
@@ -1798,7 +1798,7 @@ enum NativeWidgetMealAction {
                         dismiss()
                     } catch { self.error = "暂时无法保存这份组合。" }
                 }.disabled(loading || selected.isEmpty || !(1...100).contains(title.utf16.count))
-                if let error { Text(error).font(.footnote).foregroundStyle(.red) }
+                if let error { Text(error).font(.footnote).foregroundStyle(SpotterPalette.danger) }
             }
         }
         .buttonStyle(.spotterPress)
@@ -1875,7 +1875,7 @@ enum NativeWidgetMealAction {
                 Button(busy ? "正在记录…" : (submitted ? "重试记餐" : "记入饮食")) {
                     if let servings { Task { await log(servings) } }
                 }.disabled(!allowed || busy)
-                if let error { Text(error).font(.footnote).foregroundStyle(.red) }
+                if let error { Text(error).font(.footnote).foregroundStyle(SpotterPalette.danger) }
             }
         }
         .buttonStyle(.spotterPress)
@@ -1985,7 +1985,7 @@ private struct NativeNutritionCopy: View {
                     Label(receiptText(receipt), systemImage: "checkmark.circle.fill")
                         .font(.footnote).foregroundStyle(accent.tint)
                 }
-                if let copyError { Text(copyError).font(.footnote).foregroundStyle(.red) }
+                if let copyError { Text(copyError).font(.footnote).foregroundStyle(SpotterPalette.danger) }
             }
         }
         .presentationDetents([.large])
@@ -2000,7 +2000,7 @@ private struct NativeNutritionCopy: View {
             if from == destination {
                 Text("请选择另一天的餐食。")
             } else if let loadError {
-                Text(loadError).font(.footnote).foregroundStyle(.red)
+                Text(loadError).font(.footnote).foregroundStyle(SpotterPalette.danger)
                 Button("重试读取") { Task { await load(from) } }
             } else if loadedDay != from {
                 ProgressView("正在读取餐食")
@@ -2203,7 +2203,7 @@ private struct NativeNutritionEditor: View {
                             .accessibilityLabel("单位")
                         field(imperialWeight ? "体重（lb）" : "体重（kg）", value: $quantity)
                     }
-                    if let error { Text(error).font(.footnote).foregroundStyle(.red).transition(.opacity) }
+                    if let error { Text(error).font(.footnote).foregroundStyle(SpotterPalette.danger).transition(.opacity) }
                     Button {
                         if shortcut == .water { waterQuantityFocused = false }
                         Task { await save() }
@@ -2562,7 +2562,7 @@ private struct NativeNutritionExerciseEnergy: View {
     var body: some View {
         NativeNutritionSheet(title: "计入运动消耗", busy: busy) {
             energyContent
-            if let error { Text(error).font(.footnote).foregroundStyle(.red).transition(.opacity) }
+            if let error { Text(error).font(.footnote).foregroundStyle(SpotterPalette.danger).transition(.opacity) }
             Button(busy ? "保存中…" : "保存") { Task { await save() } }
                 .foregroundStyle(SpotterPalette.accent)
                 .disabled(busy || logs.isEmpty)
@@ -2647,7 +2647,7 @@ private struct NativeNutritionProtein: View {
                 }
             }
             if let error {
-                Text(error).font(.footnote).foregroundStyle(.red)
+                Text(error).font(.footnote).foregroundStyle(SpotterPalette.danger)
                 if products.isEmpty { Button("重试") { Task { await load() } }.foregroundStyle(SpotterPalette.accent) }
             }
             if alreadyLogged {
@@ -2965,7 +2965,7 @@ private struct NativeNutritionVoice: View {
                 else { Task { await voice.start() } }
             } label: {
                 Label(voice.recording ? "结束录音" : "开始录音", systemImage: voice.recording ? "stop.circle.fill" : "mic")
-                    .foregroundStyle(voice.recording ? .red : SpotterPalette.accent)
+                    .foregroundStyle(voice.recording ? SpotterPalette.danger : SpotterPalette.accent)
                     .contentTransition(.opacity)
             }
             .disabled(voice.starting)

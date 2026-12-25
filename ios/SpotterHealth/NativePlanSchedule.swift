@@ -170,7 +170,7 @@ struct NativePlanMoveSheet: View {
                     }
                     if let problem {
                         Label(problem, systemImage: "exclamationmark.circle")
-                            .font(.footnote).foregroundStyle(.red)
+                            .font(.footnote).foregroundStyle(SpotterPalette.danger)
                     }
                     if let review, canMove {
                         Button(operation == .commit ? "正在移动…" : "确认移动 \(review.preview.changes.count) 节") {
@@ -210,10 +210,10 @@ struct NativePlanMoveSheet: View {
             }
             if isRestDay {
                 Text("这天设为不安排训练。请选择另一日。")
-                    .font(.footnote).foregroundStyle(.red)
+                    .font(.footnote).foregroundStyle(SpotterPalette.danger)
             } else if extendsCycle && targetDay <= plan.day {
                 Text("顺延日期要晚于原定日期。")
-                    .font(.footnote).foregroundStyle(.red)
+                    .font(.footnote).foregroundStyle(SpotterPalette.danger)
             }
             if plan.day < spotterDay() {
                 Button("找下一个可训练日") {
@@ -355,7 +355,7 @@ struct NativePlanDeleteSheet: View {
                     Text("确定删除「\(entry.displayTitle)」？已打卡的历史仍可查看。")
                     if let problem {
                         Label(problem, systemImage: "exclamationmark.circle")
-                            .font(.footnote).foregroundStyle(.red)
+                            .font(.footnote).foregroundStyle(SpotterPalette.danger)
                     }
                     Button(role: .destructive) { Task { await delete() } } label: {
                         Label(busy ? "正在删除…" : "确认删除", systemImage: "trash")

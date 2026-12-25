@@ -369,9 +369,9 @@ struct NativeHeartView: View {
                 Chart(data.samples, id: \.at) { point in
                     let time = Date(timeIntervalSince1970: Double(point.at) / 1_000)
                     if data.samples.count == 1 {
-                        PointMark(x: .value("时间", time), y: .value("心率", point.bpm)).foregroundStyle(.red)
+                        PointMark(x: .value("时间", time), y: .value("心率", point.bpm)).foregroundStyle(SpotterPalette.danger)
                     } else {
-                        LineMark(x: .value("时间", time), y: .value("心率", point.bpm)).foregroundStyle(.red)
+                        LineMark(x: .value("时间", time), y: .value("心率", point.bpm)).foregroundStyle(SpotterPalette.danger)
                     }
                 }
                 .frame(height: 120)

@@ -152,7 +152,7 @@ struct NativeOfficialTemplatePreview: View {
                     if let workout = week[day] { trainingDay(workout) }
                     else { restDay(day) }
                 }
-                if let error { Text(error).font(.footnote).foregroundStyle(.red) }
+                if let error { Text(error).font(.footnote).foregroundStyle(SpotterPalette.danger) }
             }
             .padding(14)
         }

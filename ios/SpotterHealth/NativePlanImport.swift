@@ -25,7 +25,7 @@ struct NativePlanImportView: View {
                 Text("粘贴已有内容").font(.largeTitle.weight(.heavy)).accessibilityAddTraits(.isHeader)
                 sourceCard
                 if !previews.isEmpty { previewCard.transition(.opacity) }
-                if let error { Label(error, systemImage: "exclamationmark.circle").font(.subheadline).foregroundStyle(.red) }
+                if let error { Label(error, systemImage: "exclamationmark.circle").font(.subheadline).foregroundStyle(SpotterPalette.danger) }
                 if let receipt { Label(receipt, systemImage: "checkmark.circle").font(.subheadline.weight(.semibold)).foregroundStyle(SpotterPalette.accent) }
             }.padding(14)
                 .animation(motion, value: previews.isEmpty)

@@ -28,7 +28,7 @@ struct NativeProgramsView: View {
             LazyVStack(alignment: .leading, spacing: 14) {
                 Text("训练周期").font(.largeTitle.weight(.heavy)).accessibilityAddTraits(.isHeader)
                 actions
-                if let issue { Text(issue).font(.footnote).foregroundStyle(.red) }
+                if let issue { Text(issue).font(.footnote).foregroundStyle(SpotterPalette.danger) }
                 if let message { Label(message, systemImage: "checkmark.circle").font(.footnote).foregroundStyle(accent.tint) }
                 if busy { ProgressView("正在读取训练周期…").frame(maxWidth: .infinity) }
                 if hasLoaded, records.isEmpty {
@@ -324,7 +324,7 @@ private struct NativeTrainingProgramEditor: View {
                 summary
                 weekPicker
                 weekContent
-                if let issue { Text(issue).font(.footnote).foregroundStyle(.red) }
+                if let issue { Text(issue).font(.footnote).foregroundStyle(SpotterPalette.danger) }
                 if let message { Label(message, systemImage: "checkmark.circle").font(.footnote).foregroundStyle(accent.tint) }
             }.padding(14)
         }
@@ -697,7 +697,7 @@ private struct NativeProgramMetadataEditor: View {
     var body: some View {
         Form {
             NativeProgramMetadataFields(draft: $draft)
-            if let issue { Text(issue).font(.footnote).foregroundStyle(.red) }
+            if let issue { Text(issue).font(.footnote).foregroundStyle(SpotterPalette.danger) }
         }
         .navigationTitle("周期信息与阶段").navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -768,7 +768,7 @@ private struct NativeCreateProgram: View {
             NativeProgramMetadataFields(draft: $draft, creating: true)
             weeklyDays
             progressionFields
-            if let issue { Text(issue).font(.footnote).foregroundStyle(.red) }
+            if let issue { Text(issue).font(.footnote).foregroundStyle(SpotterPalette.danger) }
             Button(busy ? "正在保存…" : "创建周期草稿") { Task { await submit() } }
                 .buttonStyle(SpotterNativeButtonStyle(primary: true)).disabled(days.isEmpty || busy)
         }
@@ -827,7 +827,7 @@ private struct NativeCreateProgram: View {
                         }), options: [("", "自定义训练")] + templates.map { ($0.id, $0.title) })
                     }
                     if day.plan["exercises"].array.isEmpty, day.plan["video"].string.isEmpty {
-                        Text("还没填写训练内容").font(.footnote).foregroundStyle(.red)
+                        Text("还没填写训练内容").font(.footnote).foregroundStyle(SpotterPalette.danger)
                     } else if !day.plan["title"].string.isEmpty {
                         Text(day.plan["title"].string).font(.footnote).foregroundStyle(SpotterPalette.muted)
                     }
@@ -919,7 +919,7 @@ private struct NativeProgramCopyWeek: View {
                     }))
                 }
             } header: { Text("目标周次") } footer: { Text("复制会替换所选周的草稿内容，目标日期按周次计算。") }
-            if let issue { Text(issue).font(.footnote).foregroundStyle(.red) }
+            if let issue { Text(issue).font(.footnote).foregroundStyle(SpotterPalette.danger) }
             Button("确认复制") {
                 do {
                     var next = draft
@@ -967,7 +967,7 @@ private struct NativeProgramAdjust: View {
                 LabeledContent(mode == .delta ? "重量变化（原单位）" : "保留比例 %") { TextField("0", text: $weight).programNumberInput() }
                 LabeledContent("次数变化") { TextField("0", text: $reps).programNumberInput() }
             } header: { Text("训练调整") } footer: { Text("未知重量保持为 0。计时动作的次数保持原样。改动重量时会清除原百分比负荷。") }
-            if let issue { Text(issue).font(.footnote).foregroundStyle(.red) }
+            if let issue { Text(issue).font(.footnote).foregroundStyle(SpotterPalette.danger) }
             Button("应用到草稿", action: apply).buttonStyle(SpotterNativeButtonStyle(primary: true))
         }
         .navigationTitle("批量调整周期草稿").navigationBarTitleDisplayMode(.inline)
@@ -1013,7 +1013,7 @@ private struct NativeProgramRulesEditor: View {
                     .onChange(of: draft.equipment) { draft.equipment = String($0.prefix(1000)) }
                 TextField("需要避开的动作，每行一个", text: $avoid, axis: .vertical).lineLimit(3...8)
             } footer: { Text("偏好仅你可见，授权的 AI Agent 可以读取。") }
-            if let issue { Text(issue).font(.footnote).foregroundStyle(.red) }
+            if let issue { Text(issue).font(.footnote).foregroundStyle(SpotterPalette.danger) }
         }
         .disabled(busy).interactiveDismissDisabled(busy)
         .navigationTitle("我的编排偏好").navigationBarTitleDisplayMode(.inline)
@@ -1079,7 +1079,7 @@ private struct NativeProgramPreviewScreen: View {
                     }
                 }
             }
-            if let issue { Text(issue).font(.footnote).foregroundStyle(.red) }
+            if let issue { Text(issue).font(.footnote).foregroundStyle(SpotterPalette.danger) }
             Section {
                 Button("重新核对排期") { Task { await act { preview = try await refresh() } } }.disabled(busy)
                 Button(preview.writable == 0 ? "无需写入" : "确认写入 \(preview.writable) 节") {
@@ -1129,7 +1129,7 @@ private struct NativeProgramImport: View {
                     }.buttonStyle(SpotterNativeButtonStyle(primary: true))
                 }
             }
-            if let issue { Text(issue).font(.footnote).foregroundStyle(.red) }
+            if let issue { Text(issue).font(.footnote).foregroundStyle(SpotterPalette.danger) }
         }
         .disabled(busy).interactiveDismissDisabled(busy)
         .navigationTitle("导入周期草稿").navigationBarTitleDisplayMode(.inline)

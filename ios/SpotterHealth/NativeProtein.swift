@@ -148,7 +148,7 @@ struct NativeProteinView: View {
                             .font(.subheadline).foregroundStyle(.secondary)
                         if case .object = product["powder"] {
                             Text(Self.servingText(product)).font(.caption).foregroundStyle(.secondary)
-                        } else { Text("待补充包装营养").font(.caption).foregroundStyle(.orange) }
+                        } else { Text("待补充包装营养").font(.caption).foregroundStyle(SpotterPalette.caution) }
                         if product["powderEstimated"].bool || product["scoopEstimated"].bool { Text("份量或营养含估算").font(.caption).foregroundStyle(.secondary) }
                         HStack {
                             recipeAction("编辑配方", icon: "pencil") { editor = NativeProteinRecipeEditor(product: product, makeDefault: isDefault) }
@@ -268,7 +268,7 @@ struct NativeProteinEditor: View {
                 if reading { ProgressView("正在识别标签…").font(.footnote) }
                 else if let labelNotice {
                     Text(labelNotice.text).font(.footnote)
-                        .foregroundStyle(labelNotice.failed ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+                        .foregroundStyle(labelNotice.failed ? AnyShapeStyle(SpotterPalette.danger) : AnyShapeStyle(.secondary))
                 }
                 Text("识别在设备上进行。照片不会上传；识别结果只是草稿，请核对计量口径和数值后再加入仓库。")
                     .font(.footnote).foregroundStyle(.secondary)
@@ -296,7 +296,7 @@ struct NativeProteinEditor: View {
             }
             Section {
                 Toggle("训练打卡默认选这款", isOn: $value.makeDefault)
-                if let message { Text(message).font(.footnote).foregroundStyle(.red).transition(.opacity) }
+                if let message { Text(message).font(.footnote).foregroundStyle(SpotterPalette.danger).transition(.opacity) }
                 Button { Task { await commit() } } label: {
                     ZStack {
                         if busy { ProgressView().transition(.opacity) }

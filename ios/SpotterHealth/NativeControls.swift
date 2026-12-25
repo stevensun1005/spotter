@@ -30,7 +30,7 @@ struct SpotterControlButtonStyle: ButtonStyle {
         let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
         let label = configuration.label
             .font(.subheadline.weight(.semibold))
-            .foregroundStyle(configuration.role == .destructive ? Color.red : (primary ? SpotterPalette.deep : SpotterPalette.ink))
+            .foregroundStyle(configuration.role == .destructive ? SpotterPalette.danger : (primary ? SpotterPalette.deep : SpotterPalette.ink))
             .padding(.horizontal, 11)
             .frame(minWidth: 44, minHeight: 44)
             .contentShape(shape)

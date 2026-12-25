@@ -63,7 +63,7 @@ struct NativeProgramPlanEditor: View {
             }
             exerciseSection(warmup: true)
             exerciseSection(warmup: false)
-            if let issue { Text(issue).font(.footnote).foregroundStyle(.red) }
+            if let issue { Text(issue).font(.footnote).foregroundStyle(SpotterPalette.danger) }
         }
         .scrollContentBackground(.hidden).background(SpotterPalette.background).foregroundStyle(SpotterPalette.ink)
         .scrollDismissesKeyboard(.interactively)

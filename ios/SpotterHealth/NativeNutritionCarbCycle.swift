@@ -137,7 +137,7 @@ struct NativeNutritionCarbCycleSettings: View {
                      : "按周重复。预览为所选日期所在的一周，不含单独计入的运动消耗。")
             }
             Section {
-                if let error { Text(error).font(.footnote).foregroundStyle(.red) }
+                if let error { Text(error).font(.footnote).foregroundStyle(SpotterPalette.danger) }
                 Button(busy ? "保存中…" : "保存碳循环") {
                     if let draft { Task { await save(draft) } }
                 }

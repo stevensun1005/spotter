@@ -311,7 +311,7 @@ struct NativeAccountAvatarEditor: View {
             }
             if let note {
                 Label(note, systemImage: hasError ? "exclamationmark.circle" : "checkmark.circle")
-                    .font(.footnote).foregroundStyle(hasError ? .red : SpotterPalette.muted)
+                    .font(.footnote).foregroundStyle(hasError ? SpotterPalette.danger : SpotterPalette.muted)
                     .accessibilityIdentifier("spotter-profile-avatar-status")
             }
         }

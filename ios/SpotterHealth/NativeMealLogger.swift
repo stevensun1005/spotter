@@ -1151,7 +1151,7 @@ struct NativeMealLogger: View {
         let count = nutritionInput(selectedQuantity)
         return VStack(spacing: 6) {
             if let error {
-                Text(error).font(.footnote).foregroundStyle(.red).frame(maxWidth: .infinity, alignment: .leading)
+                Text(error).font(.footnote).foregroundStyle(SpotterPalette.danger).frame(maxWidth: .infinity, alignment: .leading)
                     .transition(.opacity)
             }
             HStack(spacing: 10) {
@@ -1752,7 +1752,7 @@ private struct NativeFoodPortionSheet: View {
                     if let grams {
                         facts("本次 · \(nutritionNumber(grams)) g", food.facts.scaled(grams)).transition(.opacity)
                     } else {
-                        Text("请输入 0.1–3000 克之间的份量。").font(.footnote).foregroundStyle(.red)
+                        Text("请输入 0.1–3000 克之间的份量。").font(.footnote).foregroundStyle(SpotterPalette.danger)
                     }
                 }
                 .padding(18)
@@ -1956,7 +1956,7 @@ private struct NativeMealBasketSheet: View {
     private func small(_ label: String, _ icon: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: icon).font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(icon == "trash" ? Color.red : SpotterPalette.ink)
+                .foregroundStyle(icon == "trash" ? SpotterPalette.danger : SpotterPalette.ink)
                 .frame(width: 30, height: 30)
                 .background(SpotterPalette.wash, in: Circle())
                 .frame(width: 40, height: 44).contentShape(Rectangle())
@@ -2151,7 +2151,7 @@ private struct NativeCustomFoodEditor: View {
                         Text("填写后保存时会同时加入这一餐。")
                     }
                 }
-                if let error { Section { Text(error).font(.footnote).foregroundStyle(.red) } }
+                if let error { Section { Text(error).font(.footnote).foregroundStyle(SpotterPalette.danger) } }
                 Section {
                     if name.isEmpty { Text("还缺食物名称。").font(.footnote).foregroundStyle(SpotterPalette.muted) }
                     Button { Task { await save() } } label: {
@@ -2213,7 +2213,7 @@ private struct NativeCustomFoodEditor: View {
                         .font(.footnote).foregroundStyle(SpotterPalette.muted)
                         .accessibilityIdentifier("nutrition-barcode-totals")
                 } else if quantityOutOfRange {
-                    Text("本次食用总重量不能超过 3000 g。").font(.footnote).foregroundStyle(.red)
+                    Text("本次食用总重量不能超过 3000 g。").font(.footnote).foregroundStyle(SpotterPalette.danger)
                 }
             }
             DisclosureGroup(draft.barcodePortion.map { "每\($0.name) \(nutritionNumber($0.grams)) g" } ?? "设置每个或每份的重量",
