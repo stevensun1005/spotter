@@ -87,6 +87,8 @@ struct NativeActiveWorkoutView: View {
     @State private var hasIndexedExerciseHistory = false
     @State private var lookedUpOlderHistory = false
     @State private var dismissAfterPanel = false
+    /// 打开「完成训练」前计时在走。没保存就返回训练时接着计时，否则组间休息会停在原处。
+    @State private var resumeAfterPanel = false
     @State private var changedIdleTimer = false
     @State private var lastRestRemaining: Int?
     @State private var undoneSet: NativeWorkoutSession.SetPosition?
@@ -286,7 +288,12 @@ struct NativeActiveWorkoutView: View {
     }
 
     private func finishPanelDismissal() {
-        guard dismissAfterPanel else { return }
+        let resumes = resumeAfterPanel
+        resumeAfterPanel = false
+        guard dismissAfterPanel else {
+            if resumes, store.active?.session?.isRunning == false { store.toggleClock() }
+            return
+        }
         dismissAfterPanel = false
         dismiss()
     }
@@ -1071,7 +1078,14 @@ struct NativeActiveWorkoutView: View {
         }
         .buttonStyle(SpotterChoiceStyle(selected: false, horizontalPadding: 1))
     }
-    private func activate(_ target: NativeSetTarget, value: Double) { edit = target; editText = value.formatted(.number.grouping(.never).precision(.fractionLength(0...2))); pristine = true; openedMove = target.move }
+    private func activate(_ target: NativeSetTarget, value: Double) {
+        edit = target
+        // 还没填的 RPE 显示为空，输入后才写进记录。小数点固定用「.」，与键盘一致。
+        editText = target.key == "rpe" && value == 0 ? ""
+            : value.formatted(.number.grouping(.never).precision(.fractionLength(0...2)).locale(Locale(identifier: "en_US_POSIX")))
+        pristine = true
+        openedMove = target.move
+    }
     private func nextSet(_ session: NativeWorkoutSession) -> NativeSetTarget? {
         let reopened = undoneSet.flatMap { position in
             session.plan.exercises.indices.contains(position.move) && session.line(at: position)?["done"].bool == false
@@ -1092,14 +1106,17 @@ struct NativeActiveWorkoutView: View {
     }
 
     private func saveCheckin(_ entry: NativeWorkoutEntry) {
+        let wasRunning = store.active?.session?.isRunning == true
         store.pauseClock()
         guard store.active?.key == entry.key, let session = store.active?.session, !session.isRunning else { return }
         if !session.hasCheckinContent() {
             prompt(.empty, for: entry)
             return
         }
-        if (store.tracksWorkoutProtein && !store.proteinProducts.isEmpty) || store.active?.data["proteinShake"].bool == true { panel = .finish }
-        else {
+        if (store.tracksWorkoutProtein && !store.proteinProducts.isEmpty) || store.active?.data["proteinShake"].bool == true {
+            resumeAfterPanel = wasRunning
+            panel = .finish
+        } else {
             Task {
                 if let record = await store.finish() { completed(record); dismiss() }
             }
@@ -1110,7 +1127,7 @@ struct NativeActiveWorkoutView: View {
         VStack(spacing: 6) {
             HStack {
                 Text("第 \(target.row + 1) 组 · \(target.key == "weight" ? "重量" : target.key == "reps" ? "次数" : target.key == "rpe" ? "RPE" : "秒数")").font(.system(size: 12)).foregroundStyle(SpotterPalette.muted)
-                Text(editText.isEmpty ? "0" : editText).font(.system(size: 17, weight: .bold)).monospacedDigit()
+                Text(editText.isEmpty ? (target.key == "rpe" ? "未填" : "0") : editText).font(.system(size: 17, weight: .bold)).monospacedDigit()
                 Spacer()
                 Button("完成") { edit = nil }.font(.system(size: 14, weight: .bold)).padding(7)
             }
@@ -1130,13 +1147,10 @@ struct NativeActiveWorkoutView: View {
         Button(action: action) { Text(label).font(.system(size: 11, weight: .semibold)).frame(maxWidth: .infinity, minHeight: 44).background(SpotterPalette.background, in: RoundedRectangle(cornerRadius: 9)) }.buttonStyle(.spotterPress)
     }
     private func press(_ digit: String, target: NativeSetTarget) {
-        var text = pristine ? "" : editText
-        if digit == "⌫" { text = String((pristine ? editText : text).dropLast()) }
-        else if digit == "." { if text.contains(".") || ["reps", "seconds"].contains(target.key) { return }; text = text.isEmpty ? "0." : text + "." }
-        else { text += digit }
-        guard text.count <= 8 else { return }
+        guard let text = NativeSetNumberText.pressing(digit, text: editText, pristine: pristine, field: target.key) else { return }
         editText = text; pristine = false
-        guard let value = Double(text), value <= (target.key == "weight" ? 2000 : target.key == "reps" ? 999 : target.key == "rpe" ? 10 : 18000) else { return }
+        if target.key == "rpe" && text.isEmpty { store.clearEffort(move: target.move, row: target.row); return }
+        guard let value = text.isEmpty ? 0 : NativeSetNumberText.number(in: text) else { return }
         if target.right { store.setRightNumber(move: target.move, row: target.row, key: target.key, value: value) }
         else { store.setNumber(move: target.move, row: target.row, key: target.key, value: value) }
     }
@@ -1149,11 +1163,10 @@ struct NativeActiveWorkoutView: View {
     private func rightAction(_ index: Int, target: NativeSetTarget) {
         if index == 0 { store.mutate { $0.addSet(move: target.move) } }
         else if index == 3 {
-            let value = store.active?.session?.rows[target.move][target.row]["rpe"].number ?? 8
-            activate(NativeSetTarget(move: target.move, row: target.row, key: "rpe"), value: value == 0 ? 8 : value)
-        } else if let value = Double(editText) {
-            let maximum = target.key == "weight" ? 2000.0 : target.key == "reps" ? 999.0 : target.key == "rpe" ? 10.0 : 18000.0
-            guard value.isFinite, value >= 0, value <= maximum,
+            let value = store.active?.session?.line(at: .init(move: target.move, row: target.row))?["rpe"].number ?? 0
+            activate(NativeSetTarget(move: target.move, row: target.row, key: "rpe"), value: value)
+        } else if let value = editText.isEmpty && target.key != "rpe" ? 0 : NativeSetNumberText.number(in: editText) {
+            guard value.isFinite, value >= 0, value <= NativeSetNumberText.maximum(for: target.key),
                   target.key != "rpe" || (value >= 1 && (value * 2).rounded() == value * 2) else { return }
             store.mutate { session in
                 let indices = index == 1 ? Array(0..<target.row) : Array((target.row + 1)..<session.rows[target.move].count)
@@ -1187,8 +1200,9 @@ private struct NativeWorkoutNotePanel: View {
 private struct NativeWorkoutSettingsPanel: View {
     @ObservedObject var store: NativeWorkoutStore
     @Environment(\.dismiss) private var dismiss
-    @State private var rest = 30.0
+    @State private var rest = 0.0
     @State private var minutes = 0.0
+    @State private var savedRest: Double?
     var body: some View {
         Form {
             Section {
@@ -1202,11 +1216,25 @@ private struct NativeWorkoutSettingsPanel: View {
                 Label("训练心得", systemImage: "square.and.pencil")
             }
             Button("保存设置") {
-                store.mutate { $0.raw["defaultRestOverride"] = .number(max(0, min(600, rest.rounded()))); $0.raw["minutes"] = .number(max(0, min(720, minutes.rounded()))) }
+                let seconds = max(0, min(600, rest.rounded()))
+                store.mutate {
+                    // 没改休息时长就不写本次设置，继续跟随计划或「训练偏好」。
+                    if seconds != savedRest { $0.raw["defaultRestOverride"] = .number(seconds) }
+                    $0.raw["minutes"] = .number(max(0, min(720, minutes.rounded())))
+                }
                 dismiss()
             }
         }.scrollContentBackground(.hidden).background(SpotterPalette.background).navigationTitle("训练设置").navigationBarTitleDisplayMode(.inline)
-            .onAppear { let raw = store.active?.data ?? .null; rest = raw["defaultRestOverride"] != .null ? raw["defaultRestOverride"].number : raw["plan"]["defaultRestSeconds"] != .null ? raw["plan"]["defaultRestSeconds"].number : 30; minutes = raw["minutes"].number }
+            .onAppear {
+                // 从「训练心得」返回时也会触发，已填的内容保留。
+                guard savedRest == nil else { return }
+                let raw = store.active?.data ?? .null
+                let current = raw["defaultRestOverride"] != .null ? raw["defaultRestOverride"].number
+                    : raw["plan"]["defaultRestSeconds"] != .null ? raw["plan"]["defaultRestSeconds"].number
+                    : Double(NativePreferenceKey.restSeconds)
+                rest = current; savedRest = current
+                minutes = raw["minutes"].number
+            }
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } } }
     }
 }
@@ -1449,6 +1477,16 @@ private struct NativeWorkoutCardioFields: View {
             Text(activity.title).font(.headline)
             Text("结束时自动使用本次计时。也可以手动填写实际时长。").font(.footnote).foregroundStyle(SpotterPalette.muted)
             cardioDuration
+            if activity == .incline {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("坡度").font(.caption).foregroundStyle(SpotterPalette.muted)
+                    NativeCardioInclineField(incline: store.active?.data["cardio"]["incline"] ?? .null) { incline in
+                        store.mutate { $0.raw["cardio"]["incline"] = incline }
+                    }
+                    .padding(.horizontal, 10).padding(.vertical, 3)
+                    .background(SpotterPalette.background, in: RoundedRectangle(cornerRadius: 9))
+                }
+            }
             if activity.tracksDistance {
                 HStack {
                     cardioNumber("距离 km", key: "distanceKm", maximum: 500)
@@ -1458,25 +1496,45 @@ private struct NativeWorkoutCardioFields: View {
         }.padding(14).spotterCard()
     }
 
+    private var durationSeconds: Int? {
+        guard case .number(let seconds) = store.active?.data["cardio"]["durationSeconds"] else { return nil }
+        return Int(seconds)
+    }
+
     private var cardioDuration: some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text("实际时长（秒）").font(.caption).foregroundStyle(SpotterPalette.muted)
-            TextField("使用本次计时", value: Binding(
-                get: {
-                    guard let cardio = store.active?.data["cardio"], case .number(let seconds) = cardio["durationSeconds"] else { return nil }
-                    return Int(seconds)
-                },
-                set: { (value: Int?) in
-                    store.mutate { session in
-                        var cardio = session.raw["cardio"].object
-                        if let value, value > 0 { cardio["durationSeconds"] = .number(Double(min(43_200, value))) }
-                        else { cardio.removeValue(forKey: "durationSeconds") }
-                        session.raw["cardio"] = .object(cardio)
-                    }
-                }), format: .number.grouping(.never))
-                .keyboardType(.numberPad).padding(10).background(SpotterPalette.background, in: RoundedRectangle(cornerRadius: 9))
+            Text("实际时长").font(.caption).foregroundStyle(SpotterPalette.muted)
+            HStack(spacing: 8) {
+                durationField("分钟", value: durationSeconds.map { $0 / 60 }) {
+                    setDuration(minutes: $0 ?? 0, seconds: (durationSeconds ?? 0) % 60)
+                }
+                durationField("秒", value: durationSeconds.map { $0 % 60 }) {
+                    setDuration(minutes: (durationSeconds ?? 0) / 60, seconds: $0 ?? 0)
+                }
+            }
         }
     }
+
+    private func durationField(_ unit: String, value: Int?, change: @escaping (Int?) -> Void) -> some View {
+        HStack(spacing: 6) {
+            TextField("计时", value: Binding<Int?>(get: { value }, set: change), format: .number.grouping(.never))
+                .keyboardType(.numberPad)
+                .accessibilityLabel("实际时长 \(unit)")
+            Text(unit).font(.caption).foregroundStyle(SpotterPalette.muted).accessibilityHidden(true)
+        }
+        .padding(10).background(SpotterPalette.background, in: RoundedRectangle(cornerRadius: 9))
+    }
+
+    /// 两格合成总秒数。都清空时去掉手填时长，结束时改用本次计时。
+    private func setDuration(minutes: Int, seconds: Int) {
+        let total = min(43_200, min(720, max(0, minutes)) * 60 + min(59, max(0, seconds)))
+        store.mutate { session in
+            var cardio = session.raw["cardio"].object
+            cardio["durationSeconds"] = total > 0 ? .number(Double(total)) : nil
+            session.raw["cardio"] = .object(cardio)
+        }
+    }
+
     private func cardioNumber(_ label: String, key: String, maximum: Double) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(label).font(.system(size: 12)).foregroundStyle(SpotterPalette.muted)
@@ -1492,5 +1550,41 @@ private struct NativeWorkoutCardioFields: View {
             }), format: .number.precision(.fractionLength(0...2)))
                 .keyboardType(.decimalPad).padding(10).background(SpotterPalette.background, in: RoundedRectangle(cornerRadius: 9))
         }
+    }
+}
+
+/// 爬坡走的坡度读数：百分比或跑步机档位，范围与服务端一致。
+struct NativeCardioInclineField: View {
+    let incline: NativeJSON
+    let change: (NativeJSON) -> Void
+
+    private var kind: String { incline["kind"].string == "level" ? "level" : "percent" }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Picker("坡度读数", selection: Binding(get: { kind }, set: { newKind in
+                guard newKind != kind else { return }
+                change(.object(["kind": .string(newKind)]))
+            })) {
+                Text("坡度 %").tag("percent")
+                Text("跑步机档位").tag("level")
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+            TextField("可不填", value: Binding<Double?>(get: {
+                guard case .number(let value) = incline["value"] else { return nil }
+                return value
+            }, set: { value in
+                var fields: [String: NativeJSON] = ["kind": .string(kind)]
+                if let value, value.isFinite {
+                    fields["value"] = .number(kind == "percent" ? min(100, max(-100, value)) : min(1_000, max(0, value)))
+                }
+                change(.object(fields))
+            }), format: .number.grouping(.never).precision(.fractionLength(0...2)))
+                .multilineTextAlignment(.trailing)
+                .keyboardType(.decimalPad)
+                .accessibilityLabel(kind == "percent" ? "坡度百分比" : "跑步机坡度档位")
+        }
+        .frame(minHeight: 40)
     }
 }

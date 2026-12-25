@@ -41,6 +41,28 @@ struct NativeWorkoutSmoke {
         expect(session.volumeKg == 240, "Per-side loads match Cloudflare capacity")
         session.setLine(move: 0, row: 0, key: "right", value: .object(["weight": .number(14), "reps": .number(8)]))
         expect(session.volumeKg == 232, "Explicit right side is not doubled again")
+        var marked = session
+        marked.setLine(move: 0, row: 1, key: "kind", value: .string("drop"))
+        marked.setLine(move: 0, row: 1, key: "rpe", value: .number(9))
+        marked.addSet(move: 0)
+        expect(marked.rows[0][2]["kind"] == .null && marked.rows[0][2]["rpe"] == .null &&
+               marked.rows[0][2]["weight"] == marked.rows[0][1]["weight"] && marked.rows[0][2]["reps"] == marked.rows[0][1]["reps"],
+               "A new set keeps the load but not the previous set's marks or effort")
+        func typed(_ keys: [String], from text: String, field: String) -> String? {
+            keys.reduce((text: text, pristine: true)) { state, key in
+                NativeSetNumberText.pressing(key, text: state.text, pristine: state.pristine, field: field).map { ($0, false) } ?? state
+            }.text
+        }
+        expect(typed(["⌫", "⌫"], from: "20", field: "weight") == "" && NativeSetNumberText.number(in: "") == nil,
+               "Clearing the keypad leaves no hidden digits")
+        expect(typed(["1", "0", "0", "0"], from: "10", field: "reps") == "100", "A digit past the limit is not shown as if it were saved")
+        expect(typed(["1", "2", ".", "5", "5", "5"], from: "0", field: "weight") == "12.55", "Weights keep two decimals")
+        expect(typed([".", "5"], from: "20", field: "weight") == ".5" && NativeSetNumberText.number(in: ".5") == 0.5 &&
+               NativeSetNumberText.number(in: "7.") == 7 && NativeSetNumberText.number(in: ".") == 0, "Partial decimals read as numbers")
+        expect(typed([".", "8"], from: "10", field: "reps") == "8" && typed(["0", "5"], from: "10", field: "reps") == "5",
+               "Counts take whole numbers without leading zeros")
+        expect(NativeSetNumberText.pressing("1", text: "10", pristine: false, field: "rpe") == nil &&
+               typed(["8", ".", "5"], from: "", field: "rpe") == "8.5", "Effort stays within ten")
         session.addSet(move: 0)
         expect(session.rows[0].count == 3 && session.plan.exercises[0]["sets"].number == 3, "Rows and prescription stay aligned")
         expect(!session.rows[0][2]["done"].bool, "New set is unfinished")

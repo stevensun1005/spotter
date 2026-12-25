@@ -881,6 +881,16 @@ final class NativeWorkoutStore: ObservableObject {
         mutate { $0.setLine(move: move, row: row, key: key, value: .number(bounded)) }
     }
 
+    /// 清掉误填的 RPE。这一组回到未填状态。
+    func clearEffort(move: Int, row: Int) {
+        mutate { session in
+            guard session.rows.indices.contains(move), session.rows[move].indices.contains(row) else { return }
+            var line = session.rows[move][row].object
+            guard line.removeValue(forKey: "rpe") != nil else { return }
+            var rows = session.rows; rows[move][row] = .object(line); session.raw["rows"] = .array(rows.map(NativeJSON.array))
+        }
+    }
+
     @discardableResult
     func toggleDone(move: Int, row: Int) -> Bool {
         guard let id = active?.id else { return false }

@@ -364,23 +364,34 @@ private struct NativeWorkoutLogEditor: View {
 
     private var cardioFields: some View {
         Group {
-            cardioNumber("实际时长（秒）", key: "durationSeconds", range: 1...43_200, integer: true)
+            let elapsed = Int(session.raw["cardio"]["durationSeconds"].number)
+            numberField("实际时长（分钟）", binding: Binding(get: { Double(elapsed / 60) }, set: {
+                setCardioDuration(minutes: $0, seconds: Double(elapsed % 60))
+            }), integer: true)
+            numberField("实际时长（秒）", binding: Binding(get: { Double(elapsed % 60) }, set: {
+                setCardioDuration(minutes: Double(elapsed / 60), seconds: $0)
+            }), integer: true)
             if session.cardioActivity?.tracksDistance != false {
                 cardioNumber("距离（km）", key: "distanceKm", range: 0...500)
                 cardioNumber("速度（km/h）", key: "speedKmh", range: 0...(session.cardioActivity?.maximumSpeedKmh ?? 50))
             }
-            if session.raw["cardio"]["incline"] != .null {
-                let kind = session.raw["cardio"]["incline"]["kind"].string
-                numberField(kind == "percent" ? "坡度（%）" : "跑步机档位", binding: number(session.raw["cardio"]["incline"]["value"],
-                    range: kind == "percent" ? -100...100 : 0...1_000) { session.raw["cardio"]["incline"]["value"] = $0 })
+            if session.cardioActivity == .incline || session.raw["cardio"]["incline"] != .null {
+                NativeCardioInclineField(incline: session.raw["cardio"]["incline"]) { session.raw["cardio"]["incline"] = $0 }
             }
         }
+    }
+
+    /// 分钟和秒两格合成总秒数，训练分钟随之更新，与服务端的取整一致。
+    private func setCardioDuration(minutes: Double, seconds: Double) {
+        guard minutes.isFinite, seconds.isFinite else { return }
+        let total = min(43_200, max(1, min(720, max(0, minutes.rounded())) * 60 + min(59, max(0, seconds.rounded()))))
+        session.raw["cardio"]["durationSeconds"] = .number(total)
+        session.raw["minutes"] = .number(max(1, (total / 60).rounded()))
     }
 
     private func cardioNumber(_ title: String, key: String, range: ClosedRange<Double>, integer: Bool = false) -> some View {
         numberField(title, binding: number(session.raw["cardio"][key], range: range, integer: integer) {
             session.raw["cardio"][key] = $0
-            if key == "durationSeconds" { session.raw["minutes"] = .number(max(1, ($0.number / 60).rounded())) }
         }, integer: integer)
     }
 

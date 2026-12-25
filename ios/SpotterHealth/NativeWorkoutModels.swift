@@ -306,6 +306,37 @@ enum NativePlanImport {
     }
 }
 
+/// 训练键盘上的文字。只接受能存下的内容，屏幕上显示的数字和记录保持一致，规则与网页相同。
+enum NativeSetNumberText {
+    static func maximum(for key: String) -> Double {
+        switch key {
+        case "weight": return 2_000
+        case "reps": return 999
+        case "rpe": return 10
+        default: return 18_000
+        }
+    }
+
+    static func allowsDecimal(_ key: String) -> Bool { key == "weight" || key == "rpe" }
+
+    /// 按下一个键后的新文字。这一键会超出范围或格式不对时返回 nil，原内容不变。
+    static func pressing(_ key: String, text: String, pristine: Bool, field: String) -> String? {
+        var next = key == "⌫" ? String(text.dropLast()) : (pristine ? "" : text) + key
+        while next.count > 1, next.first == "0", next.dropFirst().first?.isNumber == true { next.removeFirst() }
+        let parts = next.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count <= (allowsDecimal(field) ? 2 : 1), parts.allSatisfy({ $0.allSatisfy(\.isNumber) }),
+              (parts.first?.count ?? 0) <= 5, parts.count < 2 || parts[1].count <= 2,
+              (number(in: next) ?? 0) <= maximum(for: field) else { return nil }
+        return next
+    }
+
+    /// 清空时重量、次数和秒数记为 0，RPE 没有数值。
+    static func number(in text: String) -> Double? {
+        let digits = text.hasPrefix(".") ? "0" + text : text
+        return Double(digits.hasSuffix(".") ? String(digits.dropLast()) : digits)
+    }
+}
+
 struct NativeWorkoutSession: Equatable, Sendable {
     enum CardioActivity: String, CaseIterable, Identifiable, Sendable {
         case running
@@ -694,9 +725,12 @@ struct NativeWorkoutSession: Equatable, Sendable {
         var groups = rows
         guard groups.indices.contains(move), groups[move].count < 30 else { return }
         let previous = groups[move].last ?? .object(["weight": .number(0), "reps": .number(10), "seconds": .number(0)])
-        var next = previous
+        // 只沿用重量、次数、时间和左右侧。热身、递减标记和 RPE 属于上一组，与网页一致不带到新组。
+        var next = previous.object
+        next["kind"] = nil
+        next["rpe"] = nil
         next["done"] = .bool(false)
-        groups[move].append(next)
+        groups[move].append(.object(next))
         raw["rows"] = .array(groups.map(NativeJSON.array))
         var moves = plan.exercises
         moves[move]["sets"] = .number(Double(groups[move].count))

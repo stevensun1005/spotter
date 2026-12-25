@@ -282,7 +282,7 @@ struct NativeFocusedWorkoutSetView<ExerciseMenu: View, SetTimer: View>: View {
 
     private func effortButton(line: NativeJSON) -> some View {
         let value = line["rpe"].number
-        return Button { onEdit("rpe", false, value == 0 ? 8 : value) } label: {
+        return Button { onEdit("rpe", false, value) } label: {
             HStack(spacing: 6) {
                 Label("RPE", systemImage: "speedometer")
                     .font(.subheadline.weight(.semibold))
