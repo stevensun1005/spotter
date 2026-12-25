@@ -6,15 +6,18 @@ import {
   Bookmark, CalendarClock, Copy, Dumbbell, GraduationCap, House, LogIn, Play, Plus, Settings, Sparkles, Trash2, Utensils, Users,
 } from "lucide-react";
 import {
-  asDate, examples, offsetDate, planBlank, sessionTotals, startFreeSession, startSession,
+  examples, offsetDate, planBlank, sessionTotals, startFreeSession, startSession,
   type Entry, type Plan, type Session, type State,
 } from "./workout";
 import {
   cleanPlan, Dialog, draftsOrLogs, History, LogDetail, PlanFields, shortDate, Stats, VideoLink, weekdayIndex, weekdays,
   type Log,
 } from "./panels";
+import { asDate } from "@/shared/dates";
+import { Toast } from "@/shared/ui";
 import { useTrainingNavigation } from "@/features/training/navigation";
 import { TrainingNotice } from "@/features/training/training-notice";
+import { TrainingUnavailable } from "@/features/training/training-unavailable";
 import { Workout } from "@/features/training/workout";
 import { buildLoadHistory } from "@/features/training/load-progression";
 import { seedSessionLoads } from "@/features/training/workout-loads";
@@ -100,6 +103,7 @@ const pageTitles: Partial<Record<View, string>> = {
 };
 // The page keeps its copy of the records current with small updates and reads everything again after this long.
 const fullRefreshMs = 10 * 60_000;
+const completedPageSize = 30;
 const orphanDraftSync = "草稿已在其他设备删除，完成后另存为一次打卡";
 const signedOut = "登录已过期";
 const demoUser = { id: "demo", name: "我" };
@@ -147,8 +151,19 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
   viewer: State["me"] | null; initialDate: string; initialWorkoutId?: string; heartReturn?: { id: string; result: WhoopStatus }; profileRef?: string;
   authNotice?: OAuthNotice; requiresSignIn: boolean;
 }) {
+  // The first render uses the server's date. The browser's own date replaces it as soon as the page runs.
   const [today, setToday] = useState(initialDate);
   const [selected, setSelected] = useState(initialDate);
+  const knownToday = useRef(initialDate);
+  const updateToday = useCallback(() => {
+    const previous = knownToday.current;
+    const next = asDate();
+    if (next === previous) return;
+    knownToday.current = next;
+    setToday(next);
+    // The home page follows today unless another day was chosen.
+    setSelected((date) => date === previous ? next : date);
+  }, []);
   const [view, setView] = useState<View>(authNotice ? "settings" : heartReturn ? "stats" : "today");
   const [settingsPage, setSettingsPage] = useState<SettingsPage | undefined>(authNotice ? "account" : undefined);
   useEffect(() => {
@@ -181,14 +196,20 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
   const [targetPlan, setTargetPlan] = useState("");
   const [planTab, setPlanTab] = useState<"个人模板">();
   const [planStatus, setPlanStatus] = useState<"pending" | "completed">("pending");
+  const [completedShown, setCompletedShown] = useState(completedPageSize);
   const [confirmRemoveTemplate, setConfirmRemoveTemplate] = useState(false);
   const library = useLibrary(Boolean(viewer));
   const proteinFoods = useLibrary(Boolean(viewer && view === "settings" && settingsPage === "proteinWarehouse"), today);
   const reloadLibrary = library.load;
+  const libraryFailed = useRef(false);
+  useEffect(() => { libraryFailed.current = Boolean(library.error); }, [library.error]);
+  // An exercise note or the pinned list is saved whole, so it must not be built from a library that was never read.
+  const libraryReady = !viewer || library.loaded;
   const [diaryRevision, setDiaryRevision] = useState(0);
   const [returnToLog, setReturnToLog] = useState(heartReturn);
   const [state, setState] = useState<State>(() => viewer ? { me: viewer, entries: [], room: null } : demoState(initialDate));
   const [cloud, setCloud] = useState(viewer ? "正在连接" : "本机演示");
+  const [recordsLoaded, setRecordsLoaded] = useState(!viewer);
   const [overlay, setOverlay] = useState<Overlay | null>(null);
   const trainingNav = useTrainingNavigation(initialWorkoutId ?? null);
   const [draftsReady, setDraftsReady] = useState(false);
@@ -207,6 +228,7 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const queue = useRef(Promise.resolve());
   const refreshId = useRef(0);
+  const refreshing = useRef(false);
   const synced = useRef<{ tag: string; full: number }>(undefined);
   const [sessionRedirect, setSessionRedirect] = useState(false);
   const redirecting = useRef(false);
@@ -263,6 +285,7 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
   const refresh = useCallback(async () => {
     if (!viewer || redirecting.current) return;
     const generation = ++refreshId.current;
+    refreshing.current = true;
     const known = synced.current && Date.now() - synced.current.full < fullRefreshMs ? synced.current : undefined;
     try {
       const response = await fetch("/api/workout?changes=1", { cache: "no-store", signal: AbortSignal.timeout(10000),
@@ -288,9 +311,12 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
       }
       synced.current = tag ? { tag, full: Date.now() } : undefined;
       setState(next);
+      setRecordsLoaded(true);
       setCloud("云端已连接");
     } catch {
       if (generation === refreshId.current) setCloud("云端连接异常");
+    } finally {
+      if (generation === refreshId.current) refreshing.current = false;
     }
   }, [viewer, requiresSignIn, recoverSession]);
 
@@ -331,6 +357,8 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
         const response = await post({ action: "draft", id, data: snapshot, expectedOwner: viewer.id, base: draftBase.current.get(id) ?? "" });
         const { updated } = await response.json() as { updated: string };
         draftBase.current.set(id, updated);
+        // A refresh that started before this save would put the older copy back. Ask again instead.
+        if (refreshing.current) void refresh();
         if (pendingRef.current[id] === data) {
           const next = { ...pendingRef.current };
           delete next[id];
@@ -399,14 +427,18 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
       for (const [id, data] of Object.entries(pendingRef.current)) flushDraft(id, data);
     };
     retry();
+    updateToday();
+    if (!viewer && asDate() !== initialDate) setState(demoState(asDate()));
     void refresh();
     const timer = setInterval(() => {
-      if (document.visibilityState === "visible") { void refresh(); retry(); setToday(asDate()); }
+      if (document.visibilityState !== "visible") return;
+      void refresh(); retry(); updateToday();
+      if (libraryFailed.current) void reloadLibrary();
     }, 15000);
     let woke = 0;
     const wake = () => {
       woke = Date.now();
-      void refresh(); void reloadLibrary(); setDiaryRevision((value) => value + 1); retry(); setToday(asDate());
+      void refresh(); void reloadLibrary(); setDiaryRevision((value) => value + 1); retry(); updateToday();
     };
     // Returning to a tab fires both focus and visibilitychange.
     const returnToTab = () => { if (Date.now() - woke >= 1000) wake(); };
@@ -423,7 +455,7 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
       window.removeEventListener("pageshow", regainVisibility);
       document.removeEventListener("visibilitychange", regainVisibility);
     };
-  }, [draftKey, flushDraft, refresh, reloadLibrary, setPending, requiresSignIn]);
+  }, [viewer, initialDate, draftKey, flushDraft, refresh, reloadLibrary, setPending, requiresSignIn, updateToday]);
 
   useEffect(() => {
     if (!toast) return;
@@ -489,6 +521,7 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
   const myToday = logs.filter((log) => log.owner === me.id && log.data.date === today);
   const partnerToday = logs.filter((log) => log.owner === partner?.id && log.data.date === today);
   const buddyStatus = demo ? "signed-out" : cloud === "正在连接" ? "loading" : cloud === "云端已连接" ? "ready" : "offline";
+  const recordsMissing = !recordsLoaded && <TrainingUnavailable loading={buddyStatus === "loading"} retry={() => void refresh()} />;
   const current = todaysPlans[0];
   const canManageToday = current?.owner === me.id;
   const sentCheer = entries.some((entry) => entry.kind === "cheer" && entry.owner === me.id && entry.data.date === today);
@@ -833,15 +866,18 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
 
   const exerciseOwner = !exerciseSelection?.owner || exerciseSelection.owner === me.id ? me
     : exerciseSelection.owner === partnerWithDetails?.id ? partnerWithDetails : undefined;
-  const exerciseDialog = exercise && exerciseOwner && <ExerciseDetail key={exerciseOwner.id + ":" + (exercise.catalogueId ?? exercise.name)}
+  const exerciseDialog = exercise && exerciseOwner && <ExerciseDetail key={exerciseOwner.id + ":" + (exercise.catalogueId ?? exercise.name) + (libraryReady ? "" : ":unread")}
     choice={exercise} close={() => setExercise(undefined)} maxFormula={display.maxFormula} sex={exerciseOwner.anatomyVariant ?? null}
     canSeePersonalDemo={viewer?.id === exerciseOwner.id}
     select={(choice) => setExerciseSelection({ choice, owner: exerciseOwner.id })} profiles={profiles} names={exerciseNames} logs={logs} owner={exerciseOwner.id}
-    save={(item) => library.save({ kind: "exercise", item })} addToPlan={trainingNav.id ? undefined : planExercise} />;
+    save={async (item) => {
+      if (!libraryReady) { void library.load(); throw new Error("还没有读到这个动作已保存的资料，请稍后再试。"); }
+      await library.save({ kind: "exercise", item });
+    }} addToPlan={trainingNav.id ? undefined : planExercise} />;
 
   if (sessionRedirect) return <main className="content" role="status">正在验证登录状态…</main>;
 
-  const toastNotice = toast && <div className="toast" role="status"><Check size={17} />{toast}</div>;
+  const toastNotice = <Toast text={toast} />;
   if (trainingNav.id) {
     if (overlay?.kind === "session" && overlay.id === trainingNav.id && !completedWorkout) {
       return <AnatomySubject.Provider value={me.anatomyVariant}><Workout key={overlay.id} onExercise={setExercise} data={overlay.data} trackProtein={trackProtein}
@@ -852,7 +888,7 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
         sync={cloud === signedOut ? "登录已过期，训练先保存在这个浏览器里" : sync} />{exerciseDialog}{toastNotice}</AnatomySubject.Provider>;
     }
     return <TrainingNotice loading={!draftsReady || cloud === "正在连接" || Boolean(routeDraft)}
-      finished={Boolean(completedWorkout)} onBack={trainingNav.leave}
+      unavailable={!recordsLoaded} onRetry={() => void refresh()} finished={Boolean(completedWorkout)} onBack={trainingNav.leave}
       onDetails={() => {
         if (completedWorkout) open({ kind: "log", log: completedWorkout });
         trainingNav.leave();
@@ -919,19 +955,19 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
                 if (!viewer || !partner || !room?.connectionId) return;
                 const target = { partner: partner.id, connection: room.connectionId };
                 const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-                void act(async () => { await post({ action: "cheer", ...target, timeZone }); setToday(asDate()); await refresh(); setToast("已给搭子加油"); });
+                void act(async () => { await post({ action: "cheer", ...target, timeZone }); updateToday(); await refresh(); setToast("已给搭子加油"); });
               }} />
           </div>}
           <div className="main-column">
             <section className="card week-card" aria-label="本周训练日期">
-              <div className="section-head"><h2>训练日程</h2><div className="steppers"><button className="icon-button" onClick={() => setSelected(offsetDate(selected, -7))} aria-label="上一周"><ChevronLeft size={18} /></button><button className="icon-button" onClick={() => setSelected(offsetDate(selected, 7))} aria-label="下一周"><ChevronRight size={18} /></button></div></div>
+              <div className="section-head"><h2>训练日程</h2><div className="steppers">{selected !== today && <button className="text-button" type="button" onClick={() => setSelected(today)}>回今天</button>}<button className="icon-button" onClick={() => setSelected(offsetDate(selected, -7))} aria-label="上一周"><ChevronLeft size={18} /></button><button className="icon-button" onClick={() => setSelected(offsetDate(selected, 7))} aria-label="下一周"><ChevronRight size={18} /></button></div></div>
               <div className="week-days">
                 {weekDays.map((day, i) => {
                   const date = offsetDate(weekStart, i);
-                  return <button key={day} aria-pressed={selected === date} aria-label={date + (blocked(schedule, date) ? "，休息" : "")} onClick={() => setSelected(date)}><span>周{day}</span><strong>{Number(date.slice(8))}</strong><span className="week-dot">{blocked(schedule, date) ? <small>休</small> : (plans.some((item) => item.data.date === date) || logs.some((log) => log.data.date === date)) && <i />}</span></button>;
+                  return <button key={day} aria-pressed={selected === date} aria-current={date === today ? "date" : undefined} aria-label={date + (date === today ? "，今天" : "") + (blocked(schedule, date) ? "，休息" : "")} onClick={() => setSelected(date)}><span>周{day}</span><strong>{Number(date.slice(8))}</strong><span className="week-dot">{blocked(schedule, date) ? <small>休</small> : (plans.some((item) => item.data.date === date) || logs.some((log) => log.data.date === date)) && <i />}</span></button>;
                 })}
               </div>
-              {display.weeklyGoal > 0 && <div className="weekly-goal">
+              {display.weeklyGoal > 0 && recordsLoaded && <div className="weekly-goal">
                 <label htmlFor="weekly-workout-goal">本周打卡 {weeklyCheckins} / {display.weeklyGoal} 次</label>
                 <progress id="weekly-workout-goal" max={display.weeklyGoal} value={Math.min(weeklyCheckins, display.weeklyGoal)} />
               </div>}
@@ -963,7 +999,7 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
                   onExercise={(choice) => setExerciseSelection({ choice, owner: current.owner })} /></div>
               </details>}
               {current.data.video && <section className="card padded"><VideoLink url={current.data.video} /></section>}
-            </> : buddyStatus === "loading" || selectedPlanCompletions.length > 0 ? null : <section className="card empty-state"><span className="tile mint"><Dumbbell /></span><h3>{myToday.length && selected === today ? "今天已完成打卡" : "这天还没有安排"}</h3>{selected !== today && <button className="button outline small" onClick={() => go("plans")}>去安排训练</button>}</section>}
+            </> : recordsMissing ? recordsMissing : selectedPlanCompletions.length > 0 ? null : <section className="card empty-state"><span className="tile mint"><Dumbbell /></span><h3>{myToday.length && selected === today ? "今天已完成打卡" : "这天还没有安排"}</h3>{selected !== today && <button className="button outline small" onClick={() => go("plans")}>去安排训练</button>}</section>}
             {selectedPlanCompletions.length > 0 && <section className="card plan-list" aria-label="已完成训练">{selectedPlanCompletions.map(renderPlan)}</section>}
           </div>
 
@@ -990,10 +1026,12 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
           </div>
           <div className="segmented plans-status-tabs" role="group" aria-label="计划状态">
             <button type="button" aria-pressed={planStatus === "pending"} onClick={() => setPlanStatus("pending")}>待训练</button>
-            <button type="button" aria-pressed={planStatus === "completed"} onClick={() => setPlanStatus("completed")}>已完成</button>
+            <button type="button" aria-pressed={planStatus === "completed"} onClick={() => { setPlanStatus("completed"); setCompletedShown(completedPageSize); }}>已完成</button>
           </div>
-          {visiblePlans.length ? visiblePlans.filter(({ data }) => planStatus === "completed" || !isFollowAlong(data)).map(renderPlan) : <div className="empty-state"><span className="tile mint"><ClipboardList size={22} /></span>
+          {recordsMissing ? recordsMissing : visiblePlans.length ? (planStatus === "completed" ? visiblePlans.slice(0, completedShown) : visiblePlans.filter(({ data }) => !isFollowAlong(data))).map(renderPlan) : <div className="empty-state"><span className="tile mint"><ClipboardList size={22} /></span>
             <h3>{planStatus === "completed" ? "还没有已完成的计划" : plans.length ? "没有待训练的计划" : "还没有训练计划"}</h3></div>}
+          {planStatus === "completed" && !recordsMissing && visiblePlans.length > completedShown && <button className="button outline small" type="button"
+            onClick={() => setCompletedShown((shown) => shown + completedPageSize)}>显示更多（还有 {visiblePlans.length - completedShown} 个）</button>}
           {followAlongPlans.length > 0 && <section className="feature-stack" aria-label="跟练视频">
             <h3>跟练视频</h3>
             {followAlongPlans.map(renderPlan)}
@@ -1052,14 +1090,15 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
             <button type="button" aria-pressed={statsTab === "overview"} onClick={() => setStatsTab("overview")}>训练统计</button>
             <button type="button" aria-pressed={statsTab === "history"} onClick={() => setStatsTab("history")}>打卡历史</button>
           </div>
-          {calendarOpen ? <History today={today} self={me.id} partner={partnerWithDetails ? partnerName : undefined} logs={logs}
+          {!libraryReady && library.error && <button className="button outline small" type="button" onClick={() => void library.load()}>{library.error}</button>}
+          {recordsMissing ? recordsMissing : calendarOpen ? <History today={today} self={me.id} partner={partnerWithDetails ? partnerName : undefined} logs={logs}
             orderByDay={new Map(library.rows.flatMap((item) => item.kind === "history-order" ? [[item.id, item.entries] as const] : []))}
             saveOrder={viewer ? (date, entries) => library.save({ kind: "history-order", id: date, entries }) : undefined}
             show={(log) => open({ kind: "log", log })} /> :
             <Stats today={today} self={me.id} partner={partnerWithDetails && partnerName ? { ...partnerWithDetails, name: partnerName } : null} logs={logs} maxFormula={display.maxFormula}
               onExercise={(choice, owner) => setExerciseSelection({ choice, owner })}
               pinned={library.rows.find((item) => item.kind === "stats-pins")?.ids}
-              savePins={viewer ? (ids) => library.save({ kind: "stats-pins", ids }) : undefined} />}
+              savePins={viewer && libraryReady ? (ids) => library.save({ kind: "stats-pins", ids }) : undefined} />}
         </div>}
         {view === "friends" && <FriendsView key={(viewer?.id ?? "guest") + ":" + (friendFocus?.id ?? "friends")} enabled={Boolean(viewer)} owner={viewer?.id}
           today={today} initialFriendId={friendFocus?.id} initialDate={friendFocus?.date} remarks={contactRemarks} onChanged={() => void refresh()}

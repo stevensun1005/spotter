@@ -9,7 +9,7 @@
   border: 1px solid var(--stroke);
   border-radius: 13px;
   padding: 9px 11px;
-  background: #f8faf6;
+  background: var(--soft, #f8faf6);
 }
 .protein-product-icon {
   display: grid;
@@ -27,7 +27,7 @@
 .protein-product-choices { display: grid; gap: 6px; min-width: 0; padding: 0; border: 0; margin: 8px 0 0; }
 .protein-product-choices legend { margin-bottom: 6px; color: var(--muted); font-size: .83rem; }
 .protein-product-option { cursor: pointer; }
-.protein-product-option:has(input:checked) { background: #edf6e6; border-color: #a9bf9b; }
+.protein-product-option:has(input:checked) { background: var(--soft-on, #edf6e6); border-color: #a9bf9b; }
 .protein-product-option:focus-within { box-shadow: inset 0 0 0 1px #668457; }
 .protein-product-option input { flex: 0 0 16px; width: 16px; height: 16px; accent-color: #426747; }
 .protein-product-choices:disabled .protein-product-option { cursor: default; }

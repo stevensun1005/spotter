@@ -267,7 +267,7 @@
 }
 
 .actions .remove, .actions .danger {
-  color: #aa392f;
+  color: var(--danger-ink, #aa392f);
   font-weight: 720;
 }
 

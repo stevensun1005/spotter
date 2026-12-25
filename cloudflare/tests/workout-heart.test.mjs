@@ -706,3 +706,16 @@ test("optional protein preferences and check-ins survive private backups", async
   assert.deepEqual(scopeBackup(backup, "training").library, [enabled]);
   assert.deepEqual(scopeBackup(backup, "nutrition").library, []);
 });
+
+test("sets added by hand stay after the plan is read again", async () => {
+  const { refreshDraftPlan } = await import("../features/training/refresh-plan.ts");
+  const plan = {
+    title: "卧推训练", date: "2026-11-23", category: "力量训练", minutes: 45, shared: false, video: "",
+    exercises: [{ name: "杠铃卧推", sets: 2, reps: 6, seconds: 0, weight: 25, unit: "kg" }],
+  };
+  const started = training.startSession(plan, "test", plan.date);
+  started.rows[0].push({ ...started.rows[0][1] }, { ...started.rows[0][1] });
+  started.rows[0][0].done = true;
+  assert.equal(refreshDraftPlan(started, { ...plan, exercises: [{ ...plan.exercises[0], sets: 3 }] }).rows[0].length, 4);
+  assert.equal(refreshDraftPlan(started, { ...plan, exercises: [{ ...plan.exercises[0], sets: 6 }] }).rows[0].length, 6);
+});

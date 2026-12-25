@@ -101,9 +101,11 @@ export function Workout({ data, update, finish, close, pending, error, sync, onE
   const focusMove = openedMove >= 0 ? openedMove : pendingSet?.move ?? 0;
   const { sets: done, volume } = sessionTotals(data);
   const total = data.rows.flat().length;
-  const showFinish = trackProtein && confirmFinish;
-  const progressTotal = total + Number(Boolean(plan.video));
   const cardio = data.cardio;
+  const unfinished = cardio ? 0 : total - done;
+  const askBeforeFinish = trackProtein || unfinished > 0;
+  const showFinish = askBeforeFinish && confirmFinish;
+  const progressTotal = total + Number(Boolean(plan.video));
   const allowFinish = cardio ? cardioSeconds(cardio, elapsed) > 0 : done > 0 || data.finishedVideo;
   const defaultTitle = cardio ? cardioActivityTitles[cardio.activity] : plan.category === "有氧训练" ? "有氧训练" : freeWorkoutTitle;
 
@@ -261,7 +263,7 @@ export function Workout({ data, update, finish, close, pending, error, sync, onE
           </div>
           <button type="button" className="button primary workout-finish" aria-label={pending ? "正在保存" : "完成打卡"}
             disabled={pending || Boolean(edit) || !allowFinish}
-            onClick={() => { if (trackProtein) setConfirmFinish(true); else finish(); }}>{pending ? "正在保存" : "完成"}</button>
+            onClick={() => { if (askBeforeFinish) setConfirmFinish(true); else finish(); }}>{pending ? "正在保存" : "完成"}</button>
         </div>
         <div className="workout-header-row">
           {data.planId === "" ? <label className="workout-title-field">
@@ -399,14 +401,15 @@ export function Workout({ data, update, finish, close, pending, error, sync, onE
     </Dialog>}
     {showFinish && <Dialog title="完成训练" onClose={() => { if (!pending) setConfirmFinish(false); }}>
       <div className="dialog-body">
-        <ProteinCheck checked={data.proteinShake === true} disabled={pending} product={data.proteinProduct} products={proteinProducts}
+        {unfinished > 0 && <p>还有 {unfinished} 组没做完。结束后会保存打卡，这次训练不能再接着练。</p>}
+        {trackProtein && <ProteinCheck checked={data.proteinShake === true} disabled={pending} product={data.proteinProduct} products={proteinProducts}
           defaultProteinProductId={defaultProteinProductId}
-          save={(proteinShake, proteinProduct) => update({ ...data, proteinShake, proteinProduct })} />
+          save={(proteinShake, proteinProduct) => update({ ...data, proteinShake, proteinProduct })} />}
         {error && <p className="inline-error" role="alert">{error}</p>}
       </div>
       <div className="dialog-footer">
-        <button className="button outline" type="button" disabled={pending} onClick={() => setConfirmFinish(false)}>返回训练</button>
-        <button className="button primary" type="button" disabled={pending} onClick={finish}><Check size={18} /> {pending ? "正在保存" : "保存打卡"}</button>
+        <button className="button outline" type="button" disabled={pending} onClick={() => setConfirmFinish(false)}>{unfinished > 0 ? "继续训练" : "返回训练"}</button>
+        <button className="button primary" type="button" disabled={pending} onClick={finish}><Check size={18} /> {pending ? "正在保存" : unfinished > 0 ? "结束并保存" : "保存打卡"}</button>
       </div>
     </Dialog>}
     {picker !== undefined && <ExercisePicker allowBlank={false} prior={data.plan.exercises[picker]} names={data.plan.exercises.map((move) => move.name)} useLoadHistory={adaptLoads}

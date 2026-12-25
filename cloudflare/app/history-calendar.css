@@ -41,7 +41,7 @@
 .history-month-bar .steppers { gap: 4px; }
 .history-month-bar .icon-button { width: 42px; height: 42px; border-radius: 10px; }
 .history-month-bar .history-filter { position: relative; cursor: pointer; }
-.history-filter[data-filtered] { background: #e5f1d6; border-color: #9fbc91; }
+.history-filter[data-filtered] { background: var(--soft-on, #e5f1d6); border-color: #9fbc91; }
 .history-filter select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
 .history-filter:focus-within { outline: 2px solid #476a42; outline-offset: 2px; }
 
@@ -80,7 +80,7 @@
   font-weight: 720;
   font-variant-numeric: tabular-nums;
 }
-.history-date:hover { background: #edf5e9; }
+.history-date:hover { background: var(--soft-on, #edf5e9); }
 .history-date > span {
   display: grid;
   place-items: center;
@@ -89,7 +89,7 @@
   border-radius: 50%;
 }
 .history-date[aria-current=date] > span { color: white; background: #375b3b; }
-.history-date > small { color: #476a42; font-size: .61rem; font-weight: 790; }
+.history-date > small { color: var(--ink, #476a42); font-size: .61rem; font-weight: 790; }
 .history-calendar-record {
   display: grid;
   align-items: center;
@@ -142,7 +142,7 @@
   border: 1px solid var(--stroke);
   border-radius: 12px;
   padding: 8px;
-  background: white;
+  background: var(--card);
   color: var(--text);
   text-align: start;
 }

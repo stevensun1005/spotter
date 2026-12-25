@@ -18,7 +18,7 @@ function matches(a: LibraryItem, b: LibraryItem) {
 export function useLibrary(enabled: boolean, date?: string, body: boolean | { since: string } = false, carbWeek = false) {
   const url = "/api/library" + (body ? "?section=body" + (body === true ? "" : "&since=" + encodeURIComponent(body.since))
     : date ? "?date=" + encodeURIComponent(date) + (carbWeek ? "&carbWeek=1" : "") : "");
-  const [state, setState] = useState<{ url: string; rows: LibraryRow[]; recentMeals?: RecentMealFood[]; carbTraining?: CarbTrainingWeek; error: string }>();
+  const [state, setState] = useState<{ url: string; loaded: boolean; rows: LibraryRow[]; recentMeals?: RecentMealFood[]; carbTraining?: CarbTrainingWeek; error: string }>();
   const revision = useRef(0);
   const currentUrl = useRef(url);
   useEffect(() => { currentUrl.current = url; }, [url]);
@@ -31,10 +31,10 @@ export function useLibrary(enabled: boolean, date?: string, body: boolean | { si
       const { rows, recentMeals, carbTraining } = await response.json() as {
         rows: LibraryRow[]; recentMeals?: RecentMealFood[]; carbTraining?: CarbTrainingWeek;
       };
-      if (!signal?.aborted && generation === revision.current) setState({ url, rows, recentMeals, carbTraining, error: "" });
+      if (!signal?.aborted && generation === revision.current) setState({ url, loaded: true, rows, recentMeals, carbTraining, error: "" });
     } catch {
       if (!signal?.aborted && generation === revision.current) {
-        setState((prev) => ({ url, rows: prev?.url === url ? prev.rows : [],
+        setState((prev) => ({ url, loaded: prev?.url === url && prev.loaded, rows: prev?.url === url ? prev.rows : [],
           recentMeals: prev?.url === url ? prev.recentMeals : undefined,
           carbTraining: prev?.url === url ? prev.carbTraining : undefined, error: "云端记录读取失败，请重试。" }));
       }
@@ -61,7 +61,7 @@ export function useLibrary(enabled: boolean, date?: string, body: boolean | { si
     // Another day may be open by now. It has its own request and must not be replaced by this one.
     if (currentUrl.current !== url) return updated;
     revision.current++;
-    setState((prev) => ({ url, error: "", recentMeals: prev?.url === url ? prev.recentMeals : undefined,
+    setState((prev) => ({ url, loaded: prev?.url === url && prev.loaded, error: "", recentMeals: prev?.url === url ? prev.recentMeals : undefined,
       carbTraining: prev?.url === url ? prev.carbTraining : undefined, rows: [
       { ...valid.data, updated: updated ?? new Date().toISOString() },
       ...(prev?.url === url ? prev.rows : []).filter((row) => !matches(row, valid.data)),
@@ -82,5 +82,5 @@ export function useLibrary(enabled: boolean, date?: string, body: boolean | { si
 
   return { rows: state?.url === url ? state.rows : [], recentMeals: state?.url === url ? state.recentMeals ?? [] : [], error: state?.url === url ? state.error : "",
     carbTraining: state?.url === url ? state.carbTraining : undefined,
-    loading: enabled && state?.url !== url, load, save, commit, remove };
+    loading: enabled && state?.url !== url, loaded: state?.url === url && state.loaded, load, save, commit, remove };
 }

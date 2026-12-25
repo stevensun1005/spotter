@@ -200,6 +200,7 @@ export function AiCoachPanel({ active, compact, onExpand, owner, today, selected
   const processedMeal = useRef<string | undefined>(undefined);
   const failedWeight = useRef<WeightRecord | undefined>(undefined);
   const composer = useRef<HTMLTextAreaElement>(null);
+  const wasTyping = useRef(false);
   const photoPosition = useRef<HTMLLIElement>(null);
   const transcriptEnd = useRef<HTMLLIElement>(null);
   const nextTurn = useRef(0);
@@ -250,6 +251,13 @@ export function AiCoachPanel({ active, compact, onExpand, owner, today, selected
   }, [active, quotaResetsAt, check]);
 
   useEffect(() => () => request.current?.abort(), []);
+  useEffect(() => {
+    if (waiting || !wasTyping.current) return;
+    wasTyping.current = false;
+    // Disabling the box while a reply loads drops its focus. Touch screens keep the keyboard closed.
+    const taken = document.activeElement?.matches("a, button, input, select, textarea, summary");
+    if (!taken && window.matchMedia("(pointer: fine)").matches) composer.current?.focus({ preventScroll: true });
+  }, [waiting]);
   useEffect(() => {
     if (!active) return;
     if (mealPhotoId && photoPosition.current) photoPosition.current.scrollIntoView({ block: "start" });
@@ -338,6 +346,7 @@ export function AiCoachPanel({ active, compact, onExpand, owner, today, selected
   function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (request.current || writing.current) return;
+    wasTyping.current = document.activeElement === composer.current;
     const question = input.trim();
     if (helpReply) {
       setInput("");
