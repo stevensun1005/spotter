@@ -6,8 +6,8 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ui-check
-  cancel-in-progress: true
+  group: ui-check-${{ github.sha }}
+  cancel-in-progress: false
 jobs:
   shots:
     if: contains(github.event.head_commit.message, '[ui]')
