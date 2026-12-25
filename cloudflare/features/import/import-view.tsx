@@ -59,7 +59,7 @@ export function ImportView({ today, save, saved, canRevise, onPrograms, onData }
       </form>
     </section>
     {imported.length > 0 && unread.length > 0 && <div className="plan-format-hint" role="status">
-      <p>有 {unread.length} 行没有识别成动作，不在下面的计划里。需要的话请手动补上。</p>
+      <p>有 {unread.length} 行没有识别，或只识别了其中一个动作。请核对，缺的动作请手动补上。</p>
       <ul className="unread-lines">{unread.slice(0, 30).map((line, index) => <li key={index}>{line}</li>)}</ul>
     </div>}
     {imported.length > 0 && <PlanImportReview key={imported[0].id} plans={imported} save={save} busyChanged={setBusy} canRevise={canRevise}

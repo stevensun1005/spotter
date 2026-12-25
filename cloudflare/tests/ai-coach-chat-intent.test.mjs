@@ -9,7 +9,7 @@ registerHooks({ resolve(specifier, context, next) {
     : specifier.startsWith(".") && context.parentURL?.endsWith(".ts") ? new URL(specifier + ".ts", context.parentURL) : undefined;
   return next(local && existsSync(local) ? local.href : specifier, context);
 } });
-const { asksForTrainingPlan, asksToLogMeal, separateMeals, statedMealType } = await import("../features/ai-coach/chat-intent.ts");
+const { asksForTrainingPlan, asksToLogMeal, reportsEatenMeal, separateMeals, statedMealType } = await import("../features/ai-coach/chat-intent.ts");
 
 test("Chinese training plan requests enter the conversation drafting flow", () => {
   for (const message of [
@@ -30,6 +30,9 @@ test("Chinese training plan requests enter the conversation drafting flow", () =
     "帮我做一份不需要器械的训练计划",
     "我每周可以练三天。请帮我排个训练计划！",
     "不要给我写饮食计划，帮我制定下周的训练计划",
+    "帮我排一个新计划",
+    "重新排一个计划",
+    "再帮我安排一份新的训练计划",
   ]) assert.equal(asksForTrainingPlan(message), true, message);
 });
 
@@ -59,6 +62,7 @@ test("questions, negation, critiques and unrelated plans stay in free chat", () 
     "生成一个训练计划的分析",
     "一份适合初学者的训练计划",
     "先不用生成计划，讲讲组间休息",
+    "重新排了训练计划",
     "别给我做训练计划",
     "帮我做个增肌饮食计划",
     "帮我制定学习计划",
@@ -74,6 +78,11 @@ test("questions, negation, critiques and unrelated plans stay in free chat", () 
     "Make me a meal plan for gym days.",
     "I did that workout yesterday.",
   ]) assert.equal(asksForTrainingPlan(message), false, message);
+});
+
+test("a meal named only as a time of day is not a meal report", () => {
+  for (const message of ["吃了晚饭再去健身房", "吃了饭才有时间", "我吃了午饭就练"]) assert.equal(reportsEatenMeal(message), false, message);
+  for (const message of ["吃了晚饭，牛肉面一碗", "吃了饭团", "吃了晚饭后又吃了一个苹果", "晚上吃了牛肉面"]) assert.equal(reportsEatenMeal(message), true, message);
 });
 
 test("a meal can be logged for any stated day", () => {

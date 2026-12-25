@@ -18,6 +18,8 @@ const setsFirst = new RegExp("^(.+?)" + gap + "(\\d{1,2})\\s*(?:(?:组|sets?\\b)
 // 卧推 每组8次 4组 · 卧推 8次×4组 · 平板支撑 60秒 3组. The units are required, because 8×4 alone means eight sets.
 const repsFirst = new RegExp("^(.+?)" + gap + "(?:每组\\s*)?(?:" + side + "\\s*)?(\\d{1,3})(?:" + range + "(\\d{1,3}))?\\s*(" + minuteUnit + "|" + secondUnit + "|" + countUnit + ")(?:\\s*(\\d{1,2})\\s*秒)?" +
   "\\s*(?:" + by + "|[，,、])?\\s*(?:共|做)?\\s*(\\d{1,2})\\s*(?:组|sets?\\b)(.*)$", "iu");
+// 卧推 12×4组 names its sets, so the other number is the repetitions.
+const setsNamed = new RegExp("^(.+?)" + gap + "(\\d{1,3})(?:" + range + "(\\d{1,3}))?\\s*" + by + "\\s*(\\d{1,2})\\s*(?:组|sets?\\b)(.*)$", "iu");
 // 卧推 60kg×10×4 is weight × repetitions × sets.
 const weightFirst = new RegExp("^(.+?)\\s*[：:|]?\\s*" + weightText + "\\s*" + by + "\\s*(\\d{1,3})(?:" + range + "(\\d{1,3}))?\\s*(?:次|reps?)?\\s*" + by + "\\s*(\\d{1,2})(?!\\d)\\s*(?:组|sets?)?(.*)$", "i");
 const trailingWeight = new RegExp("^(.*?[^\\s，,：:@|])[\\s，,：:@|]*" + weightText + "$", "i");
@@ -38,9 +40,16 @@ function readSets(line: string) {
     const [, name, weight, weightUnit, low, high, sets, rest] = pressed;
     return { name, sets, low, high, unit: "", rest, weight: [weight, weightUnit] };
   }
+  const named = setsNamed.exec(line);
+  if (named) {
+    const [, name, low, high, sets, rest] = named;
+    return { name, sets, low, high, unit: "", rest };
+  }
   const written = setsFirst.exec(line);
   if (written) {
     const [, name, sets, low, high, unit, rest] = written;
+    // 4组，60秒休息 gives the sets and the rest, but no repetitions.
+    if (/^(?:分|min|秒|s)/i.test(unit ?? "") && /^\s*(?:休息|间歇|rest)(?!\D{0,6}\d)/i.test(rest)) return;
     return { name, sets, low, high, unit, rest };
   }
   const swapped = repsFirst.exec(line);
@@ -49,11 +58,20 @@ function readSets(line: string) {
   return { name, sets, low, high, unit, extra, rest };
 }
 
-function readMove(line: string): Move | undefined {
+// 每个动作3组12次 and 热身2组15次 describe the training without naming a movement.
+const notAMove = /^(?:(?:每个|每项|所有|全部|其他|其它|其余|以上|各个?)的?(?:动作|练习)?|动作|热身|正式组|训练)$/u;
+
+/** `partly` says that the line holds more than the movement that was read. */
+function readMove(line: string): { move: Move; partly: boolean } | undefined {
   const found = readSets(line);
   if (!found) return;
-  const { sets, low, high, unit, rest } = found;
+  const { sets, low, high, unit } = found;
   let name = found.name.replace(/[|：:，,\s]+$/, "");
+  if (notAMove.test(name.trim())) return;
+  // A second movement on the line keeps its own weight and rest.
+  const second = readSets(found.rest.replace(/^[\s，,、;；+＋]+/, ""));
+  const partly = Boolean(second && /\p{L}{2}/u.test(second.name.replace(new RegExp(weightText, "gi"), "")));
+  const rest = partly ? new RegExp("^[\\s，,、@]*(?:" + weightText + ")?", "i").exec(found.rest)?.[0] ?? "" : found.rest;
   let weight = found.weight ?? new RegExp(weightText, "i").exec(rest)?.slice(1);
   const trailing = weight ? undefined : trailingWeight.exec(name);
   if (trailing) { name = trailing[1]; weight = [trailing[2], trailing[3]]; }
@@ -64,7 +82,7 @@ function readMove(line: string): Move | undefined {
   const seconds = isMinutes(unit) ? Number(low) * 60 + extra : isSeconds(unit) ? Number(low) : 0;
   const pause = restTime.exec(rest);
   const restSeconds = pause?.[1] ? Number(pause[1]) * (isMinutes(pause[2]) ? 60 : 1) : undefined;
-  const cue = sideCue(line, name);
+  const cue = sideCue(partly ? line.slice(0, line.length - found.rest.length) + rest : line, name);
   const targetRpe = Number(effort.exec(rest)?.[1] ?? 0);
   const checked = planMoveSchema.safeParse({
     ...moveBlank(), name, sets: Number(sets), reps: seconds ? 0 : Number(low),
@@ -75,7 +93,7 @@ function readMove(line: string): Move | undefined {
     ...(restSeconds !== undefined && restSeconds <= 600 ? { restSeconds } : {}),
     weight: Number(weight?.[0].replace(",", ".") ?? 0), unit: /^(?:lb|磅)/i.test(weight?.[1] ?? "") ? "lb" : "kg",
   });
-  return checked.success ? checked.data : undefined;
+  return checked.success ? { move: checked.data, partly } : undefined;
 }
 
 /** 20kg/手 is the load of one hand and counts twice in the volume, so it stays with the movement. */
@@ -91,16 +109,19 @@ function sideCue(line: string, name: string) {
 // Digits typed with a Chinese keyboard in full-width mode: ３×１０, １２．５kg.
 const plainDigits = (text: string) => text.replace(/[０-９．]/g, (digit) => String.fromCharCode(digit.charCodeAt(0) - 0xFEE0));
 
-/** Reads a plan written as plain lines. `unread` holds the lines that did not become a movement, the title or the length. */
+/** Reads a plan written as plain lines. `unread` holds the lines that did not, or only partly, become a movement, the title or the length. */
 export function readPlanText(raw: string) {
   const exercises: Move[] = [];
   const others: string[] = [];
+  const partlyRead: string[] = [];
   for (const row of plainDigits(raw).split("\n")) {
     const line = row.trim().replace(/^[\s#*>•-]+|^\d+[.)、]\s*/g, "").replace(/\*\*/g, "").replace(/^\||\|$/g, "").trim();
     // A Markdown table also has a ruler and a header row.
     if (!/[\p{L}\d]/u.test(line) || line.includes("https://") || line.includes("|") && !/\d/.test(line)) continue;
-    const move = readMove(line);
-    if (move) exercises.push(move); else others.push(line);
+    const read = readMove(line);
+    if (!read) { others.push(line); continue; }
+    exercises.push(read.move);
+    if (read.partly) partlyRead.push(line);
   }
   const heading = others.find((line) => !line.includes("|") && !looksLikeSets.test(line) && !restTime.test(line));
   let minutes = 0;
@@ -109,5 +130,5 @@ export function readPlanText(raw: string) {
     return minutes > 0;
   });
   return { exercises, title: heading?.slice(0, 100), minutes: Math.min(720, minutes),
-    unread: others.filter((line) => line !== heading && line !== timed) };
+    unread: [...others.filter((line) => line !== heading && line !== timed), ...partlyRead] };
 }

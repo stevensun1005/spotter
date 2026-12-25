@@ -152,6 +152,13 @@ test("pasted lines keep weights, minutes and rest, and unread lines are reported
   const [{ exercises }] = parseImport("哑铃卧推 3×10 20kg/手\n弓步蹲 3组 每侧10次\n弓步蹲 3×10/侧\n深蹲 5×5 @8，100kg\n深蹲 5×5 @80%", today);
   assert.deepEqual(exercises.map(({ cue, targetRpe }) => [cue, targetRpe]),
     [["每手重量", undefined], ["每侧分别做", undefined], ["每侧分别做", undefined], [undefined, 8], [undefined, undefined]]);
+  const [named] = parseImport("推日\n卧推12×4组 60kg", today);
+  assert.deepEqual([named.exercises[0].name, named.exercises[0].sets, named.exercises[0].reps, named.exercises[0].weight], ["卧推", 4, 12, 60]);
+  // Lines that name no movement or no repetitions are listed, and so is a line with a second movement.
+  const loose = "推日\n卧推 4组，60秒休息\n每个动作3组12次\n热身2组15次\n卧推 60kg 4×8 飞鸟 10kg 3×12\n平板支撑 3组 60秒 休息30秒";
+  assert.deepEqual(unreadImportLines(loose), ["卧推 4组，60秒休息", "每个动作3组12次", "热身2组15次", "卧推 60kg 4×8 飞鸟 10kg 3×12"]);
+  assert.deepEqual(parseImport(loose, today)[0].exercises.map(({ name, sets, reps, seconds, weight, restSeconds }) => [name, sets, reps, seconds, weight, restSeconds]),
+    [["卧推", 4, 8, 0, 60, undefined], ["平板支撑", 3, 0, 60, 0, 30]]);
   assert.deepEqual(unreadImportLines("推日\n俯卧撑 3×力竭\n组间休息 60秒 3组\n卧推4×8"), ["俯卧撑 3×力竭", "组间休息 60秒 3组"]);
 
   const text = "推日 60 分钟\n卧推 3×10\n引体向上 4组力竭\n深蹲 4组 100kg\nRest 2 min\n| 动作 | 组数 |\n| --- | --- |\n第二天\n划船 3×12\nhttps://www.youtube.com/watch?v=synthetic";

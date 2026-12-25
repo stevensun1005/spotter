@@ -1,15 +1,15 @@
 import { spokenNumeral } from "@/shared/spoken";
 
-const chineseLead = /^(?:教练[：:\s]*)?(?:请(?:问|你)?\s*)?(?:(?:你\s*)?(?:能不能|能否|可不可以|可以|能|麻烦你?)\s*)?(?:(?:帮我|给我|替我|为我|帮忙)\s*)?/u;
+const chineseLead = /^(?:教练[：:\s]*)?(?:请(?:问|你)?\s*)?(?:(?:你\s*)?(?:能不能|能否|可不可以|可以|能|麻烦你?)\s*)?(?:(?:帮我|给我|替我|为我|帮忙|重新|再|另外)\s*)*/u;
 const chineseAction = /^(?:生成|制定|制订|定制|创建|设计|拟定|拟|编排|规划|安排|排|做|写|出|配)\s*/u;
 const chineseDesire = /^我(?:想让你|想请你|想要|想|要|需要|希望你|希望)\s*/u;
 const chineseReordered = /^把(.+?)(?:安排|编排|规划|排)(?:一下|出来|好)(?:吧|吗|嘛)?$/u;
 const chineseRequestedNoun = /^(?:一?[个份套]|[上下本]周的?)/u;
 const chinesePlan = /(?:计划|方案|安排|日程|训练表)/u;
 const chineseTraining = /(?:训练|健身|锻炼|运动|增肌|力量|举铁|有氧|跑步|体能|塑形|减脂|上肢|下肢|上半身|下半身|全身|臀腿|核心|分化|每周[一二两三四五六七1-7]\s*练)/u;
-const genericPlan = /^(?:(?:一|这)?[个份套]|一下|(?:一|两|二|三|四|五|六|七|\d+)周的?)*\s*计划\s*(?:吧|嘛|吗|一下)?$/u;
+const genericPlan = /^(?:(?:一|这)?[个份套]|一下|(?:一|两|二|三|四|五|六|七|\d+)周的?|新的?)*\s*计划\s*(?:吧|嘛|吗|一下)?$/u;
 const otherPlan = /(?:饮食|食谱|餐单|餐食|吃饭|膳食|营养|旅行|旅游|学习|复习|备考|理财|预算|排班|工作计划)/u;
-const chineseDiscussion = /^(?:不|别|先不|暂不|暂时不|无需|了解|知道|看|问|分享|把|分析|讨论|解释|评估|评价|点评|改|优化|调整|比较|学习|说明|怎么|如何|怎样)|(?:是什么|什么意思|怎么样|有什么区别|需要注意什么|要注意什么|有什么建议)|(?:计划|方案)的?(?:分析|评价|建议|解释|模板|指南|原理)/u;
+const chineseDiscussion = /^(?:不|别|先不|暂不|暂时不|无需|了|知道|看|问|分享|把|分析|讨论|解释|评估|评价|点评|改|优化|调整|比较|学习|说明|怎么|如何|怎样)|(?:是什么|什么意思|怎么样|有什么区别|需要注意什么|要注意什么|有什么建议)|(?:计划|方案)的?(?:分析|评价|建议|解释|模板|指南|原理)/u;
 const chineseSessionRequest = /^(?:我)?(?:想|要|打算)?\s*(?:今天|今日|今晚|明天|后天)\s*(?:我)?(?:想|要|打算)?\s*(?:在家|在健身房|做)?\s*练\s*(?:上半身|下半身|上肢|下肢|全身|胸|背|肩|腿|臀|核心)(?:[\d\s分钟。]*|怎么安排)$/u;
 
 function asksInChinese(clause: string) {
@@ -94,6 +94,8 @@ const chineseNamedMealReport = new RegExp(
 );
 const englishMealReport = /^(?:(?:today|yesterday|this (?:morning|afternoon|evening)|last night)[,\s]+)?i\s+(?:just\s+)?(?:ate|drank)\s+([\s\S]+)$/iu;
 const mealReportDiscussion = /[?？]|(?:能不能|可不可以|会不会|适不适合|有没有|怎么样|合不合适|该不该|怎么办|要不要|建议|该怎么|如何|热量多少|多少(?:热量|千卡|卡路里)|吗[。.!！\s]*$)|\b(?:should i|would it|is that|how (?:many|much)|what if|can i|will it)\b/iu;
+// 吃了晚饭再去健身房 says when someone trains, not what was eaten.
+const mealAsTime = /^(?:个|顿|点)?(?:[早中午晚]?饭|[早午晚]餐)\s*(?:以后|之后|后|再|才|就|去|来|还|也|没|要|不)(?![^]*[吃喝])/u;
 const nonFoodObject = /^(?:(?:[零一二两三四五六七八九十百半\d.]+\s*)?(?:颗|粒|片|剂|个|口|次)\s*)?(?:药(?:物|片|丸|了|\s|[。.!！]|$)|维生素(?:片|软糖)|抗生素|止痛药|退烧药|亏|苦头|闭门羹|官司|哑巴亏|西北风|[“「『"‘'])/u;
 
 export function reportsEatenMeal(text: string) {
@@ -101,7 +103,7 @@ export function reportsEatenMeal(text: string) {
   if (cancelsMealLogging(report) || noMealWrite.test(report) || mealHypothetical.test(report) ||
       otherPeopleMeal.test(report) || mealReportDiscussion.test(report)) return false;
   const food = (report.match(chineseMealReport) ?? report.match(chineseNamedMealReport) ?? report.match(englishMealReport))?.[1];
-  return Boolean(food && /\p{L}/u.test(food) && !nonFoodObject.test(food));
+  return Boolean(food && /\p{L}/u.test(food) && !nonFoodObject.test(food) && !mealAsTime.test(food));
 }
 
 const priorMealReference = /^(?:(?:请|麻烦(?:你)?)\s*)?(?:(?:帮|替|给)我\s*)?(?:把\s*(?:它|这个|这(?:一)?顿(?:饭)?|刚才那(?:一)?顿|刚才那(?:一)?餐)\s*)?(?:(?:添加|加|记|录|补记|记录)(?:进(?:去|到)?|入|到|上|下|一下)?\s*(?:(?:我(?:的)?\s*)?(?:饮食(?:日记|日志|记录)?|餐食(?:记录)?|日记|日志)(?:里|里面|中)?|这(?:一)?餐|刚才那(?:一)?顿|刚才那(?:一)?餐)?|(?:给|替)我记)(?:吧|一下)?[。.!！]*$/u;
