@@ -12,11 +12,13 @@ const grams = new RegExp(amount + "\\s*(?:克|g)(?!(?:[a-z]|\\s*(?:的)?(?:牛�
 const milliliters = new RegExp(amount + "\\s*(?:m\\s*l|毫升)", "iu");
 const each = /各|每次|都/u;
 const timesOfDay = /早上|早晨|今早|上午|中午|下午|傍晚|晚上|今晚|昨晚|前晚|睡前|(?:训)?练前|(?:训)?练后|运动前|运动后/gu;
-const noLogging = /[?？]|(?:要不要|是否|还是(?!(?:又|再|照常|照样)?喝[了完])|哪[个款种]|(?<!没[吃喝练做])什么(?![都也])|为啥|怎么|多久|推荐(?!的)|能不能|可不可以|会不会|会胖|是不是|有没有|该不该|几杯|多少|可以吗|好吗|吗$|(?:打算|准备|想要?)喝|没喝|没有喝|不喝|忘[记了]喝(?![^,，。;；]*[,，。;；].*喝[了完])|记得(?!(?:[帮给替]我)?[记加录])|别记|不要记|不用记|已经记|喝过了吗)/u;
+const noLogging = /[?？]|(?:要不要|是否|还是(?!(?:又|再|照常|照样)?喝[了完])|哪[个款种]|(?<!没[吃喝练做])什么(?![都也])|为啥|(?<![没不])怎么|多久|推荐(?!的)|能不能|可不可以|会不会|会胖|是不是|有没有|该不该|几杯|多少|可以吗|好吗|吗$|(?:打算|准备|想要?)喝|没喝|没有喝|不喝|忘[记了]喝(?![^,，。;；]*[,，。;；].*喝[了完])|记得(?!(?:[帮给替]我)?[记加录])|别记|不要记|不用记|已经记|喝过了吗)/u;
 const otherPeople = /(?<![和跟与同])(?:他|她|朋友|同事|教练|老婆|老公|对象|搭子|室友|妈妈?|爸爸?|孩子|儿子|女儿)[^,，。;；我的课]{0,6}喝/u;
 const unclearDay = (text: string) => vagueDay.test(text) || futureDay.test(text);
 const drank = /喝(?:了|完)|刚喝|饮用/u;
-const logs = new RegExp("(?<![忘日笔标])记(?!得|住|忆|性|者)|录(?!像|音|取|制)|(?:帮我|给我|再|多)\\s*加|(?<!增)加\\s*" + spokenNumeral + "\\s*[杯勺]", "u");
+const logs = new RegExp("(?<![忘日笔标])记(?!得|住|忆|性|者|录?的)|录(?!像|音|取|制|的)|(?:帮我|给我|再|多)\\s*加|(?<!增)加\\s*" + spokenNumeral + "\\s*[杯勺]", "u");
+// 这周每天都喝了蛋白粉 tells of a habit, not of one more shake. 训练以前喝了 is about today.
+const habit = /(?:[这上本]个?(?:周|星期|礼拜|月)(?![一二三四五六日天末第])|最近|前(?:阵子|段时间)|(?<![练动觉饭餐])以前|平时|经常|常常|一直|天天|每[天日周次回])/u;
 const powderName = /蛋白粉|乳清|\bwhey\b/iu;
 // Undoing, correcting, declining, or a whole tub that is used up is not another shake.
 const notADrink = /撤销|撤回|取消|删|去掉|查看|记(?:错|重复)|改成|改为|不(?:想|要|用|必)?(?:再)?记|喝完了?[^,，。;；]{0,4}[桶罐袋]|(?:蛋白粉|乳清)\s*(?:都|快|刚好|已经|又)*要?喝完了?[\s,，。;；]*(?:要|该|得|需要|准备|想|去|再|帮我|给我)*(?:买|换|囤|下单|补货|推荐)/u;
@@ -25,6 +27,8 @@ const nameKey = (name: string) => name.normalize("NFKC").toLowerCase().replace(/
 /** Whether one message on its own says that the person drank a protein shake or asks to log one. */
 export function isSavedProteinCommand(message: string) {
   const note = message.normalize("NFKC").trim().replace(/[。.！!]$/u, "");
+  const drinks = note.split(/[,，。;；!！\n]/u).filter((clause) => drank.test(clause));
+  if (!logs.test(note) && drinks.length && drinks.every((clause) => habit.test(clause) && !/[今昨前][天日早晚]|刚/u.test(clause))) return false;
   return !noLogging.test(note) && !notADrink.test(note) && !otherPeople.test(note) && !/(?:仓库|入库)/u.test(note) &&
     (drank.test(note) || logs.test(note)) && powderName.test(note);
 }

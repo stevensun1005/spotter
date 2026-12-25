@@ -33,7 +33,11 @@ const leadingWeight = new RegExp("^" + weightText + "\\s+(.+)$", "i");
 // 卧推（60kg）4×8, 哑铃卧推（每手20kg）4×10. In 卧推（上斜，60kg） the other words belong to the name.
 const bracketWeight = new RegExp("^(.*?\\S)\\s*[（(]([^（）()\\d]*)" + weightText + "([^（）()\\d]*)[）)]$", "i");
 const aboutWeight = /^(?:[+＋加]|(?:每|单)[手只侧边个](?:重量|负重|配重)?|[/／]?[手只侧边个]|负重|重量|配重|each(?: hand| side)?|per hand)?$/i;
-const restTime = new RegExp("(?:休息|间歇|\\brest)[^\\d\\n]{0,6}(\\d{1,3}(?:\\.\\d)?)(?:" + range + "\\d{1,3}(?:\\.\\d)?)?\\s*(" + minuteUnit + "|" + secondUnit + ")(?:\\s*\\d{1,2}\\s*(?:秒|s\\b))?|(\\d{1,3}(?:\\.\\d)?)(?:" + range + "\\d{1,3})?\\s*(" + minuteUnit + "|" + secondUnit + ")\\s*(?:休息|间歇|rest)", "i");
+// 组间120秒, 每组间隔2分钟 and 休90秒 name the rest too.
+const restWord = "(?:休息|间歇|间隔|组间|休(?=\\s*\\d)|\\brest)";
+const restTime = new RegExp(restWord + "[^\\d\\n]{0,6}(\\d{1,3}(?:\\.\\d)?)(?:" + range + "\\d{1,3}(?:\\.\\d)?)?\\s*(" + minuteUnit + "|" + secondUnit + ")(?:\\s*\\d{1,2}\\s*(?:秒|s\\b))?|(\\d{1,3}(?:\\.\\d)?)(?:" + range + "\\d{1,3})?\\s*(" + minuteUnit + "|" + secondUnit + ")\\s*(?:休息|间歇|rest)", "i");
+// 休息 90 without a unit is seconds. A small number could be minutes.
+const plainRest = new RegExp(restWord + "\\s*[：:]?\\s*([3-9]\\d|[1-5]\\d\\d)(?![\\d.]|\\s*(?:天|日|kg|lb|公斤|千克|磅|" + by + "))", "i");
 // 每周+2.5kg, 热身20kg and 最大120kg are not the weight of the working sets.
 const otherWeight = /(?:每[周次月天]|逐[周次]|下[周次]|递增|热身|体重|最大|极限|目标|上次|\bPR\b|warm[ -]?up)[^\d，,；;]{0,8}$/i;
 const otherLoad = /(?:热身|最大|极限|目标|上次|\bPR)\s*[：:]?\s*$/i;
@@ -88,11 +92,11 @@ const partMinutes = new RegExp("(?<![\\d.]|\\d" + range + ")(\\d{1,2}\\.\\d)\\s*
 const holds = /支撑|侧平板|静态|静蹲|靠墙|悬垂(?!\p{Script=Han})|保持|plank|\bhold|wall sit|dead hang/iu;
 const dashRest = new RegExp("((?:" + by + "|组|sets? of)\\s*\\d{1,2}(?:" + range + "\\d{1,2})?)\\s*(?:" + countUnit + ")?\\s+[-–—]\\s+(\\d{1,3}\\s*(?:" + minuteUnit + "|" + secondUnit + "))", "i");
 // 20kg/手 and 20kg（每手） before the sets. The note about one hand is read from the line as it was written.
-const oneHand = "(?:[/／]\\s*(?:每?只?手|side\\b|hand\\b)|[（(]\\s*(?:[/／]|每|一)[手只]\\s*[）)]|每[手只]|一只|each(?: hand| side)?\\b|per hand\\b)";
+const oneHand = "(?:[/／]\\s*(?:每?只?手|side\\b|hand\\b)|[（(]\\s*(?:[/／]|每|一)[手只]\\s*[）)]|每只手|单只手?|每[手只]|一只|each(?: hand| side)?\\b|per hand\\b)";
 const loadOfOneHand = new RegExp("(" + weightText + ")\\s*" + oneHand, "gi");
 
-// 60-70kg starts at 60. In 4×8-60kg the first number is the repetitions.
-const weightRange = new RegExp("(?<![\\d.]|" + by + "\\s*)(\\d+(?:\\.\\d+)?)" + range + "\\d+(?:\\.\\d+)?\\s*(kg|lbs?|公斤|千克|磅)", "gi");
+// 60-70kg starts at 60. In 4×8-60kg the first number is the repetitions, in RPE8 - 60kg the effort and in 休息 90 - 60kg the rest.
+const weightRange = new RegExp("(?<![\\d.]|" + by + "\\s*|RPE\\s*[：:]?\\s*|" + restWord + "\\s*[：:]?\\s*)(\\d+(?:\\.\\d+)?)" + range + "\\d+(?:\\.\\d+)?\\s*(kg|lbs?|公斤|千克|磅)", "gi");
 
 /** Writes 1分30秒 and 1.5分钟 as seconds, and the tempo 30X1 as 3-0-X-1, which would otherwise be 30 sets. */
 const plainLine = (line: string) => line
@@ -137,13 +141,16 @@ function readMove(written: string): { move: Move; partly: boolean } | undefined 
     weight = [inside[3], inside[4]];
   }
   // 每只20kg and 每侧20kg are about the weight, and sideCue keeps them.
-  if (weight) name = name.replace(/\s*(?:每[手只]|(?<=\s)(?:每侧|每边|单侧|单边))\s*$/, "") || name;
+  if (weight) name = name.replace(/\s*(?:每只手|单只手?|每[手只]|(?<=\s)(?:每侧|每边|单侧|单边))\s*$/, "") || name;
+  // 深蹲 RPE8 4×8 names the effort before the sets.
+  const early = effort.exec(name);
+  if (early && early.index > 0 && /^[\s)）\-–—]*$/.test(name.slice(early.index + early[0].length))) name = name.slice(0, early.index).replace(/[\s(（，,、\-–—]+$/, "");
   const seconds = isMinutes(unit) ? Number(low) * 60 : isSeconds(unit) ? Number(low) : 0;
   const pause = restTime.exec(rest);
-  const [length, lengthUnit] = pause?.[1] ? [pause[1], pause[2]] : [pause?.[3], pause?.[4]];
+  const [length, lengthUnit] = pause?.[1] ? [pause[1], pause[2]] : pause ? [pause[3], pause[4]] : [plainRest.exec(rest)?.[1], "秒"];
   const restSeconds = length ? Math.round(Number(length) * (isMinutes(lengthUnit) ? 60 : 1)) : undefined;
   const cue = sideCue(joined ? line.slice(0, line.length - found.rest.length) + rest : written, name);
-  const targetRpe = Number(effort.exec(rest)?.[1] ?? 0);
+  const targetRpe = Number((effort.exec(rest) ?? early)?.[1] ?? 0);
   const checked = planMoveSchema.safeParse({
     ...moveBlank(), name, sets: Number(sets), reps: seconds ? 0 : Number(low),
     ...(high && !seconds ? { repsMax: Number(high) } : {}),
@@ -159,7 +166,7 @@ function readMove(written: string): { move: Move; partly: boolean } | undefined 
 /** 20kg/手 is the load of one hand and counts twice in the volume, so it stays with the movement. */
 function sideCue(line: string, name: string) {
   const notes: string[] = [];
-  if (new RegExp(weightText + "\\s*(?:" + oneHand + "|单手)|(?:每手|单手|每只)\\s*" + weightText, "i").test(line)) notes.push("每手重量");
+  if (new RegExp(weightText + "\\s*(?:" + oneHand + "|单手)|(?:每手|单手|[每单]只手?)\\s*" + weightText, "i").test(line)) notes.push("每手重量");
   else if (new RegExp("每侧(?:重量|配重|负重)|(?:每侧|每边|单侧|单边)" + weightText, "i").test(line)) notes.push("每侧重量");
   const reps = new RegExp("(" + side + ")\\s*\\d{1,3}(?:" + range + "\\d{1,3})?\\s*(?!\\s*(?:\\d|kg|lb|公斤|千克|磅))", "u").exec(line);
   if (/\d\s*(?:次|reps?)?\s*(?:[/／]\s*(?:单?侧|每侧|边|腿)|(?:per|each) (?:side|leg)\b)/i.test(line)) notes.push("每侧分别做");
@@ -202,8 +209,8 @@ function readRow(line: string, table: Table) {
   })].join(" | ");
 }
 
-// - 卧推, 1）卧推, ① 卧推, 1️⃣ 卧推 and ✅ 卧推
-const listMark = /^(?:\[[ xX✓]?\](?=\s)|[\s#*>•·●○■□▪▫▸►▶◆◇★☆✅✔☑🔹🔸\ufe0f-]+|[（(]?\d{1,2}[.)）、](?!\d)\s*|\d\ufe0f?\u20e3\s*|[\u2460-\u2473]\s*)+/u;
+// - 卧推, 1）卧推, ① 卧推, 1️⃣ 卧推, 一、卧推, 动作1：卧推 and ✅ 卧推
+const listMark = /^(?:\[[ xX✓]?\](?=\s)|[\s#*>•·●○■□▪▫▸►▶◆◇★☆✅✔☑🔹🔸\ufe0f-]+|[（(]?\d{1,2}[.)）、](?!\d)\s*|\d\ufe0f?\u20e3\s*|[\u2460-\u2473]\s*|[（(]?[一二三四五六七八九十]{1,3}[）)、.]\s*|动作\s*[\d一二三四五六七八九十]{0,2}\s*[：:]\s*)+/u;
 
 /** Reads a plan written as plain lines. `unread` holds the lines that did not, or only partly, become a movement, the title or the length. */
 export function readPlanText(raw: string) {

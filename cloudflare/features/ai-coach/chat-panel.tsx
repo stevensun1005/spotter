@@ -809,7 +809,7 @@ export function AiCoachPanel({ active, compact, onExpand, owner, today, selected
         return;
       }
     }
-    const weight = weightDialogue(question, weightPrompt ?? false);
+    const weight = weightDialogue(question, weightPrompt ?? false, localDate);
     if (weight.kind !== "pass") {
       clearInput();
       if (!owner || !actions?.saveWeight) {

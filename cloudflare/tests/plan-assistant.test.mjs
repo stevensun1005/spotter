@@ -260,6 +260,15 @@ test("pasted lines keep weights, minutes and rest, and unread lines are reported
   const intervals = "推日\n冲刺30秒，慢跑90秒，8组\n胸肌 每周2次 16组\n卧推 4×8";
   assert.deepEqual(unreadImportLines(intervals), ["冲刺30秒，慢跑90秒，8组", "胸肌 每周2次 16组"]);
   // The 组 of 组间休息, 第1组 and 共18组 is not the number of sets of a movement.
+  assert.deepEqual(["组间120秒", "每组间隔2分钟", "休90秒", "休息 90 - 60kg", "休息 2"].map((note) => parseImport("深蹲 4×8 " + note, today)[0].exercises[0].restSeconds),
+    [120, 120, 90, 90, undefined]);
+  assert.deepEqual(["深蹲 RPE8 - 60kg 4×8", "深蹲 4×8 RPE8 - 60kg", "深蹲 @8 60kg 4×8"].map((line) => { const { name, weight, targetRpe } = parseImport(line, today)[0].exercises[0]; return [name, weight, targetRpe]; }),
+    [["深蹲", 60, 8], ["深蹲", 60, 8], ["深蹲", 60, 8]]);
+  assert.deepEqual(["一、划船 4×8", "（二）划船 4×8", "动作1：划船 4×8", "二头弯举 4×8"].map((line) => move(line).name), ["划船", "划船", "划船", "二头弯举"]);
+  for (const line of ["哑铃卧推 每只手10kg 4×10", "哑铃卧推 单只10kg 4×10"]) {
+    const { name, weight, cue } = parseImport(line, today)[0].exercises[0];
+    assert.deepEqual([name, weight, cue], ["哑铃卧推", 10, "每手重量"], line);
+  }
   assert.deepEqual(move("深蹲 4×8 组间休息2分钟"), { name: "深蹲", sets: 4, reps: 8, weight: 0, ...kg, restSeconds: 120 });
   assert.deepEqual(move("12.5kg 哑铃弯举 3×12"), { name: "哑铃弯举", sets: 3, reps: 12, weight: 12.5, ...kg });
   assert.equal(move("平板支撑 1分钟 共3组").sets, 3);

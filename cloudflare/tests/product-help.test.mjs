@@ -68,7 +68,11 @@ test("short how-to questions find their steps without the app's own wording", ()
     ["明天有事，训练怎么改到后天", "reschedule"],
     ["计划排错了怎么改日期", "reschedule"],
     ["怎么换动作", "workout-exercise-settings"],
-    ["怎么改饮食记录", "nutrition"],
+    ["怎么改饮食记录", "meal-edit"],
+    ["怎么删除饮食记录", "meal-edit"],
+    ["怎么改餐次", "meal-edit"],
+    ["餐次记错了怎么改", "meal-edit"],
+    ["饮食记录在哪", "nutrition"],
     ["用户名怎么改", "account"],
     ["组间休息怎么改", "workout-exercise-settings"],
   ]) {

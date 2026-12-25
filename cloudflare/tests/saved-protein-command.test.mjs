@@ -154,3 +154,10 @@ test("undoing, correcting or buying more is not another shake", () => {
     assert.equal(isSavedProteinCommand(text), true, text);
   }
 });
+
+test("a habit or an old record is not one shake today", () => {
+  for (const text of ["这周每天都喝了蛋白粉", "每次练完都喝了蛋白粉", "我以前喝了很多蛋白粉", "刚才记录的蛋白粉不对"]) assert.equal(isSavedProteinCommand(text), false, text);
+  for (const text of ["这周第一次喝了蛋白粉", "每天都喝蛋白粉，刚喝了一杯", "上周三喝了一杯蛋白粉", "最近没怎么练，今天喝了一杯蛋白粉", "训练以前喝了一杯蛋白粉"]) {
+    assert.equal(isSavedProteinCommand(text), true, text);
+  }
+});

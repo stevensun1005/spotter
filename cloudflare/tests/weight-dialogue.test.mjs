@@ -87,3 +87,26 @@ test("natural answers to the weight question are recorded, and lifts or other qu
   assert.equal(weightDialogue("前天早上", { dateRequired: true }).dayOffset, -2);
   assert.equal(weightDialogue("上周三 80.5kg", { dateRequired: true }).dateRequired, true);
 });
+
+test("a named day in the calendar is used once the person's own date is known", () => {
+  const day = (text, pending) => { const { kind, date, dayOffset } = weightDialogue(text, pending ?? false, "2026-12-25"); return [kind, date ?? dayOffset]; };
+  for (const [text, date] of [["记体重 12月24日 72.1kg", "2026-12-24"], ["记体重 12 月 24 日 72.1kg", "2026-12-24"], ["记上周三的体重72.1kg", "2026-12-16"],
+    ["记体重72.1kg，周三称的", "2026-12-23"], ["24号称的80.5kg，记体重", "2026-12-24"], ["记30号的体重80kg", "2026-11-30"]]) {
+    assert.deepEqual(day(text), ["record", date], text);
+  }
+  assert.deepEqual(day("上周三 80.5kg", { dateRequired: true }), ["record", "2026-12-16"]);
+  // The day belongs to something else.
+  for (const text of ["记体重80kg，周三练腿", "记体重80kg，比上周三轻了"]) assert.deepEqual(day(text), ["record", undefined], text);
+  for (const text of ["记上周的体重80kg", "记一下20号和21号的体重80kg"]) assert.deepEqual(day(text), ["ask", undefined], text);
+});
+
+test("a number without a unit is confirmed, and another person's weight is not logged", () => {
+  const asked = weightDialogue("记体重72.1");
+  assert.equal(asked.kind, "ask");
+  assert.match(asked.message, /72\.1 是公斤吗/u);
+  assert.deepEqual(weightDialogue("是", asked), { kind: "record", kg: 72.1 });
+  assert.deepEqual(weightDialogue("145斤", asked), { kind: "record", kg: 72.5 });
+  for (const text of ["老婆今天52kg，记体重", "我老婆今天52kg，记体重"]) assert.equal(weightDialogue(text).kind, "cancel", text);
+  assert.deepEqual(weightDialogue("80kg能推几次", { assumeKg: true }), { kind: "pass", clearPending: true });
+  for (const text of ["上秤72.4", "今天早上起来称的72.4", "电子秤显示72.4", "i am 72.4kg"]) assert.equal(weightDialogue(text, { assumeKg: true }).kg, 72.4, text);
+});

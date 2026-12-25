@@ -6,7 +6,7 @@ import { Dialog, displayNumber } from "@/shared/ui";
 import { useUnsaved } from "@/shared/unsaved";
 import { errorText } from "@/shared/client";
 import { shortDate } from "@/shared/dates";
-import type { FoodPortions, MealEntry, PersonalFood } from "@/features/library/model";
+import { mealTypes, type FoodPortions, type MealEntry, type PersonalFood } from "@/features/library/model";
 import { useLibrary } from "@/features/library/use-library";
 import { foods, matchesFood, maxFoodGrams, scaleNutrition, searchFoods, type Food } from "./foods";
 import { FoodPhoto } from "./food-photo";
@@ -27,7 +27,7 @@ type Values = Food["per100g"];
 const macroCalories = (values: Partial<Values>) => Math.min(maxFoodGrams * 10,
   Math.round((values.protein ?? 0) * 4 + (values.carbs ?? 0) * 4 + (values.fat ?? 0) * 9));
 
-export function MealEditor({ owner, meal, initial, initialFood, initialGrams, initialQuery = "", coachDate, fromCoach, day, ready = true, preferAll = false,
+export function MealEditor({ owner, meal: openedMeal, initial, initialFood, initialGrams, initialQuery = "", coachDate, fromCoach, day, ready = true, preferAll = false,
   personal, recent, savedPortions, close, onLog, onSaveFood, onRemoveFood, onSavePortions, onMealPhoto }: {
   owner: string;
   meal: MealEntry["meal"];
@@ -56,6 +56,7 @@ export function MealEditor({ owner, meal, initial, initialFood, initialGrams, in
   const choices = [...myFoods, ...foods];
   const [selected, setSelected] = useState<Food | undefined>(() => initialFood ??
     choices.find((food) => food.id === initial?.foodId && (!initial || matchesFood(initial, food))));
+  const [meal, setMeal] = useState(openedMeal);
   const [mode, setMode] = useState<Mode>(() => coachDate ? "meal-photo" : initial && !selected ? "manual" : "lookup");
   const [query, setQuery] = useState(initialQuery);
   const [showAll, setShowAll] = useState(preferAll);
@@ -210,6 +211,10 @@ export function MealEditor({ owner, meal, initial, initialFood, initialGrams, in
   const weightInput = (required: boolean) => <label>吃了多少（g）<input type="number" inputMode="decimal" required={required}
     min="0.1" step="any" max={maxFoodGrams} value={amount} onChange={(event) => changeWeight(event.target.value)} placeholder={required ? "例如 40" : "选填"} /></label>;
 
+  // A food logged under the wrong meal moves with its amount and numbers.
+  const mealChoice = initial && <label>餐次<select value={meal} onChange={(event) => setMeal(event.target.value as MealEntry["meal"])}>
+    {mealTypes.map((type) => <option key={type}>{type}</option>)}</select></label>;
+
   const form = <form onSubmit={save}>
       <div className="dialog-body feature-stack">
         {photo ? <FoodPhoto owner={owner} fromCoach={fromCoach} onBack={coachDate ? undefined : () => setMode("lookup")}
@@ -246,7 +251,7 @@ export function MealEditor({ owner, meal, initial, initialFood, initialGrams, in
           {displayed.length ? <div className="food-option-grid">{displayed.map(({ food, grams: lastGrams }) =>
             <button key={food.id} className="food-option" type="button" onClick={() => choose(food, lastGrams)}>
               <strong>{food.name}</strong><small>{displayNumber(food.per100g.calories)} 千卡／100 g{lastGrams === undefined ? "" : " · 上次 " + displayNumber(lastGrams) + " g"}</small>
-            </button>)}</div> : <p className="empty-copy">未找到这个食物。可以按包装营养标签新增。</p>}
+            </button>)}</div> : <p className="empty-copy">未找到这个食物。可以按包装营养标签新增{onMealPhoto ? "，没有包装时可以拍照估算" : ""}。</p>}
           {found.length > displayed.length && <button className="button subtle small" type="button" onClick={() => setShown(shown + 24)}>
             显示更多（还有 {found.length - displayed.length} 种）</button>}
           <div className="food-alternatives">
@@ -270,6 +275,7 @@ export function MealEditor({ owner, meal, initial, initialFood, initialGrams, in
               <button type="button" className="button outline small" onClick={() => editFood(selected)}><Pencil size={15} aria-hidden="true" /> 编辑食物</button>
               <button type="button" className="button outline small" onClick={() => setRemovingFood(true)}><Trash2 size={15} aria-hidden="true" /> 删除食物</button>
             </>}</div>}
+            {mealChoice}
             {available.length > 0 && <label>份量单位<select value={portion ? unit : ""} onChange={(event) => {
               const key = event.target.value;
               const next = available.find(({ name }) => portionKey(name) === key);
@@ -296,6 +302,7 @@ export function MealEditor({ owner, meal, initial, initialFood, initialGrams, in
             {reviewingPhoto && <p className="muted" role="status">{mode === "personal" ? "AI 已填入。请按包装核对每 100 克的营养数值。" : "AI 已填入估算。请核对食物、份量和营养后保存。" +
               (photoEstimate ? "改克数时，没有手动改过的营养会按比例换算。" : "")}{photoEstimate?.note && <><br />估算依据：{photoEstimate.note}</>}</p>}
             <label>食物名称<input required maxLength={100} value={name} onChange={(event) => setName(event.target.value)} placeholder={mode === "personal" ? "例如 原味燕麦片（品牌）" : undefined} /></label>
+            {mode === "manual" && mealChoice}
             {mode === "manual" && weightInput(reviewingPhoto)}
             <h3>{mode === "personal" ? "每 100 g 营养" : "本份营养"}</h3>
             <div className="field-grid">{nutrients.map(({ key, label, unit }) =>
@@ -320,7 +327,7 @@ export function MealEditor({ owner, meal, initial, initialFood, initialGrams, in
       {form}
     </section>;
   }
-  return <Dialog title={photo ? "拍照加常用食物" : (initial ? "编辑" : "添加") + meal + (day ? " · " + shortDate(day) : "")}
+  return <Dialog title={photo ? "拍照加常用食物" : (initial ? "编辑" : "添加") + openedMeal + (day ? " · " + shortDate(day) : "")}
     className="food-dialog" onClose={leave}>{form}</Dialog>;
 }
 
