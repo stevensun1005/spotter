@@ -54,6 +54,14 @@ struct NativeProgramSmoke {
             precondition(program == beforeInvalidAdjustment)
         }
 
+        do {
+            try program.build(days: [.init(day: 2, plan: .object(["title": .string("")]))],
+                              progression: .init(weightPerWeek: 0, repsPerWeek: 0, deloadWeeks: [], deloadPercent: 80))
+            preconditionFailure("An unfilled training day was accepted")
+        } catch let problem as NativePlanImport.Problem {
+            precondition(problem.localizedDescription.contains("第 2 天"), "The message names the unfilled day")
+        }
+
         let rules = try NativeProgramRules(principles: " 优先用动作库 ", avoid: ["  ", " 俯卧撑 "]).validated()
         precondition(rules.principles == "优先用动作库" && rules.avoid == ["俯卧撑"])
         let exported = try JSONEncoder().encode(NativeProgramExport(program: program, rules: rules))

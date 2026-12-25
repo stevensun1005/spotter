@@ -206,7 +206,7 @@ struct NativeCatalogueBrowser: View {
                                     size: 43, glass: true) { cards.toggle() }
                 catalogueIconButton("plus", label: "新建自定义动作", size: 43, tint: accent.fill, glass: true) {
                     searchFocused = false
-                    sheet = .create("")
+                    sheet = .create(index.flatMap { newSearchName(in: $0) } ?? "")
                 }
                 .disabled(index == nil)
             }
@@ -336,13 +336,6 @@ struct NativeCatalogueBrowser: View {
                     catalogueScroll {
                         LazyVStack(alignment: .leading, spacing: 12) {
                             Color.clear.frame(height: 0).id("spotter.catalogue.start")
-                            if let name = newSearchName(in: index) {
-                                Button { searchFocused = false; sheet = .create(name) } label: {
-                                    Label("创建「\(name)」", systemImage: "plus")
-                                        .lineLimit(2)
-                                }
-                                .buttonStyle(SpotterNativeButtonStyle(primary: false))
-                            }
                             ForEach(result.sections) { section in
                                 catalogueSection(section, index: index, viewport: viewport).id(section.id)
                             }
@@ -358,6 +351,14 @@ struct NativeCatalogueBrowser: View {
                                     }
                                 }
                                 .padding(8)
+                            }
+                            // 放在结果后面：搜「卧推」这类统称时，先看到现有动作。
+                            if let name = newSearchName(in: index) {
+                                Button { searchFocused = false; sheet = .create(name) } label: {
+                                    Label(result.count == 0 ? "创建「\(name)」" : "没找到？创建「\(name)」", systemImage: "plus")
+                                        .lineLimit(2)
+                                }
+                                .buttonStyle(SpotterNativeButtonStyle(primary: false))
                             }
                         }
                     }
@@ -516,7 +517,6 @@ struct NativeCatalogueBrowser: View {
             if vertical {
                 row.overlay(alignment: .topTrailing) {
                     quickAdd(entry, title: title, index: index)
-                        .padding(3)
                 }
             } else {
                 HStack(spacing: 3) {
@@ -584,12 +584,12 @@ struct NativeCatalogueBrowser: View {
     }
 
     private func allowedVariants(_ family: NativeCatalogFamily, initial: NativeCatalogEntry, index: NativeCatalogIndex) -> [NativeCatalogEntry] {
-        let gear = filters.usesGear ? selectedGear : []
+        let gear = filters.usesGear && filters.equipment.isEmpty ? selectedGear : []
         return family.variants.filter { variant in
             if variant.id == initial.id { return true }
             if let type = browsing.snapshot?.results.activeType, !type.isEmpty, type != variant.type { return false }
             if let equipment = browsing.snapshot?.results.activeEquipment, !index.matchesEquipment(variant, equipment) { return false }
-            if !gear.isEmpty, variant.equipment != "body weight", !gear.contains(variant.equipment) { return false }
+            if !gear.isEmpty, !variant.isPersonal, variant.equipment != "body weight", !gear.contains(variant.equipment) { return false }
             return index.matchesArea(variant, filters.area)
         }
     }
@@ -699,12 +699,16 @@ private func catalogueIconButton(
             .foregroundStyle(tint == nil ? SpotterPalette.ink : SpotterPalette.deep)
             .frame(width: size, height: size)
             .contentShape(shape)
-        if glass {
-            icon.spotterGlass(in: shape, tint: tint)
-        } else {
-            icon.background(tint ?? SpotterPalette.card, in: shape)
-                .overlay { shape.strokeBorder(SpotterPalette.line).allowsHitTesting(false) }
+        Group {
+            if glass {
+                icon.spotterGlass(in: shape, tint: tint)
+            } else {
+                icon.background(tint ?? SpotterPalette.card, in: shape)
+                    .overlay { shape.strokeBorder(SpotterPalette.line).allowsHitTesting(false) }
+            }
         }
+        .frame(minWidth: 44, minHeight: 44)
+        .contentShape(Rectangle())
     }
     .buttonStyle(.spotterPress)
     .accessibilityLabel(label)
@@ -1077,8 +1081,14 @@ private struct NativeCatalogueCustomEditor: View {
             "classification": .object(["area": .string(area), "equipment": .string(equipment), "type": .string(type)]),
         ])
         saving = true
+        defer { saving = false }
+        // 同名的动作会被整条替换，保存前先读到最新的名单。
+        guard await store.loadProteinPreferences() else {
+            error = "暂时无法读取动作资料，请联网后重试。"
+            return
+        }
+        guard !duplicate else { return }
         error = await store.saveExerciseProfile(profile)
-        saving = false
         if error == nil { saved() }
     }
 }
@@ -1243,7 +1253,7 @@ private struct NativeCatalogueExercisePage: View {
     }
 
     private var tabs: some View {
-        SpotterSegments("动作详情分区", options: NativeExerciseDetailTab.allCases, value: $tab, title: \.title)
+        SpotterSegments("动作详情分区", options: NativeExerciseDetailTab.allCases, value: $tab, usesUIKitControl: true, title: \.title)
     }
 
     @ViewBuilder private var guidance: some View {
@@ -1393,8 +1403,15 @@ private struct NativeCatalogueExercisePage: View {
     private func togglePin() async {
         guard !savingPin else { return }
         savingPin = true
+        let wanted = !(profile?["pinned"].bool ?? false)
+        // 保存会替换整条资料。先读到云端最新的备注和视频，避免用空内容盖掉。
+        guard await store.loadProteinPreferences() else {
+            pinError = "暂时无法读取动作资料，请联网后重试。"
+            savingPin = false
+            return
+        }
         var next = profile ?? .object(["name": .string(name), "pinned": .bool(false), "note": .string(""), "videos": .array([])])
-        next["pinned"] = .bool(!next["pinned"].bool)
+        next["pinned"] = .bool(wanted)
         pinError = await store.saveExerciseProfile(next)
         savingPin = false
     }
@@ -2019,7 +2036,8 @@ private struct NativeExerciseLogDetail: View {
 
     private var earlierButton: some View {
         VStack(alignment: .leading, spacing: 5) {
-            if loadFailed { Text("暂时无法读取更早的训练。").font(.caption).foregroundStyle(SpotterPalette.muted) }
+            Text(loadFailed ? "暂时无法读取更早的训练。" : "已读到 \(baseline)，更早的训练还没计入。")
+                .font(.caption).foregroundStyle(SpotterPalette.muted)
             Button { Task { await readOlder(before: baseline) } } label: {
                 Label(loadingMore ? "正在读取" : loadFailed ? "重试读取" : "加载更早的训练",
                       systemImage: "clock.arrow.circlepath")

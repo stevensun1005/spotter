@@ -712,6 +712,12 @@ private struct NativeCreateProgram: View {
     @Environment(\.dismiss) private var dismiss
     @State private var draft: NativeTrainingProgram
     @State private var days: [NativeTrainingProgram.BaseDay]
+    // 每次重建都会生成新的周期编号，所以开始时的内容也要存成状态才能比较。
+    @State private var originalDraft: NativeTrainingProgram
+    @State private var originalDays: [NativeTrainingProgram.BaseDay]
+    /// 取消勾选的训练日。再勾选时放回原来填的动作。
+    @State private var parkedDays: [Int: NativeTrainingProgram.BaseDay] = [:]
+    @State private var confirmingLeave = false
     @State private var editedDay: DayEditor?
     @State private var pending: NativeTrainingProgram?
     @State private var weeklyWeight = "0"
@@ -728,8 +734,18 @@ private struct NativeCreateProgram: View {
         self.save = save
         let start = NativeTrainingProgram.dayString(.now, timeZone: .current)
         let draft = NativeTrainingProgram(startDate: start, phases: [.init(name: "训练阶段", fromWeek: 1, toWeek: 4, color: .mint)])
+        let days: [NativeTrainingProgram.BaseDay] = [1, 3, 5].map {
+            .init(day: $0, plan: NativePlanDraft(day: draft.date(week: 1, day: $0)).plan)
+        }
         _draft = State(initialValue: draft)
-        _days = State(initialValue: [1, 3, 5].map { .init(day: $0, plan: NativePlanDraft(day: draft.date(week: 1, day: $0)).plan) })
+        _days = State(initialValue: days)
+        _originalDraft = State(initialValue: draft)
+        _originalDays = State(initialValue: days)
+    }
+
+    private var changed: Bool {
+        draft != originalDraft || days != originalDays || weeklyWeight != "0" || weeklyReps != "0"
+            || !deloadWeeks.isEmpty || deloadPercent != "80"
     }
 
     var body: some View {
@@ -741,10 +757,18 @@ private struct NativeCreateProgram: View {
             Button(busy ? "正在保存…" : "创建周期草稿") { Task { await submit() } }
                 .buttonStyle(SpotterNativeButtonStyle(primary: true)).disabled(days.isEmpty || busy)
         }
-        .disabled(busy).interactiveDismissDisabled(busy)
+        .disabled(busy).interactiveDismissDisabled(busy || changed)
         .scrollDismissesKeyboard(.interactively)
         .navigationTitle("新建训练周期").navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() }.disabled(busy) } }
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button("取消") { if changed { confirmingLeave = true } else { dismiss() } }.disabled(busy)
+            }
+        }
+        .confirmationDialog("放弃这个周期？", isPresented: $confirmingLeave, titleVisibility: .visible) {
+            Button("放弃", role: .destructive) { dismiss() }
+            Button("继续编辑", role: .cancel) {}
+        } message: { Text("返回后，已填的训练日和动作不会保存。") }
         .sheet(item: $editedDay) { item in
             NavigationStack {
                 if let day = days.first(where: { $0.day == item.day }) {
@@ -787,7 +811,11 @@ private struct NativeCreateProgram: View {
                             updateDay(day.day, templateID: id.isEmpty ? nil : id, plan: plan)
                         }), options: [("", "自定义训练")] + templates.map { ($0.id, $0.title) })
                     }
-                    if !day.plan["title"].string.isEmpty { Text(day.plan["title"].string).font(.footnote).foregroundStyle(SpotterPalette.muted) }
+                    if day.plan["exercises"].array.isEmpty, day.plan["video"].string.isEmpty {
+                        Text("还没填写训练内容").font(.footnote).foregroundStyle(.red)
+                    } else if !day.plan["title"].string.isEmpty {
+                        Text(day.plan["title"].string).font(.footnote).foregroundStyle(SpotterPalette.muted)
+                    }
                     Button("编辑训练", systemImage: "pencil") { editedDay = DayEditor(day: day.day) }.buttonStyle(.spotterPress)
                     if index > 0 {
                         Button("复制上一节内容", systemImage: "document.on.document") {
@@ -812,9 +840,12 @@ private struct NativeCreateProgram: View {
     }
 
     private func toggle(_ day: Int) {
-        if let index = days.firstIndex(where: { $0.day == day }) { days.remove(at: index) }
+        if let index = days.firstIndex(where: { $0.day == day }) { parkedDays[day] = days.remove(at: index) }
         else {
-            days.append(.init(day: day, plan: NativePlanDraft(day: draft.date(week: 1, day: day)).plan))
+            let date = draft.date(week: 1, day: day)
+            var restored = parkedDays.removeValue(forKey: day) ?? .init(day: day, plan: NativePlanDraft(day: date).plan)
+            restored.plan = NativeTrainingProgram.privatePlan(restored.plan, date: date)
+            days.append(restored)
             days.sort { $0.day < $1.day }
         }
     }

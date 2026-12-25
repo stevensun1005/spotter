@@ -1005,7 +1005,7 @@ struct NativeWorkoutView: View {
 
     private var trainingTabs: some View {
         let tabs = showOfficialTemplates ? ["我的计划", "个人模板", "官方模板", "动作库"] : ["我的计划", "个人模板", "动作库"]
-        return SpotterSegments("训练页面", options: tabs, value: $trainingTab,
+        return SpotterSegments("训练页面", options: tabs, value: $trainingTab, usesUIKitControl: true,
                                guideTarget: { $0 == "官方模板" ? .officialTemplates : nil }) { $0 }
     }
 
@@ -1026,9 +1026,8 @@ struct NativeWorkoutView: View {
 
     private func openQueuedCataloguePlan() {
         if let draft = queuedCatalogueDraft {
+            // 保存后才切到「我的计划」。取消时留在动作库原来的位置。
             queuedCatalogueDraft = nil
-            trainingTab = "我的计划"
-            completedPlans = false
             planEditor = draft
         }
     }
@@ -1106,7 +1105,11 @@ struct NativeWorkoutView: View {
         Button { planEditor = NativePlanDraft(day: newPlanDay, template: true) } label: { Label("新建模板", systemImage: "plus") }
             .buttonStyle(SpotterNativeButtonStyle(primary: true))
         if templates.isEmpty {
-            emptyCard("还没有个人模板", symbol: "bookmark", detail: "也可以从现有计划或已完成的打卡另存为模板。")
+            if store.libraryLoaded {
+                emptyCard("还没有个人模板", symbol: "bookmark", detail: "也可以从现有计划或已完成的打卡另存为模板。")
+            } else {
+                emptyCard("个人模板还没读到", symbol: "bookmark", detail: "联网后会自动读取，也可以下拉刷新。")
+            }
         }
         ForEach(workouts, id: \.["id"].string) { personalTemplateCard($0) }
         if !videos.isEmpty {
@@ -1495,6 +1498,7 @@ struct NativeTrainingLaunch: View {
     var startPlan: ((NativeWorkoutEntry) -> Void)?
     var recordNutrition: (() -> Void)?
     var templates: [NativeJSON] = []
+    var templatesLoaded = true
     var startTemplate: ((NativeJSON) -> Void)?
     var guidePreview = false
     @Environment(\.dismiss) private var dismiss
@@ -1620,7 +1624,7 @@ struct NativeTrainingLaunch: View {
 
     @ViewBuilder private var templateChoices: some View {
         if templates.isEmpty {
-            Text("还没有个人模板。可在「训练 → 个人模板」创建。")
+            Text(templatesLoaded ? "还没有个人模板。可在「训练 → 个人模板」创建。" : "个人模板还没读到。联网后会自动读取。")
                 .font(.subheadline).foregroundStyle(.white.opacity(0.75))
                 .frame(maxWidth: .infinity, alignment: .leading)
         } else {

@@ -171,6 +171,8 @@ actor NativeAPI {
         settings.httpCookieStorage = nil
         settings.urlCredentialStorage = nil
         settings.urlCache = nil
+        // 每个请求自己设时限，这里只要不比最长的那个更短。
+        settings.timeoutIntervalForRequest = 70
         self.session = URLSession(configuration: settings, delegate: NativeNoRedirect(), delegateQueue: nil)
     }
 
@@ -304,7 +306,15 @@ actor NativeAPI {
         let destination = configuration.betaSocialAPI(for: parts.percentEncodedPath, enabled: betaSocialEnabled) ?? configuration
         let route = parts.percentEncodedPath + (parts.percentEncodedQuery.map { "?" + $0 } ?? "")
         guard let url = URL(string: destination.origin + route), destination.contains(url) else { throw NativeAPIError.invalidRequest }
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 35)
+        let timeout: TimeInterval
+        switch (parts.path, method) {
+        // 起草计划时服务器最多用 55 秒，识别照片最多 35 秒，中途没有任何返回。
+        case ("/api/ai-coach", "POST"), ("/api/food-photo", "POST"): timeout = 65
+        // 这台手机已经退出，通知服务器只是补充，不让登录页一直等。
+        case ("/api/auth/sign-out", _): timeout = 8
+        default: timeout = 35
+        }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
         request.httpMethod = method
         request.httpShouldHandleCookies = false
         request.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -350,6 +360,11 @@ final class NativeAccount: NSObject, ObservableObject, ASWebAuthenticationPresen
     /// The saved session could not be read, usually because iOS woke the app while the phone was locked.
     @Published private(set) var isSessionLocked = false
     @Published private(set) var errorMessage: String?
+    /// 登录页的普通说明，例如账号已删除。
+    @Published private(set) var notice: String?
+    @Published private(set) var isSigningOut = false
+    /// 打开 App 时没连上服务器。回到前台或点「重新连接」时再试。
+    @Published private(set) var needsReconnect = false
 
     private var provisionedHandleOwner: String?
     private var browser: ASWebAuthenticationSession?
@@ -358,11 +373,13 @@ final class NativeAccount: NSObject, ObservableObject, ASWebAuthenticationPresen
 
     init(api: NativeAPI = NativeAPI()) { self.api = api; super.init() }
 
-    func restore() async {
+    /// `quietly` 不切到启动画面，登录页里已填的内容保留。
+    func restore(quietly: Bool = false) async {
         guard !isBusy else { return }
-        isRestoring = profile == nil
+        isRestoring = profile == nil && !quietly
         defer { isRestoring = false }
         await perform {
+            needsReconnect = true
             await api.observeExpiry { [weak self] in
                 self?.clearProfile()
                 self?.errorMessage = "登录已过期，请重新登录。"
@@ -393,6 +410,7 @@ final class NativeAccount: NSObject, ObservableObject, ASWebAuthenticationPresen
             }
             if profile == nil { providerStatus.clearLinks() }
             try await refreshProviderStatus()
+            needsReconnect = false
         }
     }
 
@@ -403,7 +421,9 @@ final class NativeAccount: NSObject, ObservableObject, ASWebAuthenticationPresen
             let signedIn = try await api.finishLogin("/api/auth/sign-in", body: JSONEncoder().encode(entry), requireOAuthStatus: false)
             if allowAI { NativeCoachConsent.allow(owner: signedIn.id) }
             profile = signedIn
+            notice = nil
             try await refreshProviderStatus()
+            needsReconnect = false
         }
     }
 
@@ -412,8 +432,23 @@ final class NativeAccount: NSObject, ObservableObject, ASWebAuthenticationPresen
     func linkApple() async { await oauth(.apple, mode: .link) }
     func linkGoogle() async { await oauth(.google, mode: .link) }
 
+    /// 账号在服务器上已经删掉。马上清掉本机登录，再把结果留在登录页，否则下一次请求会显示「登录已过期」。
+    func finishDeletion(_ message: String) async {
+        do {
+            _ = try await api.signOut { [weak self] in self?.showDeleted(message) }
+        } catch { showDeleted(message) }
+    }
+
+    private func showDeleted(_ message: String) {
+        clearProfile()
+        errorMessage = nil
+        notice = message
+    }
+
     func signOut() async {
         await perform {
+            isSigningOut = true
+            defer { isSigningOut = false }
             let revoked = try await api.signOut { [weak self] in self?.clearProfile() }
             if !revoked { errorMessage = "已在此手机退出，暂时无法通知服务器。" }
         }
@@ -510,9 +545,11 @@ final class NativeAccount: NSObject, ObservableObject, ASWebAuthenticationPresen
                 let signedIn = try await api.finishLogin(endpoint, body: result, requireOAuthStatus: true)
                 if allowAI { NativeCoachConsent.allow(owner: signedIn.id) }
                 profile = signedIn
+                notice = nil
             case .link: try await api.finishLink(endpoint, body: result)
             }
             try await refreshProviderStatus()
+            needsReconnect = false
         }
     }
 

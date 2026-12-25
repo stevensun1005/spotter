@@ -26,10 +26,17 @@ struct NativeSocialNotification: Decodable, Identifiable, Equatable {
 
     var symbol: String { kind == .buddyReminder ? "bell.badge" : "dumbbell" }
 
-    var timeLabel: String {
-        let date = try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(createdAt)
-        let fallback = try? Date.ISO8601FormatStyle().parse(createdAt)
-        return (date ?? fallback)?.formatted(date: .abbreviated, time: .shortened) ?? ""
+    var timeLabel: String { created?.formatted(date: .abbreviated, time: .shortened) ?? "" }
+
+    /// 打开对方资料时看哪一天。服务器没给训练日期时，用通知当天。提醒训练看今天。
+    var day: String? {
+        if let date { return date }
+        return kind == .friendWorkout ? created.map { spotterDay($0) } : nil
+    }
+
+    private var created: Date? {
+        (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(createdAt))
+            ?? (try? Date.ISO8601FormatStyle().parse(createdAt))
     }
 }
 

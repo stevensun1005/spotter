@@ -302,6 +302,8 @@ struct NativeCoachView: View {
         var lastDrink: SavedDrink?
         @Published var pendingProteinPhotoPrompt: String?
         var recommendationQuery: NativeCoachRecommendationQuery?
+        /// 还没发出的文字。收起面板再打开时放回输入栏。
+        var unsentText = ""
     }
 
     private static var activeConversations: [ConversationAccount: Conversation] = [:]
@@ -417,6 +419,7 @@ struct NativeCoachView: View {
         self.workoutStore = workoutStore
         _sharingAllowed = AppStorage(wrappedValue: false, NativeCoachConsent.key(owner))
         _session = ObservedObject(wrappedValue: session)
+        _text = State(initialValue: session.unsentText)
         entryMeal = initialMeal ?? "加餐"
     }
 
@@ -752,7 +755,13 @@ struct NativeCoachView: View {
                         if !session.planDrafts.isEmpty { planPreview.transition(panelTransition) }
                         if let draft = session.mealDraft { mealPreview(draft).transition(panelTransition) }
                         if session.pendingDrink != nil || session.duplicateDrink != nil { drinkFollowup.transition(panelTransition) }
-                        if let error { message(Line(role: "error", content: error)).transition(panelTransition) }
+                        Group {
+                            if let error { message(Line(role: "error", content: error)).transition(panelTransition) }
+                            // 问卷答完后没生成成功：保留答案，可以直接再试。
+                            if guidedDraft != nil, !session.busy, !showGuide, !sendGuidedAfterClosing {
+                                coachPrimary("按刚才的选择重新生成") { submit(.guided) }
+                            }
+                        }
                         if session.busy {
                             ProgressView("教练正在回复").font(.footnote).tint(accent.fill)
                                 .padding(.vertical, 6).transition(.opacity)
@@ -774,7 +783,7 @@ struct NativeCoachView: View {
                     } catch {}
                 }
             }
-            composer
+            composer.onChange(of: text) { session.unsentText = $0 }
         }
     }
 
@@ -1241,7 +1250,7 @@ struct NativeCoachView: View {
         let menu = Menu {
             Button("拍照", systemImage: "camera") {
                 editingMessage = false
-                camera = true
+                openCamera()
             }.disabled(!canUseCamera)
             Button("相册", systemImage: "photo.on.rectangle") {
                 editingMessage = false
@@ -1400,7 +1409,19 @@ struct NativeCoachView: View {
         guard !session.isTextMealDraft else { return }
         session.lines += [Line(role: "local-user", content: "拍照记饮食"),
                   Line(role: "meal", content: "用输入栏旁的加号拍照或选照片。写下食物和份量后，可以识别并记餐。")]
-        if canUseCamera { camera = true } else { showPhotoPicker = true }
+        if canUseCamera { openCamera() } else { showPhotoPicker = true }
+    }
+
+    /// 相机权限被关掉时系统只给黑屏，所以先检查，再改用相册。
+    private func openCamera() {
+        Task {
+            if await AVCaptureDevice.requestAccess(for: .video) {
+                camera = true
+            } else {
+                error = "没有相机权限。可在 iPhone「设置 → 训练搭子」里允许使用相机，或从相册选择照片。"
+                showPhotoPicker = true
+            }
+        }
     }
 
     private func askWeight() {
@@ -1898,7 +1919,12 @@ struct NativeCoachView: View {
             } else {
                 SpotterMenuPicker("餐次", selection: mealSelection, options: mealOptions)
                     .disabled(session.busy)
-                coachPrimary("添加到\(meal)") { Task { await retryMeal(draft) } }
+                HStack(spacing: 12) {
+                    coachPrimary("添加到\(meal)") { Task { await retryMeal(draft) } }
+                    Button("不记这餐", action: discardPhotoMeal)
+                        .font(.footnote.weight(.semibold)).frame(minHeight: 44)
+                        .buttonStyle(.spotterPress).disabled(session.busy)
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -2050,8 +2076,12 @@ struct NativeCoachView: View {
                 request["priorDraft"] = ["plans": session.planDrafts.map(\.data)]
                 let dates = session.planDrafts.map(\.date).compactMap { nativePlanDate($0) }.sorted()
                 if let first = dates.first, let last = dates.last, attachingPlans == false {
-                    request["date"] = spotterDay(first)
-                    request["draftDays"] = min(28, max(7, 1 + (Calendar.current.dateComponents([.day], from: first, to: last).day ?? 0)))
+                    // 服务器只接受从这天起的日期。从今天算起放得下就从今天开始，这样也能把第一堂提前。
+                    let today = Calendar.current.startOfDay(for: .now)
+                    let days = { (start: Date) in 1 + (Calendar.current.dateComponents([.day], from: start, to: last).day ?? 0) }
+                    let start = today < first && days(today) <= 28 ? today : first
+                    request["date"] = spotterDay(start)
+                    request["draftDays"] = min(28, max(7, days(start)))
                 }
             }
             let result = try await api.spotterSend("/api/ai-coach", body: request)
@@ -2077,7 +2107,14 @@ struct NativeCoachView: View {
                 }
                 session.planDrafts = revised
             }
-        } catch { await showRequestFailure(error) }
+        } catch {
+            // 没发出去的话放回输入栏，不用重新打字。
+            if selection == nil, session.lines.indices.contains(messageIndex), session.lines[messageIndex].role == "local-user" {
+                session.lines.remove(at: messageIndex)
+                if cleanText.isEmpty { text = user.content }
+            }
+            await showRequestFailure(error)
+        }
     }
 
     private func applyTextMeal(_ action: ChatResponse.MealAction, reply: String, anchorDate: String, savedMealID: String?) async throws {
@@ -2106,6 +2143,14 @@ struct NativeCoachView: View {
             session.isTextMealDraft = true
             try await saveMeal(draft)
         }
+    }
+
+    private func discardPhotoMeal() {
+        session.mealDraft = nil
+        session.mealEstimate = nil
+        session.meal = nil
+        error = nil
+        session.lines.append(Line(role: "local", content: "这餐不再重试。可以在饮食日记核对有没有记上。"))
     }
 
     private func discardTextMealRetry() {

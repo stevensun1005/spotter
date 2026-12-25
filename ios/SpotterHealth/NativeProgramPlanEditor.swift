@@ -14,6 +14,10 @@ struct NativeProgramPlanEditor: View {
     @State private var templateID = ""
     @State private var catalogueSelection: CatalogueSelection?
     @State private var issue: String?
+    @State private var original: NativeJSON
+    @State private var confirmingLeave = false
+
+    private var changed: Bool { plan != original || moves != original["exercises"].array }
 
     init(plan: NativeJSON, date: String, store: NativeWorkoutStore?, templates: [NativeProgramTemplate] = [], save: @escaping (NativeJSON) -> Void) {
         self.date = date
@@ -22,6 +26,7 @@ struct NativeProgramPlanEditor: View {
         self.save = save
         _plan = State(initialValue: plan)
         _moves = State(initialValue: plan["exercises"].array)
+        _original = State(initialValue: plan)
     }
 
     var body: some View {
@@ -64,9 +69,16 @@ struct NativeProgramPlanEditor: View {
         .scrollDismissesKeyboard(.interactively)
         .navigationTitle("编辑这一节").navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+            ToolbarItem(placement: .cancellationAction) {
+                Button("取消") { if changed { confirmingLeave = true } else { dismiss() } }
+            }
             ToolbarItem(placement: .confirmationAction) { Button("完成编辑", action: submit).fontWeight(.bold) }
         }
+        .interactiveDismissDisabled(changed)
+        .confirmationDialog("放弃这次编辑？", isPresented: $confirmingLeave, titleVisibility: .visible) {
+            Button("放弃更改", role: .destructive) { dismiss() }
+            Button("继续编辑", role: .cancel) {}
+        } message: { Text("返回后，这一节的修改不会保存。") }
         .sheet(item: $catalogueSelection) { selection in
             if let store {
                 NavigationStack {

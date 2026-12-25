@@ -43,7 +43,8 @@ struct NativeGymPreferences: Codable, Equatable {
 
     var catalogueGear: Set<String> {
         let selected = gym.gear
-        guard !selected.isEmpty else { return [] }
+        // 全部勾选就是不限器械。清单里没有的器械（曲杆、六角杠、TRX 等）也一起显示。
+        guard !selected.isEmpty, !allSelected else { return [] }
         var gear = selected
         if selected.contains("band") { gear.insert("resistance band") }
         if selected.contains("barbell") { gear.insert("olympic barbell") }
@@ -631,7 +632,7 @@ struct NativeCatalogIndex: Sendable {
         let matching = (rows + customRows).filter { row in
             guard matchesArea(row, area) else { return false }
             if equipment.isEmpty, !gear.isEmpty, row.equipment != "body weight",
-               !(row.isPersonal && row.equipment.isEmpty), !gear.contains(row.equipment) { return false }
+               !row.isPersonal, !gear.contains(row.equipment) { return false }
             if scope == .pinned && !favoriteNames.contains(row.normalizedName) { return false }
             if scope == .frequent && !frequentNames.contains(row.normalizedName) { return false }
             if !preferredMuscles.isEmpty {

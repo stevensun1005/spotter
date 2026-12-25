@@ -82,6 +82,7 @@ final class NativeWorkoutStore: ObservableObject {
     @Published private(set) var proteinProducts: [NativeJSON] = []
     @Published private(set) var defaultProteinProductID: String?
     @Published private(set) var tracksWorkoutProtein = false
+    @Published private(set) var libraryLoaded = false
     @Published private(set) var libraryRows: [NativeJSON] = [] {
         didSet { catalogueProfiles = libraryRows.filter { $0["kind"].string == "exercise" }.map { $0["item"] } }
     }
@@ -301,6 +302,9 @@ final class NativeWorkoutStore: ObservableObject {
             recentHistoryStart = snapshot.historyFrom
             widgetHistory = snapshot.widgetHistory
             viewerAnatomyVariant = snapshot.viewerAnatomyVariant
+            // init 里赋值不会触发 didSet，动作资料要一起放回。
+            libraryRows = snapshot.library ?? []
+            catalogueProfiles = libraryRows.filter { $0["kind"].string == "exercise" }.map { $0["item"] }
             entries = snapshot.entries.filter { $0.owner == owner }
             rebuildEntries()
         } else { rebuildLogs() }
@@ -360,6 +364,8 @@ final class NativeWorkoutStore: ObservableObject {
         let historyFrom: String?
         let widgetHistory: WidgetHistory?
         let viewerAnatomyVariant: NativeAnatomyVariant?
+        /// 个人模板和动作资料，没有信号时也能从模板开练。
+        var library: [NativeJSON]? = nil
     }
 
     private struct WidgetHistory: Codable {
@@ -398,7 +404,8 @@ final class NativeWorkoutStore: ObservableObject {
         let history = own.filter { $0.kind == "log" }.sorted { $0.updated > $1.updated }.prefix(120)
         let snapshot = Snapshot(origin: origin, owner: owner, entries: scheduled + history,
                                 completedPlanIds: completedPlanIds.sorted(), historyFrom: recentHistoryStart,
-                                widgetHistory: widgetHistory, viewerAnatomyVariant: viewerAnatomyVariant)
+                                widgetHistory: widgetHistory, viewerAnatomyVariant: viewerAnatomyVariant,
+                                library: libraryRows.filter { ["template", "exercise"].contains($0["kind"].string) })
         Self.snapshotQueue.async { try? Self.writeLocal(snapshot, to: snapshotURL) }
     }
 
@@ -605,7 +612,7 @@ final class NativeWorkoutStore: ObservableObject {
     func loadEarlierHistory(before: String) async -> String? {
         guard let first = nativePlanDate(before),
               let end = Calendar.current.date(byAdding: .day, value: -1, to: first),
-              let begin = Calendar.current.date(byAdding: .day, value: -30, to: end) else { return nil }
+              let begin = Calendar.current.date(byAdding: .day, value: -89, to: end) else { return nil }
         let next = NativeWorkoutSession.day(begin)
         return await loadHistoryPage(from: next, through: NativeWorkoutSession.day(end)) ? next : nil
     }
@@ -646,19 +653,23 @@ final class NativeWorkoutStore: ObservableObject {
         if viewerName != name { viewerName = name }
     }
 
-    func loadProteinPreferences() async {
+    /// 读取个人模板、动作资料和蛋白粉设置。读到最新内容时返回 true。
+    @discardableResult
+    func loadProteinPreferences() async -> Bool {
         let revision = localRevision
         let edit = entryRevision
         do {
             let data = try await api.request("/api/library", method: "GET", json: nil, for: owner)
-            guard revision == localRevision, edit == entryRevision else { return }
+            guard revision == localRevision, edit == entryRevision else { return false }
             let library = try JSONDecoder().decode(NativeJSON.self, from: data)
             let rows = library["rows"].array
             if libraryRows != rows {
                 let schedule = libraryRows.first { $0["kind"].string == "schedule" }
                 libraryRows = rows
                 if schedule != rows.first(where: { $0["kind"].string == "schedule" }) { widgetRevision &+= 1 }
+                saveSnapshot()
             }
+            if !libraryLoaded { libraryLoaded = true }
             let products = rows.first { $0["kind"].string == "protein-warehouse" }?["products"].array ?? []
             if proteinProducts != products { proteinProducts = products }
             let preference = rows.first { $0["kind"].string == "protein-preference" }
@@ -666,11 +677,13 @@ final class NativeWorkoutStore: ObservableObject {
             if defaultProteinProductID != productID { defaultProteinProductID = productID }
             let tracks = preference.map { $0["enabled"] != .bool(false) } ?? !products.isEmpty
             if tracksWorkoutProtein != tracks { tracksWorkoutProtein = tracks }
+            return true
         } catch { /* Training can continue; no guessed or stale recipe is selected after an unreadable warehouse. */
-            guard revision == localRevision, edit == entryRevision else { return }
+            guard revision == localRevision, edit == entryRevision else { return false }
             proteinProducts = []
             defaultProteinProductID = nil
             tracksWorkoutProtein = false
+            return false
         }
     }
 
@@ -722,6 +735,7 @@ final class NativeWorkoutStore: ObservableObject {
         watchHistory = nil
         active = nil; pendingCheckins = []; rejectedCheckins = [:]; entries = []; room = .null
         libraryRows = []
+        libraryLoaded = false
         viewerAnatomyVariant = nil
         proteinProducts = []; defaultProteinProductID = nil; tracksWorkoutProtein = false
         if let cacheURL { try? FileManager.default.removeItem(at: cacheURL) }

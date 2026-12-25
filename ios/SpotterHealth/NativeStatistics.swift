@@ -366,7 +366,7 @@ struct NativeSpotterStats: View {
     var body: some View {
         let request = page == .overview ? statisticsRequest : nil
         return VStack(spacing: 6) {
-            SpotterSegments("统计页面", options: Page.allCases, value: $page, title: \.rawValue)
+            SpotterSegments("统计页面", options: Page.allCases, value: $page, usesUIKitControl: true, title: \.rawValue)
                 .padding(.horizontal, 14)
             if page == .overview {
                 ScrollView {
@@ -831,7 +831,7 @@ private func stepButton(_ name: String, symbol: String, compact: Bool = false, a
     if compact {
         Button(action: action) {
             Image(systemName: symbol).font(.footnote.weight(.semibold))
-                .frame(width: 34, height: 30)
+                .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }.buttonStyle(.spotterPress).accessibilityLabel(name)
     } else {
@@ -1123,8 +1123,11 @@ private struct SecondaryPerformance: View {
         var result = [String: Result]()
         for entry in records {
             guard let session = entry.session else { continue }
-            for (index, move) in session.plan.exercises.enumerated() where !move["warmup"].bool && session.rows.indices.contains(index) {
-                let title = move["name"].string
+            for (index, move) in session.plan.exercises.enumerated() where session.rows.indices.contains(index) {
+                // 去掉「A1」这类编号再比较，同一个动作不会分成两张卡片。热身动作不计入。
+                let label = NativeExerciseLabel(move)
+                guard !label.warmup else { continue }
+                let title = label.name
                 let identifier = move["catalogueId"].string
                 let key = identifier.isEmpty ? title.lowercased() : identifier
                 let factor = move["unit"].string == "lb" ? 0.45359237 : 1

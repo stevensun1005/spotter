@@ -375,10 +375,6 @@ struct NativeAgentAccessView: View {
             }
             .presentationDragIndicator(.visible)
         }
-        .onDisappear {
-            issued = nil
-            tokenCopied = false
-        }
         .alert("撤销这个 Agent 连接？", isPresented: Binding(
             get: { revokeCandidate != nil }, set: { if !$0 { revokeCandidate = nil } }
         ), presenting: revokeCandidate) { connection in
@@ -433,7 +429,7 @@ struct NativeAgentAccessView: View {
             .accessibilityIdentifier("spotter-agent-copy-prompt")
             if let issued {
                 Divider()
-                Text("把令牌填入 AI 工具的凭据栏。粘贴提示词并让 AI 测试连接后，回这里验证。")
+                Text("令牌只在这次显示，离开本页后不能再复制。把它填入 AI 工具的凭据栏，粘贴提示词并让 AI 测试连接后，回这里验证。")
                     .font(.footnote).foregroundStyle(SpotterPalette.muted)
                 Button(tokenCopied ? "已复制令牌" : "复制令牌", systemImage: "key.horizontal") {
                     UIPasteboard.general.setItems([[UTType.plainText.identifier: issued.token]],

@@ -456,6 +456,14 @@ private struct SpotterUIKitSegments<Option: Hashable>: UIViewRepresentable {
                 control.setTitle(title, forSegmentAt: index)
             }
         }
+        // 系统分段控件的字号不会随文字大小变化。最多放到 xxLarge，五个中文标题在窄屏上仍放得下。
+        let size = UIContentSizeCategory(min(context.environment.dynamicTypeSize, .xxLarge))
+        if context.coordinator.textSize != size {
+            context.coordinator.textSize = size
+            let font = UIFont.preferredFont(forTextStyle: .footnote, compatibleWith: UITraitCollection(preferredContentSizeCategory: size))
+            control.setTitleTextAttributes([.font: font], for: .normal)
+            control.setTitleTextAttributes([.font: UIFont.systemFont(ofSize: font.pointSize, weight: .semibold)], for: .selected)
+        }
         let selected = options.firstIndex(of: value) ?? UISegmentedControl.noSegment
         if control.selectedSegmentIndex != selected { control.selectedSegmentIndex = selected }
     }
@@ -466,6 +474,7 @@ private struct SpotterUIKitSegments<Option: Hashable>: UIViewRepresentable {
 
     final class Coordinator: NSObject {
         var select: (Int) -> Void = { _ in }
+        var textSize: UIContentSizeCategory?
 
         @objc func selectionChanged(_ control: UISegmentedControl) {
             select(control.selectedSegmentIndex)

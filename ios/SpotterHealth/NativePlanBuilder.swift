@@ -51,7 +51,8 @@ struct NativePlanEditorPanel: View {
     private var linked: Bool { !draft.isTemplate && !draft.plan["templateId"].string.isEmpty }
     private var moves: [NativeJSON] { draft.plan["exercises"].array }
     private var totalSets: Int { moves.reduce(0) { $0 + max(1, Int($1["sets"].number)) } }
-    private var changed: Bool { draft.plan != original }
+    private var changed: Bool { draft.plan != original || !typedMoveName.isEmpty }
+    private var typedMoveName: String { moveName.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var kindName: String { draft.isTemplate ? "模板" : "计划" }
     private var title: String {
         if reviewed != nil { return "核对计划" }
@@ -109,7 +110,7 @@ struct NativePlanEditorPanel: View {
         .sheet(isPresented: $showsDetails) { details }
         .fullScreenCover(isPresented: $showsPicker) {
             if let store {
-                NativePlanExercisePicker(store: store, kindName: kindName, remaining: { 30 - moves.count }) { entry in
+                NativePlanExercisePicker(store: store, browsing: pickerBrowsing, kindName: kindName, remaining: { 30 - moves.count }) { entry in
                     appendMove(NativeCataloguePlanMove.planMove(entry))
                 }
             }
@@ -387,14 +388,14 @@ struct NativePlanEditorPanel: View {
     private func setsStepper(_ index: Int, value: Int) -> some View {
         VStack(spacing: 2) {
             Text("组数").font(.system(size: 10, weight: .semibold)).foregroundStyle(SpotterPalette.muted)
-            HStack(spacing: 2) {
+            HStack(spacing: 0) {
                 Button { setMove(index, key: "sets", value: .number(Double(max(1, value - 1)))) } label: {
-                    Image(systemName: "minus").font(.system(size: 13, weight: .bold)).frame(width: 30, height: 30).contentShape(Rectangle())
+                    Image(systemName: "minus").font(.system(size: 13, weight: .bold)).frame(width: 34, height: 40).contentShape(Rectangle())
                 }
                 .buttonStyle(.spotterPress).disabled(value <= 1).accessibilityLabel("减少一组")
                 Text("\(value)").font(.system(size: 19, weight: .bold)).monospacedDigit().frame(minWidth: 24)
                 Button { setMove(index, key: "sets", value: .number(Double(min(30, value + 1)))) } label: {
-                    Image(systemName: "plus").font(.system(size: 13, weight: .bold)).frame(width: 30, height: 30).contentShape(Rectangle())
+                    Image(systemName: "plus").font(.system(size: 13, weight: .bold)).frame(width: 34, height: 40).contentShape(Rectangle())
                 }
                 .buttonStyle(.spotterPress).disabled(value >= 30).accessibilityLabel("增加一组")
             }
@@ -611,6 +612,14 @@ struct NativePlanEditorPanel: View {
 
     private func commit(thenStart: Bool = false) async {
         focusedField = nil
+        // 名称已经输入、还没点「+」的动作也算在内。
+        if !typedMoveName.isEmpty {
+            guard moves.count < 30 else {
+                error = "一个\(kindName)最多 30 个动作。请清空「手动输入动作名称」再保存。"
+                return
+            }
+            addManualMove()
+        }
         if draft.plan["title"].string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             draft.plan["title"] = .string("未命名" + kindName)
         }
@@ -638,6 +647,8 @@ struct NativePlanEditorPanel: View {
             }
         } else if let message = await store.savePlan(id: draft.id, data: draft.plan, revision: draft.revision) {
             error = message
+            // 计划在别处变更过：读一次最新内容，返回后看到的就是新的。
+            await store.load()
             return
         }
         saved(draft.plan["date"].string)
@@ -679,7 +690,8 @@ private struct NativePlanNumberField: View {
             .accessibilityLabel(label)
             .onAppear { text = Self.format(value) }
             .onChange(of: text) { entry in
-                guard let parsed = Self.parse(entry) else { return }
+                // 清空重量等于没有重量。次数和秒数清空时等用户输入新数字。
+                guard let parsed = Self.parse(entry) ?? (decimal && entry.trimmingCharacters(in: .whitespaces).isEmpty ? 0 : nil) else { return }
                 if parsed != value { set(parsed) }
             }
             .onChange(of: value) { current in
@@ -704,6 +716,8 @@ private struct NativePlanNumberField: View {
 /// 计划编辑器的动作库选择页：沿用「动作库」的部位栏和器械筛选，可连续添加多个动作。
 private struct NativePlanExercisePicker: View {
     @ObservedObject var store: NativeWorkoutStore
+    /// 由编辑器保留，再次添加动作时接着用上次的部位和筛选。
+    let browsing: NativeCatalogueBrowsingState
     let kindName: String
     let remaining: () -> Int
     let add: (NativeCatalogEntry) -> Bool
@@ -715,7 +729,7 @@ private struct NativePlanExercisePicker: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                NativeCatalogueBrowser(store: store) { entry in
+                NativeCatalogueBrowser(store: store, browsing: browsing) { entry in
                     if add(entry) {
                         withAnimation(motion) {
                             added.append(entry.name)

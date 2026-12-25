@@ -12,8 +12,7 @@ struct NativeSettings: View {
     @State private var showDelete = false
     @State private var working = false
     @State private var note: String?
-    @State private var deleted = false
-    @State private var revokeInSettings = false
+    @State private var confirmsSignOut = false
     @State private var handle: NativeHandleProfile?
     @State private var username = ""
     @State private var usernameTag = ""
@@ -361,9 +360,13 @@ struct NativeSettings: View {
             }
 
             SecondaryGroup {
-                Button { Task { await account.signOut() } } label: {
+                Button { confirmsSignOut = true } label: {
                     SecondaryRow(title: "退出当前账号", icon: "rectangle.portrait.and.arrow.right", accessory: nil)
                 }.buttonStyle(.spotterPress).disabled(account.isBusy)
+                    .confirmationDialog("退出当前账号？", isPresented: $confirmsSignOut, titleVisibility: .visible) {
+                        Button("退出", role: .destructive) { Task { await account.signOut() } }
+                        Button("取消", role: .cancel) {}
+                    } message: { Text("还没上传的训练会留在这台手机，重新登录同一账号后继续上传。") }
             }
         }
         .sheet(isPresented: $showProfileEditor) { profileEditor }
@@ -395,11 +398,6 @@ struct NativeSettings: View {
             Button("删除账号和数据", role: .destructive) { Task { await deleteAccount() } }
             Button("取消", role: .cancel) {}
         } message: { Text("你的训练、饮食、计划和登录绑定会一并删除。") }
-        .alert("账号已删除", isPresented: $deleted) {
-            Button("完成") { Task { await account.signOut() } }
-        } message: {
-            if revokeInSettings { Text("可在 iPhone「设置 → 你的姓名 → 通过 Apple 登录」中撤销训练搭子的 Apple 授权。") }
-        }
     }
 
     private var nicknameContent: some View {
@@ -584,10 +582,11 @@ struct NativeSettings: View {
         do {
             let response = try await account.api.spotterSend("/api/auth/delete-account", body: ["expectedOwner": owner, "confirm": true])
             let result = try JSONSerialization.jsonObject(with: response) as? [String: Any]
-            revokeInSettings = result?["appleRevocation"] as? String == "manual"
+            let revokeInSettings = result?["appleRevocation"] as? String == "manual"
             onDeleted()
             NativeCoachConsent.revoke(owner: owner)
-            deleted = true
+            await account.finishDeletion("账号已删除。" + (revokeInSettings
+                ? "可在 iPhone「设置 → 你的姓名 → 通过 Apple 登录」中撤销训练搭子的 Apple 授权。" : ""))
         } catch { note = error.localizedDescription }
     }
 }
@@ -790,7 +789,9 @@ private struct NativeCoachMessageUsage: View {
                     .fontWeight(.semibold).monospacedDigit()
             }.font(.subheadline)
             ProgressView(value: Double(limit - remaining), total: Double(max(1, limit))).tint(SpotterPalette.accent)
-            if let time = ISO8601DateFormatter().date(from: reset) {
+            // 服务器的时间带毫秒，默认格式读不出来。
+            if let time = (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(reset))
+                ?? ISO8601DateFormatter().date(from: reset) {
                 Text("重置于 \(time.formatted(date: .abbreviated, time: .shortened))")
                     .font(.caption).foregroundStyle(SpotterPalette.muted)
             }

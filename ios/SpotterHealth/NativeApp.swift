@@ -341,8 +341,9 @@ struct NativeSpotterApp: View {
     }
 
     private func retryLockedRestore() {
-        guard account.isSessionLocked, account.profile == nil, !account.isBusy else { return }
-        Task { await account.restore() }
+        let locked = account.isSessionLocked && account.profile == nil
+        guard locked || account.needsReconnect, !account.isBusy else { return }
+        Task { await account.restore(quietly: !locked) }
     }
 
     private func clearTrainingLiveActivity() {
@@ -712,7 +713,17 @@ private struct NativeSignIn: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityIdentifier("spotter-login-error")
             }
-            if account.isBusy { ProgressView("正在登录").font(.footnote) }
+            if let notice = account.notice {
+                Text(notice).font(.footnote).foregroundStyle(SpotterPalette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if account.isBusy {
+                ProgressView(account.isSigningOut ? "正在退出" : account.needsReconnect ? "正在连接" : "正在登录").font(.footnote)
+            } else if account.needsReconnect {
+                Button("重新连接") { Task { await account.restore(quietly: true) } }
+                    .font(.footnote.weight(.semibold)).frame(minHeight: 44)
+            }
         }
         .padding(.horizontal, 16)
         .padding(.top, 16)
@@ -930,6 +941,8 @@ private struct NativeSpotterTabs: View {
     /// 各标签页的导航栈。自绘底栏再点一次当前标签时，用它退回该标签的首页。
     @State private var tabStacks = NativeTabStacks()
     @State private var showCoach = false
+    /// 正在为锁屏活动、小组件或通知收起当前页面。
+    @State private var closingForLink = false
     @State private var launchAfterCoach = false
     @State private var coachPresentationActive = false
     @State private var coachUsesMainWindow = false
@@ -1154,6 +1167,7 @@ private struct NativeSpotterTabs: View {
             coachPanel
         }
         .fullScreenCover(isPresented: $showSettings, onDismiss: {
+            closingForLink = false
             if replayWelcomeAfterSettings {
                 replayWelcomeAfterSettings = false
                 showWelcome = true
@@ -1197,6 +1211,7 @@ private struct NativeSpotterTabs: View {
                 .presentationDragIndicator(.visible)
         }
         .fullScreenCover(isPresented: $showNutrition, onDismiss: {
+            closingForLink = false
             widgetNutritionEntry = nil
             widgetNutritionRequest = nil
             nutritionUsesHomeDate = false
@@ -1224,6 +1239,7 @@ private struct NativeSpotterTabs: View {
                                  scheduled: workouts.todayPendingPlans, startPlan: { queueTrainingLaunch(.plan($0)) },
                                  recordNutrition: showsNutrition ? { queueTrainingLaunch(.nutrition(homeDate)) } : nil,
                                  templates: workouts.libraryRows.filter { $0["kind"].string == "template" && !$0["id"].string.isEmpty },
+                                 templatesLoaded: workouts.libraryLoaded,
                                  startTemplate: { queueTrainingLaunch(.template($0)) },
                                  guidePreview: guideStep == .workoutLaunch)
                 .presentationDetents([.medium, .large])
@@ -1305,6 +1321,7 @@ private struct NativeSpotterTabs: View {
     }
 
     private func stageSocialNotification() {
+        if !showActiveWorkout, socialNotifications.belongs(to: owner), socialNotifications.requestedItem != nil { closeCoverForLink() }
         guard isAvailableForWidget, !showActiveWorkout, socialNotifications.belongs(to: owner),
               let item = socialNotifications.requestedItem else { return }
         if showsFriends { selected = .friends }
@@ -1556,7 +1573,7 @@ private struct NativeSpotterTabs: View {
     }
 
     private var isAvailableForWidget: Bool {
-        didFinishWelcome && guideStep == nil &&
+        didFinishWelcome && guideStep == nil && !closingForLink &&
         !showWelcome && !coachPresentationActive && !showSettings && !showPlanImport && !showPrograms &&
         !showNutrition && !showRest && !showBody && !showTrainingLaunch &&
         workoutReceipt == nil && inboundInviteConfirmation == nil &&
@@ -1566,10 +1583,15 @@ private struct NativeSpotterTabs: View {
     private func stageWidgetDestination() {
         if showNutrition, didFinishWelcome, guideStep == nil, let destination = widgetDestination, destination.opensNutrition {
             // 饮食详情已经打开：交给这一页处理，否则要等它关闭才会弹出。
+            if coachPresentationActive {
+                closeCoverForLink()
+                return
+            }
             widgetDestination = nil
-            if !coachPresentationActive { widgetNutritionRequest = .init(entry: nutritionWidgetEntry(destination)) }
+            widgetNutritionRequest = .init(entry: nutritionWidgetEntry(destination))
             return
         }
+        if widgetDestination != nil { closeCoverForLink() }
         guard isAvailableForWidget, let destination = widgetDestination else { return }
         if showActiveWorkout, !destination.opensWorkout {
             showActiveWorkout = false
@@ -1610,6 +1632,27 @@ private struct NativeSpotterTabs: View {
             nutritionUsesHomeDate = false
             widgetNutritionEntry = nutritionWidgetEntry(destination)
             showNutrition = true
+        }
+    }
+
+    /// 从锁屏活动、小组件或通知点进来时，先收起教练、饮食详情或设置，再打开目标页面。
+    /// 上面还叠着表单、相机或选择器时不收，避免丢掉没保存的内容，等那一页关闭后再打开。
+    private func closeCoverForLink() {
+        guard didFinishWelcome, guideStep == nil, !closingForLink else { return }
+        let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
+        guard !windows.contains(where: { $0.rootViewController?.presentedViewController?.presentedViewController != nil }) else { return }
+        if coachPresentationActive {
+            showCoach = false
+            return
+        }
+        guard showNutrition || showSettings else { return }
+        // 页面完全收起后才能打开下一页，中间这段时间先不接。
+        closingForLink = true
+        showNutrition = false
+        showSettings = false
+        Task {
+            try? await Task.sleep(for: .seconds(1))
+            closingForLink = false
         }
     }
 
@@ -1726,6 +1769,8 @@ private struct NativeSpotterTabs: View {
             startWorkoutFromCoach()
         }
         stageInvite()
+        stageWidgetDestination()
+        stageSocialNotification()
         Task { await workouts.load() }
     }
 

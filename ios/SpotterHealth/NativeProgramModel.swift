@@ -113,7 +113,14 @@ struct NativeTrainingProgram: Codable, Equatable, Identifiable {
               (0...100).contains(progression.deloadPercent), progression.deloadWeeks.allSatisfy({ (1...weeks).contains($0) }) else {
             throw Self.problem("请核对每周进阶数值和减量周范围。")
         }
-        for day in days { try Self.validatePlan(Self.privatePlan(day.plan, date: date(week: 1, day: day.day))) }
+        for day in days {
+            let title = "第 \(day.day) 天 · \(weekday(day.day))"
+            guard !day.plan["exercises"].array.isEmpty || !day.plan["video"].string.isEmpty else {
+                throw Self.problem("\(title)还没填写训练内容。请编辑这一天，或取消勾选。")
+            }
+            do { try Self.validatePlan(Self.privatePlan(day.plan, date: date(week: 1, day: day.day))) }
+            catch { throw Self.problem("\(title)：\(error.localizedDescription)") }
+        }
         var result: [Session] = []
         for week in 1...weeks {
             let factor = progression.deloadWeeks.contains(week) ? progression.deloadPercent / 100 : 1
