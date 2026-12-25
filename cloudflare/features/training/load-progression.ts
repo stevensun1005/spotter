@@ -84,6 +84,7 @@ function maintainedLoad(a: Load, b: Load) {
 
 function historyProfile(move: Move, history: LoadHistory) {
   // Loads missed for the repetitions of this plan in newer workouts. An older and heavier success is out of date then.
+  // A light day that reached its own lower count missed nothing.
   const missed: Load[] = [];
   for (const previous of matchingHistory(move, history)) {
     const sameLoadBasis = isPerSideLoad(previous.move) === isPerSideLoad(move);
@@ -97,7 +98,7 @@ function historyProfile(move: Move, history: LoadHistory) {
     const latest = solid.at(-1);
     if (!latest) {
       missed.push(...previous.rows.flatMap((line) => {
-        if (!line.done || repsDone(line) >= move.reps || !line.right && !sameLoadBasis) return [];
+        if (!line.done || repsDone(line) >= Math.min(move.reps, previous.move.reps) || !line.right && !sameLoadBasis) return [];
         const value = recordedLoad(line, previous.move.unit, move.unit);
         return validLoad(value) ? [value] : [];
       }));

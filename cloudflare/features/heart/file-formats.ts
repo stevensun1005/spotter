@@ -139,8 +139,9 @@ export function readCsv(text: string, window: TimeWindow) {
   let read = false;
   for (const row of rows) {
     // Some exports keep the day and the time of day in two columns.
-    const value = timeColumn >= 0 && dateColumn >= 0 && /^\s*\d{1,2}:\d{2}/.test(row[timeColumn] ?? "")
-      ? (row[dateColumn] ?? "").trim() + " " + row[timeColumn].trim() : row[time] ?? "";
+    const split = timeColumn >= 0 && dateColumn >= 0 && /^\s*\d{1,2}:\d{2}/.test(row[timeColumn] ?? "");
+    const day = (row[dateColumn] ?? "").trim();
+    const value = !split ? row[time] ?? "" : /\d:\d{2}/.test(day) ? day : day + " " + row[timeColumn].trim();
     const at = timeValue(value, row[zone]);
     if (!Number.isNaN(at)) read = true;
     else if (value.trim()) unread ??= value;

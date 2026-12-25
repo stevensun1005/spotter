@@ -63,7 +63,7 @@ export function filterRows<T extends Pick<CatalogEntry, "id" | "name" | "en" | "
     const english = normalizeSearch(row.en);
     const category = normalizeSearch([row.part, row.equipment, row.target, ...(row.needs ?? [])].map(label).join(" "));
     const family = families?.get(row.id);
-    if (preferredFamily && family?.id !== preferredFamily) return false;
+    if (preferredFamily && !("personal" in row) && family?.id !== preferredFamily) return false;
     const commonNames = family ? [family.title, ...(family.aliases ?? [])].map(normalizeSearch) : [];
     const ownText = [name, english, category].join(" ");
     const relatedText = [ownText, ...commonNames].join(" ");

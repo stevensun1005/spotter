@@ -141,6 +141,19 @@ test("pasted lines keep weights, minutes and rest, and unread lines are reported
   assert.deepEqual(move("20kg壶铃摆荡 3×15"), { name: "20kg壶铃摆荡", sets: 3, reps: 15, weight: 0, ...kg });
   assert.equal(move("深蹲 3×8 分腿站姿").reps, 8);
 
+  // No space before the sets, repetitions before the sets, and the weight in front of the name.
+  for (const line of ["卧推4×8 60kg", "1.卧推4组8次 60千克", "卧推 8次×4组 60kg", "卧推 60kg 每组8次 4组", "60kg 卧推 4×8"])
+    assert.deepEqual(move(line), { name: "卧推", sets: 4, reps: 8, weight: 60, ...kg }, line);
+  assert.deepEqual(move("A1卧推4×8"), { name: "A1卧推", sets: 4, reps: 8, weight: 0, ...kg });
+  assert.deepEqual(move("平板支撑 1分30秒×3组"), { name: "平板支撑", sets: 3, reps: 0, weight: 0, unit: "kg", seconds: 90 });
+  assert.equal(move("深蹲5×5 60kg 休息2分钟").restSeconds, 120);
+  assert.equal(move("深蹲 5×5 间歇60秒").restSeconds, 60);
+  // What decides the volume or the effort stays with the movement.
+  const [{ exercises }] = parseImport("哑铃卧推 3×10 20kg/手\n弓步蹲 3组 每侧10次\n弓步蹲 3×10/侧\n深蹲 5×5 @8，100kg\n深蹲 5×5 @80%", today);
+  assert.deepEqual(exercises.map(({ cue, targetRpe }) => [cue, targetRpe]),
+    [["每手重量", undefined], ["每侧分别做", undefined], ["每侧分别做", undefined], [undefined, 8], [undefined, undefined]]);
+  assert.deepEqual(unreadImportLines("推日\n俯卧撑 3×力竭\n组间休息 60秒 3组\n卧推4×8"), ["俯卧撑 3×力竭", "组间休息 60秒 3组"]);
+
   const text = "推日 60 分钟\n卧推 3×10\n引体向上 4组力竭\n深蹲 4组 100kg\nRest 2 min\n| 动作 | 组数 |\n| --- | --- |\n第二天\n划船 3×12\nhttps://www.youtube.com/watch?v=synthetic";
   const [plan] = parseImport(text, today);
   assert.equal(plan.title, "推日 60 分钟");

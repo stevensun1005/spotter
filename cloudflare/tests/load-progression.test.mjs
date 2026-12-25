@@ -84,6 +84,9 @@ test("a heavier old weight is not suggested after newer sets missed the target a
   const heavy = { ...move, reps: 5, weight: 100 };
   const lightDay = log({ ...move, reps: 12 }, [completed(60, 10), completed(60, 9)], "2026-12-20");
   assert.equal(recommendLoads(heavy, rows, history([lightDay, log(heavy, [completed(100, 5)], "2026-12-10")]))[0].weight, 100);
+  // A speed day of triples that was completed as planned did not miss the five repetitions of this plan.
+  const speedDay = log({ ...heavy, reps: 3, weight: 60 }, [completed(60, 3), completed(60, 3)], "2026-12-20");
+  assert.equal(recommendLoads(heavy, rows, history([speedDay, log(heavy, [completed(100, 5)], "2026-12-10")]))[0].weight, 100);
 });
 
 test("a failed recent overload stays on cooldown until another workout proves the baseline", () => {

@@ -32,9 +32,12 @@ export function monthDay(month: number, day: number, today: string) {
   return thisYear > today && lastYear >= offsetDate(today, -90) ? lastYear : thisYear;
 }
 
-const count = "[0-9一二两三四五六七八九十]{1,3}";
-// 24号中午, 24号，: a bare number names a day only where a sentence goes on about a day. 2号套餐 and 1号蛋白粉 are names.
-const afterDay = "(?=\\s*(?:$|[\\s,，。.;；!！?？、~]|[和跟到在的我也就还又是早晚夜吃喝练训补记]|那天|当天|中午|上午|下午|午[餐饭]|傍晚|凌晨|睡前|运动|加餐))";
+// 24号 is a day unless it names something: 2号套餐, 1号店, 1号蛋白粉, 喝了一杯1号, 第3号. With 日 only digits count, because of 一日三餐.
+const counted = "0-9一二两三四五六七八九十";
+const oneOf = "套餐|便当|便利|食堂|窗口|餐(?!食|饮)|店(?!里)|线|楼|院|桶|罐|款|配方|机(?!场)|门(?!口)|桌|台|位|鲜";
+const count = "[" + counted + "]{1,3}";
+const monthDays = "(?<![" + counted + "个杯勺份碗了喝吃第每续近去这满])(?<dayOfMonth>(?:3[01]|[12]\\d|0?[1-9])(?=\\s*[号日])|(?:[二三]?十)?[一二两三四五六七八九](?=\\s*号)|[二三]?十(?=\\s*号))\\s*[号日]" +
+  "(?!\\s*(?:" + oneOf + "))(?<!(?<!\\d)[1-9一二两三四五六七八九]\\s*号(?=\\s*(?:蛋白粉|乳清|奶粉)))";
 /**
  * Days that can be placed on the calendar: 大前天, 昨晚, 3天前, 上周五, 周三, 24号, 12月24日, 去年12月31日, 2026-12-24.
  * Use it with matchAll and pass each match to `spokenDay`.
@@ -44,8 +47,10 @@ export const spokenDays = new RegExp([
   "(?<yearWord>[去今]年)?\\s*(?<month>" + count + ")\\s*月\\s*(?<day>" + count + ")\\s*[日号]?",
   "(?<daysAgo>" + count + ")\\s*天前",
   "(?<relative>大前|(?<![睡饭餐练训])前)[天晚]|(?<near>[昨今])[天日晚早夜]",
-  "(?:(?<week>(?<!上)上|[这本])个?|(?<![每上下这本个" + "0-9一二两三四五六七八九十]))(?:周|星期|礼拜)(?<weekday>[一二三四五六日天])(?!福)",
-  "(?<dayOfMonth>" + count + ")\\s*[号日]" + afterDay,
+  // 一周三次 is a number of times. In 周一周三 the 一 belongs to the day before.
+  // 上周一和周三 are both last week.
+  "(?:(?<week>(?<!上)上|[这本])个?|(?<sameWeek>(?<=上个?(?:周|星期|礼拜)[一二三四五六日天]\\s*[、和跟与]?\\s*))|(?<![每上下这本个])(?<!(?<!周|星期|礼拜)[" + counted + "]))(?:周|星期|礼拜)(?<weekday>[一二三四五六日天])(?!福)",
+  monthDays,
 ].join("|"), "gu");
 
 /** Words for a day that nobody can place without asking. */
@@ -54,7 +59,7 @@ export const futureDay = /大?后天|明[天日早晚]/u;
 
 /** The date of one `spokenDays` match, for something that already happened. A day that cannot be right stays after `today`. */
 export function spokenDay(match: RegExpMatchArray, today: string) {
-  const { year, fullMonth, fullDay, yearWord, month, day, daysAgo, relative, near, week, weekday, dayOfMonth } = match.groups ?? {};
+  const { year, fullMonth, fullDay, yearWord, month, day, daysAgo, relative, near, week, sameWeek, weekday, dayOfMonth } = match.groups ?? {};
   const pad = (value: string | number) => String(value).padStart(2, "0");
   if (year) return year + "-" + pad(fullMonth) + "-" + pad(fullDay);
   if (month) {
@@ -66,7 +71,7 @@ export function spokenDay(match: RegExpMatchArray, today: string) {
     const index = weekdays.indexOf(weekday === "天" ? "日" : weekday);
     const behind = weekdayIndex(today) - index;
     // 周三 is the latest Wednesday that has come. 上周三 is the one of last calendar week.
-    return offsetDate(today, week === "上" ? -behind - 7 : week ? -behind : -((behind + 7) % 7));
+    return offsetDate(today, week === "上" || sameWeek !== undefined ? -behind - 7 : week ? -behind : -((behind + 7) % 7));
   }
   if (dayOfMonth) {
     const number = spokenNumber(dayOfMonth);

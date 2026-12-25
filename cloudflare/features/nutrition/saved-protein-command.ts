@@ -29,12 +29,13 @@ export function isSavedProteinCommand(message: string) {
 
 /** 早餐吃了两个鸡蛋，喝了一杯蛋白粉 is a whole meal. The saved shake alone would leave the eggs out. */
 export function reportsOtherFood(message: string) {
-  return /(?<![没不好])吃(?:了|过|的是)\s*(?!(?:早|午|中|晚)?(?:餐|饭)|饱|药|完|点?东西|蛋白粉)[^\s,，。;；]|(?:餐|饭|夜宵|宵夜)(?:是|有|[:：])\s*(?!蛋白粉)[^\s,，。;；]/u.test(message.normalize("NFKC"));
+  return /(?<![没不好])吃(?:了|过|的是)\s*(?!(?:早|午|中|晚)?(?:餐|饭)|饱|药|完|了|点?东西|蛋白粉)[^\s,，。;；]|(?:餐|饭|夜宵|宵夜)(?:是|有|[:：])\s*(?!蛋白粉|点)[^\s,，。;；]/u.test(message.normalize("NFKC"));
 }
 
 /**
  * The part of a message to record, if any. Installed iPhone apps add what is typed next to a sentence that was refused, so the
- * last part counts when it names an amount on its own and nothing before it says not to record.
+ * last part counts when it names an amount on its own and nothing before it says not to record. A note about the warehouse
+ * comes with its product and is read as a whole.
  */
 export function savedProteinCommand(message: string) {
   if (isSavedProteinCommand(message)) return message;
@@ -42,7 +43,7 @@ export function savedProteinCommand(message: string) {
   const [refused, next] = [message.slice(0, Math.max(at, 0)), message.slice(at + 1)];
   // 朋友说，喝了一杯蛋白粉 is one sentence. A refused one named the powder itself.
   return powderName.test(refused) && next.search(cups) >= 0 && isSavedProteinCommand(next) &&
-    !/别记|不要记|不用记|已经记|没喝|没有喝|不喝/u.test(refused) ? next : undefined;
+    !/别记|不要记|不用记|已经记|没喝|没有喝|不喝|仓库|入库/u.test(refused) ? next : undefined;
 }
 
 /** Whether a message answers the question asked about a shake: its day, amount or liquid. */
@@ -66,7 +67,7 @@ type Recipe = { servings: Serving[]; powderGrams: number; liquidMl: number; mixe
 const numeric = (match: RegExpMatchArray | null) => match ? spokenNumber(match[1]) + (match[2] ? 0.5 : 0) : undefined;
 
 // 一杯咖啡, 一杯温水. A cup that also names the powder is a shake: 两杯咖啡味蛋白粉.
-const otherDrink = /^[^,，。;；!！]{0,6}?(?:奶|水|茶|汁|酒|汤|咖啡|美式|拿铁|摩卡|豆浆|可乐|雪碧|饮料|红牛|肌酸|氮泵|粥)/u;
+const otherDrink = /^[^,，。;；!！]{0,6}?(?:奶(?!昔)|水|茶|汁|酒|汤|咖啡|美式|拿铁|摩卡|豆浆|可乐|雪碧|饮料|红牛|肌酸|氮泵|粥)/u;
 const shake = /^[^,，。;；!！]*(?:蛋白|乳清|\bwhey\b|[冲泡])/iu;
 
 /** Cups of the shake in one part of the message that belongs to a single day. */
@@ -96,7 +97,8 @@ export function interpretSavedProtein(text: string, today: string, product: Prot
   const remaining = note.replace(spokenDays, "");
   // The client adds the answer to the question below as a last part of its own. It then names the day for everything before it.
   const last = matches.at(-1);
-  const answer = last && /^[。.！!\s]*$/u.test(note.slice((last.index ?? 0) + last[0].length)) && /[,，]\s*(?:是|就是)?\s*$/u.test(note.slice(0, last.index))
+  const tail = last ? note.slice((last.index ?? 0) + last[0].length).replace(timesOfDay, "") : "";
+  const answer = last && /^\s*(?:练完)?(?:喝)?(?:的|吧|了|呀|啊)*[。.！!\s]*$/u.test(tail) && /[,，]\s*(?:是|就是)?\s*$/u.test(note.slice(0, last.index))
     ? last : undefined;
   if (unclearDay(remaining) && !answer) return "请告诉我喝蛋白粉的日期，例如「昨天」或「2026-11-23」。";
   const byDay = new Map<string, number>();
@@ -108,8 +110,9 @@ export function interpretSavedProtein(text: string, today: string, product: Prot
       return { day: spokenDay(match, today), cups: cupsIn(text), rest: text.slice(match[0].length).replace(timesOfDay, "") };
     });
     // 三天前开封的蛋白粉，今天喝了一杯: only the days on which something was drunk count.
-    const drunk = parts.filter(({ cups, rest }, index) => cups !== undefined || /[喝记加录补]/u.test(rest) ||
-      index < parts.length - 1 && /^[和跟与及、,，\s]*$/u.test(rest));
+    const forgotten = /忘[记了]?喝|没有?喝/u;
+    const drunk = parts.filter(({ cups, rest }, index) => cups !== undefined || !forgotten.test(rest) && (/[喝记加录补]/u.test(rest) ||
+      index < parts.length - 1 && /^[和跟与及、,，\s]*$/u.test(rest)));
     const found = drunk.length ? drunk : parts;
     // 昨天和今天各喝了一杯半: the amount after the last day holds for the days before it.
     const shared = matches.length === 1 ? cupsIn(note) : each.test(remaining) ? found.at(-1)?.cups : undefined;

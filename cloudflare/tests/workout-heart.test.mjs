@@ -251,6 +251,7 @@ test("heart files: one device per Apple export, spreadsheet times, and errors th
   assert.deepEqual(await csv("time,timezone,bpm", "2026/11/23 15:05,UTC-05:00,121"), [5 * 60_000]);
   assert.deepEqual(await csv("time,bpm", "2026-11-23 20:05:01.123456 UTC,121"), [5 * 60_000 + 1123]);
   assert.deepEqual(await csv("Date,Time,Timezone,Heart rate", "2026/11/23,15:06:00,-0500,122"), [6 * 60_000]);
+  assert.deepEqual(await csv("date,time,timezone,bpm", "2026-11-23 15:06:00,15:06:00,-0500,122"), [6 * 60_000], "a full time in the date column is not doubled");
   await assert.rejects(csv("time,bpm", "Nov 23 3pm,121"), /读不懂文件里的时间「Nov 23 3pm」/);
   await assert.rejects(csv("time,bpm", "2026-11-24T20:05:00Z,121", "2026-11-24T20:15:00Z,121"),
     /时间吻合的心率。这次训练记录的时间是 11\/2[34] \d\d:00–(?:11\/24 )?\d\d:00，文件里的心率是 11\/2[45] \d\d:05–\d\d:15/);

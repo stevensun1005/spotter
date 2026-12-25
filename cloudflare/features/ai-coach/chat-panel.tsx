@@ -381,7 +381,9 @@ export function AiCoachPanel({ active, compact, onExpand, owner, today, selected
       const follows = held && !held.duplicate && (question === "重试" || !held.final && answersProteinQuestion(question));
       // Any other message is a new topic, and the unfinished shake must not be attached to it.
       if (held && !held.duplicate && !follows) setSavedDrink(undefined);
-      if (isSavedProteinCommand(question) && !(available && reportsOtherFood(question)) || follows) {
+      // The meal record below takes the shake along. A sentence it does not recognise still leaves the shake to record.
+      const wholeMeal = textMealEnabled && reportsOtherFood(question) && (asksToLogMeal(question) || reportsEatenMeal(question));
+      if (isSavedProteinCommand(question) && !wholeMeal || follows) {
         const next: SavedProteinRequest = follows
           ? { ...held.request, text: question === "重试" ? held.request.text : held.request.text + "，" + question }
           : { action: "record-saved", expectedOwner: owner, recordId: crypto.randomUUID(), localDate: asDate(), text: question,
