@@ -550,6 +550,7 @@ struct NativeMealLogger: View {
     @State private var choosingMeal = false
     @State private var confirmingDiscard = false
     @State private var savingTemplate = false
+    @State private var queuedTemplate = false
     @State private var pendingSubmission: Submission?
     @State private var templateName = ""
     @FocusState private var searchFocused: Bool
