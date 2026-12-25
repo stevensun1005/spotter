@@ -175,19 +175,17 @@ export async function saveLibrary(owner: string, item: LibraryItem, revision?: s
     (protectedWrite || createMeal || nutritionGoal ? "DO NOTHING" : "DO UPDATE SET day=excluded.day,payload=excluded.payload,updated=excluded.updated") +
     (item.kind === "nutrition" && !createMeal ? " WHERE json_extract(personal_library.payload, '$.sourceWorkoutId') IS NULL" : "")
   ).bind(owner, item.kind, id, day, payload, updated).run();
-  if ((createMeal || editMeal || nutritionGoal) && !result.meta.changes) {
+  if ((protectedWrite || createMeal || editMeal || nutritionGoal) && !result.meta.changes) {
     // The same submission can be retried after a lost response without overwriting a later edit.
     const existing = await db.prepare(
       "SELECT updated FROM personal_library WHERE owner=? AND kind=? AND id=? AND payload=?"
     ).bind(owner, item.kind, id, payload).first<{ updated: string }>();
     if (existing) return existing.updated;
-    throw new HttpError(409, nutritionGoal ? "营养目标或规划已在另一处变更。请关闭此窗口，重新打开后核对最新内容再保存。"
-      : "这条饮食记录已变更，请在饮食日记中查看。");
-  }
-  if (protectedWrite && !result.meta.changes) {
     if (item.kind === "body-profile") throw new HttpError(409, "身体档案已在另一处变更，请刷新后重新编辑。");
     if (item.kind === "protein-warehouse") throw new HttpError(409, "仓库已在另一台设备更新，请确认最新产品后重试。");
-    throw staleLibraryItem();
+    if (protectedWrite) throw staleLibraryItem();
+    throw new HttpError(409, nutritionGoal ? "营养目标或规划已在另一处变更。请关闭此窗口，重新打开后核对最新内容再保存。"
+      : "这条饮食记录已变更，请在饮食日记中查看。");
   }
   if (item.kind === "nutrition" && !result.meta.changes) throw new HttpError(409, "在对应的训练记录中编辑蛋白粉打卡。");
   return updated;

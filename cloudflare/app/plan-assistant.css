@@ -27,6 +27,7 @@
 .plan-assistant-feedback { padding: 12px; border-radius: 10px; background: var(--mint); }
 .plan-format-hint { display: grid; gap: 12px; padding: 13px; border: 1px solid var(--stroke); border-radius: 12px; background: var(--soft, #f2f7ed); font-size: 1rem; line-height: 1.6; }
 .plan-format-hint > button { justify-self: start; }
+.unread-lines { margin: 0; padding-inline-start: 20px; max-height: 210px; overflow: auto; overflow-wrap: anywhere; }
 .plan-assistant-related { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
 .plan-assistant-related > div { flex: 1; min-width: 180px; }
 .plan-assistant-related p { font-size: .9rem; line-height: 1.6; margin-top: 5px; }

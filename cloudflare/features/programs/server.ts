@@ -52,7 +52,12 @@ export async function saveProgram(owner: string, value: Program, expected: strin
     "WHERE ? IS NULL OR EXISTS (SELECT 1 FROM training_programs WHERE owner = ? AND id = ? AND revision = ?) " +
     "ON CONFLICT(owner, id) DO UPDATE SET payload = excluded.payload, revision = excluded.revision, updated_at = excluded.updated_at WHERE training_programs.revision = ?"
   ).bind(owner, program.id, JSON.stringify(program), revision, now, expected, owner, program.id, expected, expected).run();
-  if (!result.meta.changes) throw changed();
+  if (!result.meta.changes) {
+    // The same save is sent again when its answer was lost. It is already stored, so it is not a conflict.
+    const stored = await database(provided).prepare("SELECT 1 FROM training_programs WHERE owner = ? AND id = ? AND payload = ?")
+      .bind(owner, program.id, JSON.stringify(program)).first();
+    if (!stored) throw changed();
+  }
   return readProgram(owner, program.id, provided);
 }
 export async function removeProgram(owner: string, id: string, expected: string, provided?: D1Database) {

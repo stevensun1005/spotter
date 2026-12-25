@@ -198,7 +198,7 @@ test("a completed workout can be renamed without changing its logged data", asyn
   assert.deepEqual(await updateLog(db, alex.id, id, date, next, updated), { data: expected, updated });
   const saved = db.sqlite.prepare("SELECT payload FROM entries WHERE owner = ? AND id = ?").get(alex.id, id);
   assert.deepEqual(JSON.parse(saved.payload), expected);
-  await assert.rejects(updateLog(db, alex.id, id, date, next, updated), { status: 409 });
+  await assert.rejects(updateLog(db, alex.id, id, date, { ...next, note: "另一处的修改" }, updated), { status: 409 });
   await assert.rejects(updateLog(db, sam.id, id, updated, next, updated), { status: 409 });
 });
 

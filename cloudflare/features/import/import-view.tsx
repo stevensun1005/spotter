@@ -5,7 +5,7 @@ import { Check, ClipboardList, Upload } from "lucide-react";
 import { PlanFields } from "@/features/plans/plan-fields";
 import type { Plan, PlannedWorkout } from "@/features/plans/model";
 import { errorText } from "@/shared/client";
-import { detectImportFormat, parseImport } from "./parse";
+import { detectImportFormat, parseImport, unreadImportLines } from "./parse";
 import { DraftDayPreview, DraftProgress } from "./draft-preview";
 
 type SavePlans = (plans: PlannedWorkout[], revise: boolean) => Promise<void>;
@@ -16,6 +16,7 @@ export function ImportView({ today, save, saved, canRevise, onPrograms, onData }
 }) {
   const [source, setSource] = useState("");
   const [imported, setImported] = useState<PlannedWorkout[]>([]);
+  const [unread, setUnread] = useState<string[]>([]);
   const [parseError, setParseError] = useState("");
   const [busy, setBusy] = useState(false);
   const [reading, setReading] = useState(false);
@@ -23,7 +24,7 @@ export function ImportView({ today, save, saved, canRevise, onPrograms, onData }
   useUnsavedImport(Boolean(source.trim()));
 
   function changeSource(value: string) {
-    setSource(value); setImported([]); setParseError("");
+    setSource(value); setImported([]); setUnread([]); setParseError("");
   }
   async function readFile(file: File) {
     setImported([]); setParseError("");
@@ -34,8 +35,11 @@ export function ImportView({ today, save, saved, canRevise, onPrograms, onData }
     finally { setReading(false); }
   }
   const preview = (event: FormEvent) => {
-    event.preventDefault(); setParseError(""); setImported([]);
-    try { setImported(parseImport(source, today).map((data) => ({ id: crypto.randomUUID(), data }))); }
+    event.preventDefault(); setParseError(""); setImported([]); setUnread([]);
+    try {
+      setImported(parseImport(source, today).map((data) => ({ id: crypto.randomUUID(), data })));
+      setUnread(unreadImportLines(source));
+    }
     catch (reason) { setParseError(errorText(reason, "导入失败，请检查内容。")); }
   };
   return <div className="plan-import-stack feature-stack">
@@ -54,8 +58,12 @@ export function ImportView({ today, save, saved, canRevise, onPrograms, onData }
         <button className="button primary" type="submit" disabled={!source.trim() || busy || reading || format !== "plans"}><ClipboardList size={18} />{reading ? "正在读取文件…" : "预览导入"}</button>
       </form>
     </section>
+    {imported.length > 0 && unread.length > 0 && <div className="plan-format-hint" role="status">
+      <p>有 {unread.length} 行没有识别成动作，不在下面的计划里。需要的话请手动补上。</p>
+      <ul className="unread-lines">{unread.slice(0, 30).map((line, index) => <li key={index}>{line}</li>)}</ul>
+    </div>}
     {imported.length > 0 && <PlanImportReview key={imported[0].id} plans={imported} save={save} busyChanged={setBusy} canRevise={canRevise}
-      saved={() => { setImported([]); setSource(""); saved(); }} />}
+      saved={() => { setImported([]); setUnread([]); setSource(""); saved(); }} />}
   </div>;
 }
 

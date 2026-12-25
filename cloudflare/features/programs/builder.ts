@@ -50,6 +50,18 @@ export function buildProgram(input: BuildProgramInput): Program {
   return programSchema.parse({ id, title: input.title, startDate: input.startDate, weeks: input.weeks, phases, sessions });
 }
 
+/** Session ids become calendar plan ids, so a copy needs its own ids throughout. */
+export function copyProgram(program: Program): Program {
+  const id = crypto.randomUUID();
+  const phaseIds = new Map(program.phases.map((phase) => [phase.id, crypto.randomUUID()]));
+  return { ...program, id, phases: program.phases.map((phase) => ({ ...phase, id: phaseIds.get(phase.id)! })),
+    sessions: program.sessions.map((item) => {
+      const sessionId = crypto.randomUUID();
+      const phaseId = item.phaseId ? phaseIds.get(item.phaseId) : undefined;
+      return { ...item, id: sessionId, phaseId, plan: { ...item.plan, programId: id, programSessionId: sessionId, phaseId, shared: false } };
+    }) };
+}
+
 export function copyProgramWeek(program: Program, fromWeek: number, toWeeks: number[]): Program {
   const valid = programSchema.parse(program);
   const targets = [...new Set(toWeeks)].filter((week) => week !== fromWeek);

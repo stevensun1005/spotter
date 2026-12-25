@@ -13,7 +13,7 @@ registerHooks({ resolve(specifier, context, next) {
   return next(specifier, context);
 } });
 const { planAiPrompt, planPromptExample, agentPlanningGuide } = await import("../features/import/ai-instructions.ts");
-const { parseImport, importPrompt, detectImportFormat } = await import("../features/import/parse.ts");
+const { parseImport, importPrompt, detectImportFormat, unreadImportLines } = await import("../features/import/parse.ts");
 const { createAgentGuide } = await import("../features/agent/guide.ts");
 const { agentPlanWrite } = await import("../features/agent/write-model.ts");
 const today = "2026-11-24";
@@ -110,4 +110,40 @@ test("text and JSON inputs preserve the same prescription fields used by agent d
   assert.deepEqual(video.exercises, []);
   assert.equal(video.minutes, 0);
   assert.equal(video.shared, false);
+});
+
+test("pasted lines keep weights, minutes and rest, and unread lines are reported", () => {
+  const move = (line) => {
+    const [{ exercises: [item] }] = parseImport(line, today);
+    return Object.fromEntries(["name", "sets", "reps", "repsMax", "seconds", "weight", "unit", "restSeconds"].flatMap((key) => item[key] === undefined ? [] : [[key, item[key]]]));
+  };
+  const kg = { unit: "kg", seconds: 0 };
+  assert.deepEqual(move("深蹲 100kg 5x5"), { name: "深蹲", sets: 5, reps: 5, weight: 100, ...kg });
+  assert.deepEqual(move("卧推 60公斤 4组8次"), { name: "卧推", sets: 4, reps: 8, weight: 60, ...kg });
+  assert.deepEqual(move("卧推 60kg×10×4"), { name: "卧推", sets: 4, reps: 10, weight: 60, ...kg });
+  assert.deepEqual(move("哑铃卧推 3×10，12 kg"), { name: "哑铃卧推", sets: 3, reps: 10, weight: 12, ...kg });
+  assert.deepEqual(move("卧推 4组，每组 8-10 次，135 lb，休息 90 秒"), { name: "卧推", sets: 4, reps: 8, repsMax: 10, weight: 135, unit: "lb", seconds: 0, restSeconds: 90 });
+  assert.deepEqual(move("Overhead Press 3 sets of 10"), { name: "Overhead Press", sets: 3, reps: 10, weight: 0, ...kg });
+  assert.deepEqual(move("| 深蹲 | 4 | 8 | 100kg |"), { name: "深蹲", sets: 4, reps: 8, weight: 100, ...kg });
+  for (const [line, seconds] of [["平板支撑 3×1分钟", 60], ["平板支撑 3组 每组1分钟", 60], ["平板支撑 3×1分30秒", 90], ["Plank 3x60s", 60], ["Plank 3 x 45 sec", 45]]) {
+    const [plan] = parseImport(line, today);
+    assert.equal(plan.exercises[0].seconds, seconds, line);
+    assert.equal(plan.exercises[0].reps, 0, line);
+    assert.equal(plan.minutes, 0, line + " is not the length of the workout");
+  }
+  // 20kg壶铃摆荡 carries its weight in the name, and 分腿 is not a minute.
+  assert.deepEqual(move("20kg壶铃摆荡 3×15"), { name: "20kg壶铃摆荡", sets: 3, reps: 15, weight: 0, ...kg });
+  assert.equal(move("深蹲 3×8 分腿站姿").reps, 8);
+
+  const text = "推日 60 分钟\n卧推 3×10\n引体向上 4组力竭\n深蹲 4组 100kg\nRest 2 min\n| 动作 | 组数 |\n| --- | --- |\n第二天\n划船 3×12\nhttps://www.youtube.com/watch?v=synthetic";
+  const [plan] = parseImport(text, today);
+  assert.equal(plan.title, "推日 60 分钟");
+  assert.equal(plan.minutes, 60);
+  assert.deepEqual(plan.exercises.map(({ name }) => name), ["卧推", "划船"]);
+  assert.deepEqual(unreadImportLines(text), ["引体向上 4组力竭", "深蹲 4组 100kg", "Rest 2 min", "第二天"]);
+  const missedFirst = "引体向上 4组力竭\n卧推 3×10";
+  assert.equal(parseImport(missedFirst, today)[0].title, "导入的力量训练", "a missed exercise is not the title");
+  assert.deepEqual(unreadImportLines(missedFirst), ["引体向上 4组力竭"]);
+  assert.equal(parseImport("组间休息2分钟\n卧推 3×10", today)[0].minutes, 0);
+  assert.deepEqual(unreadImportLines(JSON.stringify([planPromptExample(today)])), []);
 });

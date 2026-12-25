@@ -248,7 +248,7 @@ export const POST = api(async (request) => {
         .bind(owner, body.id).first<{ kind: string; payload: string; updated: string }>();
       if (stored?.kind === "draft") return reply({ error: "这份草稿已在另一台设备更新。", code: "draft_conflict",
         current: { data: JSON.parse(stored.payload), updated: stored.updated } }, 409);
-      return stored?.kind === "deleted-draft" ? reply({ error: "这份草稿已在另一台设备删除。", code: "draft_deleted" }, 409)
+      return stored?.kind === "deleted-draft" ? reply({ error: "这份草稿已在另一台设备删除，完成训练后仍会保存打卡。", code: "draft_deleted" }, 409)
         : reply({ error: "此训练已打卡，草稿不能继续修改。" }, 409);
     }
     if (body.action === "log") {

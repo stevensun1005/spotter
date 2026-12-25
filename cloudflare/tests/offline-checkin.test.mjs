@@ -499,7 +499,7 @@ test("private body profile and precise composition records round-trip in their o
   const initial = await save(profile, null);
   assert.equal(initial.status, 200);
   const { updated } = await initial.json();
-  assert.equal((await save(profile, null)).status, 409);
+  assert.equal((await save({ ...profile, values: { ...profile.values, age: 41 } }, null)).status, 409);
   assert.equal((await save({ ...profile, values: { ...profile.values, age: 41 } }, updated)).status, 200);
   assert.equal((await save(weight)).status, 200);
   assert.equal((await save(composition)).status, 200);

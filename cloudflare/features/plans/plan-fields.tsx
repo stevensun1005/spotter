@@ -10,9 +10,11 @@ import { categories, prescribedWeight, type Move, type Plan } from "./model";
 import { resolvePlanTemplate } from "./template-link";
 import { addPlanMove, phaseOf, setMovePhase, type MovePhase } from "./move-phase";
 
-export function PlanFields({ value, change, template = false, templates, allowSharing = true, onExercise }: {
+export function PlanFields({ value, change, template = false, templates, allowSharing = true, fixWeights = false, onExercise }: {
   onExercise?: (choice: ExerciseChoice) => void;
   value: Plan; change: (plan: Plan) => void; template?: boolean; templates?: readonly { id: string; plan: Plan }[]; allowSharing?: boolean;
+  /** In a training cycle a typed weight is the prescription for that day. Elsewhere the last check-in fills in the weight. */
+  fixWeights?: boolean;
 }) {
   const [picker, setPicker] = useState<MovePhase | number>();
   const { data: catalogue } = useCatalogue();
@@ -122,7 +124,7 @@ export function PlanFields({ value, change, template = false, templates, allowSh
         <div className="move-grid">
           <label>组数<input aria-label={"动作 " + (index + 1) + " 组数"} type="number" min={1} max={30} value={item.sets || ""} onChange={(e) => editMove(index, { sets: Number(e.target.value) })} /></label>
           <label>次数<input aria-label={"动作 " + (index + 1) + " 次数"} type="number" min={0} max={999} value={item.reps} onChange={(e) => editMove(index, { reps: Number(e.target.value), repsMax: item.repsMax && item.repsMax >= Number(e.target.value) && Number(e.target.value) > 0 ? item.repsMax : undefined })} /></label>
-          <label>重量<input aria-label={"动作 " + (index + 1) + " 重量"} type="number" min={0} max={2000} step="any" value={item.weight} disabled={Boolean(item.loadPercent)} onChange={(e) => editMove(index, { weight: Number(e.target.value) })} /></label>
+          <label>重量<input aria-label={"动作 " + (index + 1) + " 重量"} type="number" min={0} max={2000} step="any" value={item.weight} disabled={Boolean(item.loadPercent)} onChange={(e) => editMove(index, { weight: Number(e.target.value), ...(fixWeights ? { fixedLoad: Number(e.target.value) > 0 ? true : undefined } : {}) })} /></label>
           <label>单位<select value={item.unit} onChange={(e) => editMove(index, { unit: e.target.value as Move["unit"] })}><option>kg</option><option>lb</option></select></label>
           <label>秒数<input aria-label={"动作 " + (index + 1) + " 秒数"} type="number" min={0} max={18000} value={item.seconds} onChange={(e) => editMove(index, { seconds: Number(e.target.value) })} /></label>
         </div>

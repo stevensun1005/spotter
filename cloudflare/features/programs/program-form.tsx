@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { Check, Copy, Plus, Trash2 } from "lucide-react";
 import { Dialog } from "@/shared/ui";
 import { weekdayIndex, weekdays } from "@/shared/dates";
@@ -34,6 +34,7 @@ export function CreateProgram({ today, templates, close, save }: {
   const [editDay, setEditDay] = useState<number | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const built = useRef<{ input: string; program: Program }>(undefined);
   const dayLabel = (day: number) => "第 " + day + " 天 · 周" + weekdays[(weekdayIndex(startDate || today) + day - 1) % 7];
 
   function toggleDay(day: number) {
@@ -47,16 +48,19 @@ export function CreateProgram({ today, templates, close, save }: {
     try {
       const selectedDeloadWeeks = deloadWeeks.trim() ? deloadWeeks.split(/[,，、\s]+/).filter(Boolean).map(Number) : [];
       if (selectedDeloadWeeks.some((week) => !Number.isInteger(week) || week < 1 || week > weeks)) throw new Error("减量周请填写周期内的周次，用逗号分隔。");
-      const program = buildProgram({ title, startDate, weeks, phases, days: slots.map(({ day, plan }) => ({ day, plan: snapshot(plan) })),
-        progression: { weightPerWeek: Number(weightPerWeek), repsPerWeek: Number(repsPerWeek), deloadWeeks: selectedDeloadWeeks, deloadPercent } });
-      await save(program);
+      const input = { title, startDate, weeks, phases, days: slots.map(({ day, plan }) => ({ day, plan: snapshot(plan) })),
+        progression: { weightPerWeek: Number(weightPerWeek), repsPerWeek: Number(repsPerWeek), deloadWeeks: selectedDeloadWeeks, deloadPercent } };
+      // Building again would give new ids, and a retry after a lost answer would then add a second program.
+      const key = JSON.stringify(input);
+      if (built.current?.input !== key) built.current = { input: key, program: buildProgram(input) };
+      await save(built.current.program);
     } catch (reason) { setError(programError(reason)); }
     finally { setBusy(false); }
   }
 
   const edited = slots.find((slot) => slot.day === editDay);
   if (edited) return <Dialog title={dayLabel(edited.day) + "的基础训练"} onClose={() => setEditDay(null)} className="program-edit-dialog">
-    <div className="dialog-body"><PlanFields template value={edited.plan} change={(plan) => setSlots((current) => current.map((slot) => slot.day === edited.day ? { ...slot, plan, templateId: "" } : slot))} /></div>
+    <div className="dialog-body"><PlanFields template fixWeights value={edited.plan} change={(plan) => setSlots((current) => current.map((slot) => slot.day === edited.day ? { ...slot, plan, templateId: "" } : slot))} /></div>
     <div className="dialog-footer"><button className="button primary" type="button" onClick={() => setEditDay(null)}><Check size={17} /> 完成编辑</button></div>
   </Dialog>;
 

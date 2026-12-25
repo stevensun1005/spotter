@@ -134,7 +134,7 @@ test("revision, rest-day and between-preview commit races cannot partially overw
   const owner = "synthetic-owner";
   const program = create();
   const saved = await server.saveProgram(owner, program, null, db);
-  await assert.rejects(server.saveProgram(owner, program, null, db), rejectStatus(409));
+  await assert.rejects(server.saveProgram(owner, { ...program, title: "另一处的修改" }, null, db), rejectStatus(409));
   const preview = await server.previewProgram(owner, program.id, saved.revision, db);
   const settings = { kind: "schedule", values: { weekdays: [], dates: [program.startDate] } };
   sqlite.prepare("INSERT INTO personal_library VALUES (?, 'schedule', 'schedule', NULL, ?, ?)").run(owner, JSON.stringify(settings), "rest");

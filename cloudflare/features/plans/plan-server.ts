@@ -53,8 +53,16 @@ export async function writePlans(db: D1Database, owner: string, items: PlanWrite
     " ON CONFLICT(owner,id) DO UPDATE SET payload=excluded.payload,updated=excluded.updated"
   ).bind(JSON.stringify(items), owner, owner, nextRevision(now, items.map(({ revision }) => revision)),
     ...(reviseExisting ? [] : [owner, scheduleRevision])).run();
-  if (result.meta.changes !== items.length) throw stale();
-  return reviseExisting ? { revised: result.meta.changes } : { ok: true };
+  if (result.meta.changes !== items.length) {
+    // The same save is sent again when its answer was lost. Every plan in it must already be stored as this save would store it.
+    const stored = await db.prepare(
+      "SELECT COUNT(*) AS count FROM (SELECT json_extract(value,'$.id') AS id,json_extract(value,'$.data') AS payload FROM json_each(?)) i" +
+      " JOIN entries e ON e.owner=? AND e.id=i.id AND e.kind='plan' WHERE e.payload=" + (reviseExisting ? revisedPayload : planPayload) +
+      (reviseExisting ? "" : " OR e.payload=i.payload")
+    ).bind(JSON.stringify(items), owner).first<{ count: number }>();
+    if (stored?.count !== items.length) throw stale();
+  }
+  return reviseExisting ? { revised: items.length } : { ok: true };
 }
 
 export async function deletePlan(db: D1Database, owner: string, id: string, revision: string | undefined, now: string) {

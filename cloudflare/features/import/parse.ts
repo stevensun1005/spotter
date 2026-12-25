@@ -1,7 +1,7 @@
 import { z } from "zod";
-import { tempoFromCue } from "@/features/exercises/tempo";
-import { moveBlank, planBlank, planSchema, videoUrl, type Move, type Plan } from "@/features/plans/model";
+import { planBlank, planSchema, videoUrl, type Plan } from "@/features/plans/model";
 import { planAiPrompt } from "./ai-instructions";
+import { readPlanText } from "./plan-text";
 
 export const importPrompt = (today: string) => planAiPrompt(today, "organize");
 const plainInput = (input: string) => input.trim().replace(/^\uFEFF/, "").replace(/^\x60{3}(?:json)?\s*/i, "").replace(/\s*\x60{3}$/, "");
@@ -35,26 +35,7 @@ export function parseImport(input: string, today: string): Plan[] {
     return checked.data;
   }
   const links = [...new Set((raw.match(/https:\/\/[^\s<>"，。；）]+/g) ?? []).map((link) => link.replace(/[\])!?，。；,;]+$/, "")).filter((link) => videoUrl.safeParse(link).success))];
-  const lines = raw.split("\n").map((line) => line.trim().replace(/^[\s#*>•-]+|^\d+[.)、]\s*/g, "")).filter(Boolean);
-  const exercises: Move[] = [];
-  for (const line of lines) {
-    const clean = line.replace(/\*\*/g, "").replace(/^\||\|$/g, "").trim();
-    const match = clean.match(/^(.+?)\s*(?:[：:|]\s*|\s+)(\d{1,2})\s*(?:组\s*(?:[×xX*]|每组)?\s*|[×xX*]\s*)(\d{1,3})(?:\s*[-–~～至]\s*(\d{1,3}))?\s*(秒|次)?(.*)$/);
-    if (!match) continue;
-    const weight = match[6].match(/(\d+(?:\.\d+)?)\s*(kg|lbs?|公斤|磅)/i);
-    exercises.push({
-      ...moveBlank(), name: match[1].replace(/[|：:\s]+$/, ""), sets: Number(match[2]),
-      reps: match[5] === "秒" ? 0 : Number(match[3]),
-      ...(match[4] && match[5] !== "秒" ? { repsMax: Number(match[4]) } : {}),
-      seconds: match[5] === "秒" ? Number(match[3]) : 0,
-      tempo: tempoFromCue(match[6]),
-      weight: weight ? Number(weight[1]) : 0,
-      unit: weight && /^(lb|磅)/i.test(weight[2]) ? "lb" : "kg",
-    });
-  }
-  const heading = lines.find((line) => !line.includes("https://") && !line.includes("|") && !exercises.some((item) => line.includes(item.name)));
-  const title = heading?.slice(0, 100);
-  const minutes = Math.min(720, Number(raw.match(/(\d{1,3})\s*(?:分钟|min\b)/i)?.[1] ?? 0));
+  const { exercises, title, minutes } = readPlanText(raw);
   const plans: Plan[] = [];
   if (exercises.length) {
     plans.push({ ...planBlank(today), title: title || "导入的力量训练", minutes, exercises, video: links.shift() ?? "" });
@@ -67,4 +48,10 @@ export function parseImport(input: string, today: string): Plan[] {
   const validated = z.array(planSchema).min(1).max(20).safeParse(plans);
   if (!validated.success) throw new Error("未能整理这段内容。可以粘贴视频链接、使用「动作名 3×10」格式，或导入 AI 生成的 JSON。");
   return validated.data;
+}
+
+/** Lines of a pasted plan that were left out, so the person can add them. */
+export function unreadImportLines(input: string): string[] {
+  const raw = plainInput(input);
+  return /^[\[{]/.test(raw) ? [] : readPlanText(raw).unread;
 }

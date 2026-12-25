@@ -174,7 +174,7 @@ test("scheduled import deduplicates, and revision import retains date, share and
   const update = plan("原训练", date(25), { minutes: 40, programId: id(), week: 2 });
   assert.deepEqual(await writePlans(db, owner, [{ id: first, data: update, revision: stamp }], stamp, { reviseExisting: true }), { revised: 1 });
   assert.deepEqual(read(first).data, { ...original, minutes: 40 });
-  await assert.rejects(writePlans(db, owner, [{ id: first, data: update, revision: stamp }], stamp, { reviseExisting: true }), conflict);
+  await assert.rejects(writePlans(db, owner, [{ id: first, data: { ...update, minutes: 50 }, revision: stamp }], stamp, { reviseExisting: true }), conflict);
 });
 
 test("template and schedule edits check revisions and stale template deletion does not freeze linked plans", async (t) => {
@@ -193,7 +193,8 @@ test("template and schedule edits check revisions and stale template deletion do
   assert.equal(read(linked).data.minutes, 40);
   const settings = { kind: "schedule", values: { dates: [date(25)], weekdays: [] } };
   const first = await saveLibrary(owner, settings, null);
-  await assert.rejects(saveLibrary(owner, settings, null), conflict);
-  await saveLibrary(owner, { ...settings, values: { dates: [date(26)], weekdays: [] } }, first);
+  const moved = { ...settings, values: { dates: [date(26)], weekdays: [] } };
+  await assert.rejects(saveLibrary(owner, moved, null), conflict);
+  await saveLibrary(owner, moved, first);
   await assert.rejects(saveLibrary(owner, settings, first), conflict);
 });
