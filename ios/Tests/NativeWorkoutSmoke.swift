@@ -636,6 +636,16 @@ struct NativeWorkoutSmoke {
         expect(plainSeconds.exercises.allSatisfy { $0["restSeconds"].number == 90 }, "Rest is read with or without its unit")
         let notMoves = "推日\n第1周：4×8\n备注：卧推 4×8 不要锁死\n深蹲 4×8"
         expect(NativePlanImport.unreadLines(notMoves) == ["第1周：4×8", "备注：卧推 4×8 不要锁死"] && (try? pasted(notMoves))?.title == "推日", "A week or a note is not an exercise")
+        let itemised = try pasted("推日\n杠铃卧推\n组数：4\n次数：8-12次\n重量：60kg\n休息：90秒\n哑铃飞鸟\n重量：每手 16kg\n组数：3-4组\n次数：每侧10次\n平板支撑\n组数：3\n时间：45秒\nBench Press\nSets: 4\nReps: 8-12\nRest: 90s")
+        func readings(_ key: String) -> [Int] { itemised.exercises.map { Int($0[key].number) } }
+        expect(itemised.title == "推日" && itemised.exercises.map { $0["name"].string } == ["杠铃卧推", "哑铃飞鸟", "平板支撑", "Bench Press"], "Each name above its details is one exercise")
+        expect(readings("sets") == [4, 3, 3, 4] && readings("reps") == [8, 10, 0, 8] && readings("weight") == [60, 16, 0, 0], "Sets, reps and weight on their own lines join the name above")
+        expect(readings("restSeconds") == [90, 0, 0, 90] && readings("seconds") == [0, 0, 45, 0], "Rest and hold times on their own lines are read")
+        expect(NativePlanImport.unreadLines("卧推\n组数：4\n飞鸟 3×12") == ["组数：4"], "A lone set count stays in the unread list")
+        for text in ["深蹲 3-4组×8-12次", "深蹲 3-5×8", "深蹲 组数：3-4 次数：8", "深蹲 8-12次×3-4组"] {
+            let move = try pasted(text).exercises[0]
+            expect(move["name"].string == "深蹲" && move["sets"].number == 3 && move["reps"].number == 8, "A range of sets reads its low end: \(text)")
+        }
         let stacked = try pasted("胸腿日\n1. **杠铃深蹲**\n- 目标肌群：股四头肌\n- 组数：4组 × 8次\n- 休息：90秒\n2. **卧推**\n- 4×10 60kg\nA1. 高位下拉\n组数：3组×12次")
         expect(stacked.title == "胸腿日" && stacked.exercises.map { $0["name"].string } == ["杠铃深蹲", "卧推", "A1 高位下拉"] &&
                stacked.exercises[0]["restSeconds"].number == 90 && stacked.exercises[1]["weight"].number == 60, "A name above its sets is one exercise")

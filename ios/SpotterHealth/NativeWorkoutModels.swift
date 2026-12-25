@@ -431,21 +431,55 @@ enum NativePlanImport {
         return joined(tableRows(lines))
     }
 
-    /// AI 常把动作名单独写一行，下一行才是「组数：4组 × 8次」「4×8 60kg」，再下一行是「休息：90秒」。先合成一行再识别。
+    /// AI 常把动作名单独写一行，下一行才是「组数：4组 × 8次」「4×8 60kg」，再下一行是「休息：90秒」。
+    /// 也会把「组数：4」「次数：8-12次」「重量：60kg」各写一行。先合成一行再识别。
     private static func joined(_ lines: [String]) -> [String] {
         func has(_ text: String, _ pattern: String) -> Bool { text.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil }
         let label = #"^(?:组数(?:\s*[×xX*/与和、]?\s*次数)?|组次|训练量|正式组|sets?(?:\s*[×x&/]\s*reps?)?)\s*[:：]\s*(?=\d)"#
-        let extra = #"^(?:(?:组间)?(?:休息|间歇)(?:时间)?|重量|负重|rest|weight|load|rpe)\s*[:：]?\s*\d"#
+        let extra = #"^(?:(?:组间)?(?:休息|间歇)(?:时间)?|(?:建议|起始|参考|使用)?(?:重量|负重)|rest(?: time)?|weight|load|(?:目标)?\s*rpe)\s*[:：]?\s*(?:约|大约|每只?手|每侧|单只)?\s*\d"#
+        let setsOnly = #"^(?:(?:组数|正式组数?|sets?)\s*[:：]\s*(\d{1,2})(?:\s*[-–~～至到]\s*\d{1,2})?\s*(?:组|sets?)?|(\d{1,2})(?:\s*[-–~～至到]\s*\d{1,2})?\s*(?:组|sets?))$"#
+        let repsOnly = #"^(?:(?:每组)?(?:次数|时间|时长|保持)|每组|reps?|time|hold|duration)\s*[:：]?\s*(?:每组\s*)?((?:(?:左右)?每[侧边腿]|左右各|单[侧边])?\s*\d{1,3}(?:\s*[-–~～至到]\s*\d{1,3})?)\s*(次|个|下|秒钟?|分钟?|reps?|s(?:ecs?|econds?)?|min(?:ute)?s?)?((?:\s*[/／(（]\s*(?:每?[侧边腿]|each side)\s*[)）]?)?)$"#
         let bare = #"^\d{1,2}\s*(?:组\s*[×xX*，,]?\s*(?:每组\s*)?|[×xX*]\s*|sets?\s*(?:of|[×x*])\s*)\d+(?:\s*[-–~～至到]\s*\d+)?\s*(?:次|个|秒|分钟?|reps?|s(?:ec)?|min)?\s*(?:$|[,，;；@＠(（]|\d|休|间|rest|rpe)"#
         var result: [String] = []
         // 还没读到组次的动作名，和刚合成的动作，各在第几行。
         var name: Int?, move: Int?
+        // 分开写的组数、次数和其余几项。凑不齐时照原样放回，列在没识别的行里。
+        var sets: String?, reps: String?, others: [String] = [], waiting: [String] = []
+        func putBack() {
+            result += waiting
+            sets = nil; reps = nil; others = []; waiting = []
+        }
         for text in lines {
             // 「动作：深蹲」只留动作名。
             let line = text.replacingOccurrences(of: #"^动作(?:名称?)?\s*[:：]\s*(?=\p{L})"#, with: "", options: .regularExpression)
-            let amount = line.replacingOccurrences(of: label, with: "", options: [.regularExpression, .caseInsensitive])
+                // 「组数：4，次数：8-12」写在同一行。
+                .replacingOccurrences(of: #"(?:组数|\bsets?)\s*[:：]?\s*(\d{1,2})(?:\s*[-–~～至到]\s*\d{1,2})?\s*(?:组|sets?)?\s*[,，;；、|/·]?\s*(?:每组)?(?:次数|\breps?)\s*[:：]?\s*(?:每组\s*)?(?=\d)"#, with: "$1组×", options: [.regularExpression, .caseInsensitive])
+            if let index = name {
+                if let part = captures(setsOnly, in: line).first {
+                    sets = part[1] + part[2]; waiting.append(line)
+                } else if let part = captures(repsOnly, in: line).first {
+                    reps = part[1] + (part[2].isEmpty || "个下".contains(part[2]) ? "次" : part[2]) + part[3]; waiting.append(line)
+                } else if has(line, extra) {
+                    others.append(line); waiting.append(line)
+                }
+                if waiting.last == line {
+                    if let count = sets, let amount = reps {
+                        result[index] = ([result[index].trimmingCharacters(in: CharacterSet(charactersIn: ":： ")) + " \(count)组×\(amount)"] + others).joined(separator: "，")
+                        move = index; name = nil; waiting = []
+                        putBack()
+                    }
+                    continue
+                }
+            }
+            var amount = line.replacingOccurrences(of: label, with: "", options: [.regularExpression, .caseInsensitive])
             if has(amount, bare) {
                 if let index = name {
+                    // 「重量：60kg」写在「4×8」前面。
+                    if sets == nil, reps == nil, !others.isEmpty {
+                        amount += "，" + others.joined(separator: "，")
+                        waiting = []
+                    }
+                    putBack()
                     result[index] = result[index].trimmingCharacters(in: CharacterSet(charactersIn: ":： ")) + " " + amount
                     move = index
                 } else { result.append(amount); move = nil }
@@ -457,13 +491,16 @@ enum NativePlanImport {
                 let words = line.replacingOccurrences(of: #"^[A-Ha-h]\d[.、)）：:\s]+|\d{1,3}\s*(?:°|度)"#, with: "", options: .regularExpression)
                 // 「腿部训练」「周一 胸」是标题，「目标肌群：股四头肌」是说明，都不是动作名。
                 if prescribed(line) != nil || isDayHeading(line) || isTimedPart(line) || has(line, "(?:训练|计划|课程|热身|放松|拉伸)$") {
+                    putBack()
                     name = nil; move = nil
                 } else if line.count <= 40, words.rangeOfCharacter(from: .decimalDigits) == nil, !has(words, #"[:：]\s*\S"#) {
+                    putBack()
                     name = result.count; move = nil
                 }
                 result.append(line)
             }
         }
+        putBack()
         return result
     }
 
@@ -526,6 +563,8 @@ enum NativePlanImport {
         // 「节奏 30X1」的「30X1」不是 30 组 1 次。
         let plain = [(#"((?:tempo|节奏|节拍)\s*[:：=]?\s*)([0-9])([0-9])x([0-9])(?![0-9])"#, "$1$2-$3-X-$4"),
                      (#"(\d)\s*sets?\b(?:\s+of\b)?"#, "$1组"), (#"(\d)\s*reps?\b"#, "$1次"),
+                     // 「3-4组」「3-5×5」和次数、重量一样取低的一端。
+                     (#"(?<![第\d.])([1-9])\s*[-–~～至到]\s*[1-9]\s*(?=组(?!间)|(?<![×xX*]\s?\d\s?[-–~～至到]\s?\d\s?)[×xX*]\s*\d{1,3}(?!\d|\.\d|\s*(?:kg|lbs?|公斤|千克|磅|[×xX*])))"#, "$1"),
                      (#"(\d+(?:\.\d+)?(?:\s*(?:kg|lbs?|公斤|千克|磅)?\s*[-–—~～至到→]\s*\d+(?:\.\d+)?)?\s*(?:kg|lbs?|公斤|千克|磅))\s*[×xX*]\s*(\d{1,3})\s*次?\s*[×xX*]\s*(\d{1,2})(?!\d)\s*组?"#, " $3组×$2次 $1 "),
                      // 「4×8 – 90s」破折号后面是休息，不是「8 到 90 秒」。静态动作的「20 - 40秒」仍是时间范围。
                      (#"^(?!.*(?:支撑|侧平板|静态|静蹲|靠墙|悬垂(?!\p{Han})|保持|plank|\bhold|wall sit|dead hang))(.*?(?:[×xX*]|组)\s*(?:\d|1\d|20)(?:\s*[-–~～至到]\s*\d{1,2})?)\s*次?\s+[-–—]\s+(\d{1,3}\s*(?:秒|s\b|secs?\b|seconds?\b|分|mins?\b|minutes?\b))"#, "$1次 休息$2")]
