@@ -74,6 +74,7 @@ struct NativeWorkoutDetailView: View {
                         if session.completedSets > 0 {
                             SpotterDisclosure("肌群分布") {
                                 SecondaryMusclePanel(entries: [current], subjectFigure: store.anatomyVariant(for: current.owner),
+                                                     personalMuscles: store.personalMuscles(for: current.owner),
                                                      participationOnly: true).padding(.top, 8)
                             }.font(.subheadline.weight(.semibold)).padding(14).spotterCard()
                         }
@@ -103,7 +104,8 @@ struct NativeWorkoutDetailView: View {
                 switch action {
                 case .share:
                     NativeWorkoutShareView(entry: current, logs: store.logs, owner: store.owner, displayName: store.viewerName,
-                                           api: store.api, subjectFigure: store.anatomyVariant(for: current.owner))
+                                           api: store.api, subjectFigure: store.anatomyVariant(for: current.owner),
+                                           personalMuscles: store.personalMuscles(for: current.owner))
                 case .edit:
                     NavigationStack { NativeWorkoutLogEditor(entry: current, store: store) }
                         .presentationDragIndicator(.visible)

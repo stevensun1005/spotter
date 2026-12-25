@@ -162,7 +162,8 @@ struct NativeWorkoutView: View {
             case .share(let entry):
                 if entry.owner == store.owner, let current = store.logs.first(where: { $0.key == entry.key }) {
                     NativeWorkoutShareView(entry: current, logs: store.logs, owner: store.owner, displayName: store.viewerName,
-                                           api: store.api, subjectFigure: store.anatomyVariant(for: current.owner))
+                                           api: store.api, subjectFigure: store.anatomyVariant(for: current.owner),
+                                           personalMuscles: store.personalMuscles(for: current.owner))
                 }
             case .day(let day, let records):
                 NavigationStack { dayDetails(day, records: records) }
@@ -1650,7 +1651,7 @@ struct NativeTrainingLaunch: View {
         .background(SpotterPalette.deep.ignoresSafeArea())
         .preferredColorScheme(.dark)
     }
-    private var gridColumns: [GridItem] { Array(repeating: GridItem(.flexible()), count: 3) }
+    private var gridColumns: [GridItem] { Array(repeating: GridItem(.flexible(), alignment: .top), count: 3) }
 
     private let cardioColor = Color(red: 0.65, green: 0.89, blue: 0.79)
 

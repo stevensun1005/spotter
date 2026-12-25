@@ -235,6 +235,11 @@ final class NativeWorkoutStore: ObservableObject {
         return NativeAnatomyVariant(rawValue: room["partner"]["anatomyVariant"].string)
     }
 
+    /// 搭子在自己账号里设的肌群读不到，统计搭子时用动作库的标注。
+    func personalMuscles(for personID: String) -> [String: [String: Int]] {
+        personID == owner ? SecondaryMusclePanel.personalMuscles(catalogueProfiles) : [:]
+    }
+
     func useSavedAnatomyVariant(_ variant: NativeAnatomyVariant?) {
         anatomyEditRevision &+= 1
         guard viewerAnatomyVariant != variant else { return }

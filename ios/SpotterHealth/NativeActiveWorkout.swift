@@ -18,7 +18,6 @@ private enum NativeEditorPanel: String, Identifiable {
     var id: String { rawValue }
     var detents: Set<PresentationDetent> {
         switch self {
-        case .watch: return [.height(224), .large]
         case .demonstration, .exerciseSettings: return [.large]
         default: return [.medium, .large]
         }
@@ -120,6 +119,12 @@ struct NativeActiveWorkoutView: View {
 
     private var needsIdleTimer: Bool {
         keepAwake && phase == .active && store.active?.session?.isRunning == true
+    }
+
+    /// 悬浮星星盖在弹窗右下角。留出它的位置，卡片右侧的「连接」才点得到。专注训练里星星更高。
+    private var watchPanelHeight: CGFloat {
+        guard let session = store.active?.session, workoutPresentation.usesFocusedLayout(for: session) else { return 288 }
+        return 348
     }
 
     private var earlierExerciseHistoryCutoff: String? {
@@ -244,7 +249,7 @@ struct NativeActiveWorkoutView: View {
                     }
                 }
             }
-            .presentationDetents(item.detents)
+            .presentationDetents(item == .watch ? [.height(watchPanelHeight), .large] : item.detents)
             .presentationDragIndicator(.visible)
         }
     }

@@ -153,7 +153,7 @@ struct SpotterWeekDateStrip: View {
                     Text(calendar.component(.day, from: day.date), format: .number)
                         .font(.subheadline.weight(selected || today ? .bold : .semibold).monospacedDigit())
                         .lineLimit(1)
-                        .minimumScaleFactor(0.55)
+                        .minimumScaleFactor(0.4)
                         .foregroundStyle(SpotterPalette.ink)
                         .frame(width: max(1, diameter - (day.secondaryProgress == nil ? 8 : 13 - 4 * progress)))
                 }

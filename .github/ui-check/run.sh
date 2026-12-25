@@ -4,6 +4,10 @@ set -uo pipefail
 cd "$(dirname "$0")/../.."
 export UI_WORK="$PWD/work/ui-check"; OUT="$UI_WORK/out"; mkdir -p "$OUT"
 sudo systemsetup -settimezone America/Toronto >/dev/null 2>&1
+swiftc -o "$UI_WORK/regex" .github/ui-check/regex.swift && "$UI_WORK/regex"
+# The app is checked against the server that is deployed together with it. Only this checkout changes, nothing is committed.
+git fetch --quiet --depth 1 origin claude/project-thread-1hcw3m && git checkout --quiet FETCH_HEAD -- cloudflare \
+  && git checkout --quiet HEAD -- cloudflare/shared/product-help.json && echo "server from $(git rev-parse --short FETCH_HEAD)"
 plutil -replace SpotterWebRelease.origin -string https://localhost:8787 ios/SpotterHealth/Info.plist
 (xcodebuild -quiet -project ios/SpotterHealth.xcodeproj -scheme Spotter -sdk iphonesimulator -configuration Debug \
   -destination 'generic/platform=iOS Simulator' -derivedDataPath work/ios-derived CODE_SIGNING_ALLOWED=NO build > "$OUT/app-build.log" 2>&1; echo "app build exit $?") &
@@ -17,6 +21,7 @@ if ! grep -q "^ready " "$OUT/server.log"; then
   ps aux | grep -E "wrangler|workerd" | cut -c1-300 | head
   kill $BUILD; exit 1
 fi
+NODE_EXTRA_CA_CERTS="$UI_WORK/cert.pem" node .github/ui-check/driver.mjs > "$OUT/driver.log" 2>&1 &
 (brew list xcodegen >/dev/null 2>&1 || HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen >/dev/null 2>&1
  cd .github/ui-check && xcodegen generate --quiet)
 wait $BUILD
@@ -37,13 +42,10 @@ xcrun simctl keychain "$UDID" add-root-cert "$UI_WORK/cert.pem"
 xcrun simctl install "$UDID" "$APP" && echo installed
 xcrun simctl privacy "$UDID" grant photos app.spotter.health
 rm -rf /tmp/ui-shots
-xcrun simctl ui "$UDID" appearance dark
-(xcodebuild build-for-testing -project .github/ui-check/UICheck.xcodeproj -scheme UICheck -destination "id=$UDID" -derivedDataPath work/ui-derived
- xcodebuild test-without-building -project .github/ui-check/UICheck.xcodeproj -scheme UICheck -destination "id=$UDID" -derivedDataPath work/ui-derived -only-testing:UICheck/Tour/testDark) > "$OUT/test-dark.log" 2>&1
-xcrun simctl ui "$UDID" appearance light
 SHOTS=/tmp/ui-shots xcodebuild test -project .github/ui-check/UICheck.xcodeproj -scheme UICheck -destination "id=$UDID" \
-  -derivedDataPath work/ui-derived -resultBundlePath "$OUT/result.xcresult" -skip-testing:UICheck/Tour/testDark > "$OUT/test.log" 2>&1
-cat "$OUT/test-dark.log" "$OUT/test.log" | grep -E "error:|Test Case|UICHECK|TEST" | cut -c1-400 | head -400
+  -derivedDataPath work/ui-derived -resultBundlePath "$OUT/result.xcresult" -only-testing:UICheck/Flows > "$OUT/test.log" 2>&1
+echo "--- driver"; tail -60 "$OUT/driver.log" | cut -c1-500
+cat "$OUT/test.log" | grep -E "error:|Test Case|UICHECK|TEST" | cut -c1-400 | head -400
 tail -40 "$UI_WORK/worker.log" > "$OUT/worker-tail.log"; grep -cE " (4|5)[0-9][0-9] " "$UI_WORK/worker.log"
 grep -E " (4|5)[0-9][0-9] " "$UI_WORK/worker.log" | sort | uniq -c | head -20
 mkdir -p "$OUT/shots"; cp -R /tmp/ui-shots/. "$OUT/shots/" 2>/dev/null; ls -la "$OUT/shots" | head -80

@@ -753,6 +753,7 @@ private struct NativeProgramMetadataEditor: View {
             NativeProgramMetadataFields(draft: $draft)
             if let issue { Text(issue).font(.footnote).foregroundStyle(SpotterPalette.danger) }
         }
+        .scrollContentBackground(.hidden).background(SpotterPalette.background)
         .interactiveDismissDisabled(changed)
         .confirmationDialog("放弃这次修改？", isPresented: $confirmingLeave, titleVisibility: .visible) {
             Button("放弃更改", role: .destructive) { dismiss() }
@@ -832,6 +833,7 @@ private struct NativeCreateProgram: View {
             Button(busy ? "正在保存…" : "创建周期草稿") { Task { await submit() } }
                 .buttonStyle(SpotterNativeButtonStyle(primary: true)).disabled(days.isEmpty || busy)
         }
+        .scrollContentBackground(.hidden).background(SpotterPalette.background)
         .disabled(busy).interactiveDismissDisabled(busy || changed)
         .scrollDismissesKeyboard(.interactively)
         .navigationTitle("新建训练周期").navigationBarTitleDisplayMode(.inline)
@@ -1003,6 +1005,7 @@ private struct NativeProgramCopyWeek: View {
                 } catch { issue = error.localizedDescription }
             }.buttonStyle(SpotterNativeButtonStyle(primary: true)).disabled(targets.isEmpty)
         }
+        .scrollContentBackground(.hidden).background(SpotterPalette.background)
         .navigationTitle("复制第 \(week) 周").navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } } }
     }
@@ -1044,6 +1047,7 @@ private struct NativeProgramAdjust: View {
             if let issue { Text(issue).font(.footnote).foregroundStyle(SpotterPalette.danger) }
             Button("应用到草稿", action: apply).buttonStyle(SpotterNativeButtonStyle(primary: true))
         }
+        .scrollContentBackground(.hidden).background(SpotterPalette.background)
         .navigationTitle("批量调整周期草稿").navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } } }
     }
@@ -1093,6 +1097,7 @@ private struct NativeProgramRulesEditor: View {
             } footer: { Text("偏好仅你可见，授权的 AI Agent 可以读取。") }
             if let issue { Text(issue).font(.footnote).foregroundStyle(SpotterPalette.danger) }
         }
+        .scrollContentBackground(.hidden).background(SpotterPalette.background)
         .disabled(busy).interactiveDismissDisabled(busy || changed)
         .confirmationDialog("放弃这次修改？", isPresented: $confirmingLeave, titleVisibility: .visible) {
             Button("放弃更改", role: .destructive) { dismiss() }
@@ -1216,6 +1221,7 @@ private struct NativeProgramImport: View {
             }
             if let issue { Text(issue).font(.footnote).foregroundStyle(SpotterPalette.danger) }
         }
+        .scrollContentBackground(.hidden).background(SpotterPalette.background)
         .disabled(busy).interactiveDismissDisabled(busy)
         .navigationTitle("导入周期草稿").navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() }.disabled(busy) } }

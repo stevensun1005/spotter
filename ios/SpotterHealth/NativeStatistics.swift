@@ -515,7 +515,8 @@ struct NativeSpotterStats: View {
         comparisonCard(statistics)
         trendCard(statistics)
         SecondaryActivityCalendar(entries: statistics.logs, end: selection.current.upperBound)
-        SecondaryMusclePanel(entries: current.entries, subjectFigure: store.anatomyVariant(for: selection.audience.subject))
+        SecondaryMusclePanel(entries: current.entries, subjectFigure: store.anatomyVariant(for: selection.audience.subject),
+                             personalMuscles: store.personalMuscles(for: selection.audience.subject))
             .id(selection.audience.subject)
         SecondaryPerformance(entries: current.entries, compared: former?.entries, metric: $performanceMetric) { selectedWorkout = $0 }
     }

@@ -10,6 +10,7 @@ struct NativeWorkoutShareView: View {
     let displayName: String
     let api: NativeAPI?
     var subjectFigure: NativeAnatomyVariant? = nil
+    var personalMuscles: [String: [String: Int]] = [:]
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.spotterInteractionMotion) private var motion
@@ -97,8 +98,10 @@ struct NativeWorkoutShareView: View {
             artwork = await Task.detached(priority: .utility) { SecondaryAnatomy.loadArtwork() }.value
         }
         .task(id: displayedLogs) {
-            let entries = displayedLogs
-            let values = await Task.detached(priority: .utility) { SecondaryMusclePanel.posterIntensity(entries) }.value
+            let entries = displayedLogs, muscles = personalMuscles
+            let values = await Task.detached(priority: .utility) {
+                SecondaryMusclePanel.posterIntensity(entries, personalMuscles: muscles)
+            }.value
             guard !Task.isCancelled else { return }
             shading = MuscleShading(entries: entries, values: values)
         }

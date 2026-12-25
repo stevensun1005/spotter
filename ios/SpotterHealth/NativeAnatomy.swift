@@ -464,6 +464,8 @@ struct SecondaryAnatomy: View {
 struct SecondaryMusclePanel: View {
     let entries: [NativeWorkoutEntry]
     var subjectFigure: NativeAnatomyVariant? = nil
+    /// 本人在动作资料里设过的肌群，见 `NativeWorkoutStore.personalMuscles(for:)`。
+    var personalMuscles: [String: [String: Int]] = [:]
     var participationOnly = false
     @State private var layer = Layer.primary
     @State private var catalogue: Catalog?
@@ -475,9 +477,9 @@ struct SecondaryMusclePanel: View {
         let byName: [String: [String: Int]]
         let guides: [String: [String: Int]]
 
-        func muscles(_ move: NativeJSON, name: String) -> [String: Int] {
+        func muscles(_ move: NativeJSON, name: String, personal: [String: [String: Int]]) -> [String: Int] {
             let key = SecondaryMusclePanel.nameKey(name)
-            return guides[SecondaryMusclePanel.nameKey(move["sourceName"].string)] ?? guides[key]
+            return personal[key] ?? guides[SecondaryMusclePanel.nameKey(move["sourceName"].string)] ?? guides[key]
                 ?? byID[move["catalogueId"].string] ?? byName[key] ?? [:]
         }
     }
@@ -538,6 +540,17 @@ struct SecondaryMusclePanel: View {
         }
     }
 
+    /// 自己设的肌群排在动作库前面，和网页一样按动作名对应。
+    nonisolated static func personalMuscles(_ profiles: [NativeJSON]) -> [String: [String: Int]] {
+        var result = [String: [String: Int]]()
+        for profile in profiles {
+            let muscles = profile["guide"]["muscles"].object.mapValues { Int($0.number) }.filter { $0.value > 0 }
+            let key = nameKey(NativeExerciseLabel(profile).name)
+            if !key.isEmpty, !muscles.isEmpty { result[key] = muscles }
+        }
+        return result
+    }
+
     nonisolated private static func nameKey(_ name: String) -> String {
         name.precomposedStringWithCompatibilityMapping.lowercased().filter { !$0.isWhitespace }
     }
@@ -570,7 +583,7 @@ struct SecondaryMusclePanel: View {
         return Catalog(byID: byID, byName: byName, guides: guides)
     }()
 
-    nonisolated static func posterIntensity(_ entries: [NativeWorkoutEntry]) -> [String: Double] {
+    nonisolated static func posterIntensity(_ entries: [NativeWorkoutEntry], personalMuscles: [String: [String: Int]] = [:]) -> [String: Double] {
         guard let catalogue = loadCatalogue() else { return [:] }
         var scores = [String: (loaded: Double, unloaded: Double, primary: Bool)]()
         for entry in entries {
@@ -590,7 +603,7 @@ struct SecondaryMusclePanel: View {
                     }
                 }
                 guard totalLoad > 0 || unloaded > 0 else { continue }
-                let muscles = SecondaryAnatomy.expandedMuscles(catalogue.muscles(move, name: label.name))
+                let muscles = SecondaryAnatomy.expandedMuscles(catalogue.muscles(move, name: label.name, personal: personalMuscles))
                 for (name, strength) in muscles where strength > 0 && name != "cardiovascular system" {
                     let weight = Double(strength) / 100
                     let previous = scores[name, default: (0, 0, false)]
@@ -618,7 +631,7 @@ struct SecondaryMusclePanel: View {
                 guard !label.warmup else { continue }
                 let count = rows[index].filter { $0["done"].bool && $0["kind"].string != "warmup" }.count
                 guard count > 0 else { continue }
-                perform(catalogue.muscles(move, name: label.name), count)
+                perform(catalogue.muscles(move, name: label.name, personal: personalMuscles), count)
             }
         }
     }

@@ -1,7 +1,7 @@
 import XCTest
 
-/// Temporary: walks the simulator build with a synthetic account and saves screenshots and accessibility findings.
-final class Tour: XCTestCase {
+/// Temporary: helpers for walking the simulator build with a synthetic account.
+class SimulatorCase: XCTestCase {
     static let welcomeKey = "spotter.native.welcome.v3.5fbb76e31b038b26a11bdfc2a74c65cbd10a7dffbd6567c71c138858341f5176"
     var app: XCUIApplication!
     let shots = ProcessInfo.processInfo.environment["SHOTS"] ?? "/tmp/ui-shots"
@@ -16,7 +16,9 @@ final class Tour: XCTestCase {
         app = XCUIApplication(bundleIdentifier: "app.spotter.health")
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-" + Self.welcomeKey, "YES"] + extra
         app.launch()
-        if tap("spotter-login-access-code", wait: 20) {
+        let access = app.descendants(matching: .any)["spotter-login-access-code"], dock = app.descendants(matching: .any)["spotter-dock-tab-today"]
+        for _ in 0..<60 where !access.exists && !dock.exists { usleep(400_000) }
+        if access.exists, tap("spotter-login-access-code") {
             let email = app.textFields["spotter-login-email"]
             _ = email.waitForExistence(timeout: 5)
             email.tap(); email.typeText("a@example.com")
@@ -25,7 +27,7 @@ final class Tour: XCTestCase {
             app.swipeUp(velocity: .slow)
             _ = tap("spotter-login-submit")
         }
-        _ = app.descendants(matching: .any)["spotter-dock-tab-today"].waitForExistence(timeout: 30)
+        _ = dock.waitForExistence(timeout: 30)
         for label in ["稍后再说", "以后再说", "暂不", "稍后", "以后", "好", "不允许", "知道了"] {
             let button = app.buttons[label]
             if button.exists && button.isHittable { button.tap() }
@@ -89,7 +91,10 @@ final class Tour: XCTestCase {
         tap("spotter-dock-play"); sleep(2)
         top("上肢力量训练"); sleep(3)
     }
+}
 
+/// Temporary: saves screenshots of the main pages.
+final class Tour: SimulatorCase {
     func testStrength() {
         launch()
         startStrength(); shot("active")

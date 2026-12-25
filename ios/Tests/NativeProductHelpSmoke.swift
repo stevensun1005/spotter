@@ -73,6 +73,24 @@ struct NativeProductHelpSmoke {
         for question in ["我午餐吃了两个汤圆，帮我记一下", "帮我记午餐，然后告诉我在哪里改昵称", "如何提高平均心率", "怎么增加体重", "怎么练跑步耐力", "给我做个训练计划", "帮我删除个人模板", "帮我删除动作"] {
             precondition(help.reply(to: question) == nil, "Expected coaching or record flow for \(question)")
         }
+        // 例句与 cloudflare/tests/product-help.test.mjs 相同：提到了 App 里的东西，问的是训练、饮食和身体。
+        for question in [
+            "哪里都行，没有器械", "在家练，器械就一对哑铃，练哪里都行", "按我的训练计划，明天练哪里？", "今天该练哪里？看看我的训练计划",
+            "这个训练计划哪里可以改进", "训练计划哪里有问题", "体重一直不掉问题出在哪", "体重卡在哪里", "有氧和力量的区别在哪", "超级组好在哪里",
+            "怎么看待体重波动？", "体重怎么看才准", "午餐怎么样？", "我的训练计划怎么样", "蛋白粉怎么喝", "划船机怎么用", "怎么用哑铃练胸",
+            "怎么加强核心", "卧推怎么加重", "怎么写训练计划", "我的训练计划怎么改比较好", "膝盖疼怎么替换动作", "新手怎么开始训练",
+            "高碳日怎么吃", "加餐怎么选", "怎么坚持每天记录饮食", "怎么约束自己的饮食", "午餐吃了一碗牛肉面，在哪买的忘了",
+            "午餐吃了入口即化的豆腐", "帮我改一下明天的训练计划，看哪里能加点背",
+        ] {
+            precondition(help.reply(to: question) == nil, "Expected the coach to answer \(question)")
+        }
+        for (question, step) in [
+            ("怎么加计划", "新建计划"), ("怎么把这个计划删了", "删除计划"), ("官方模板在哪？我找不到", "功能模块"), ("哪里有官方模板", "功能模块"),
+            ("在哪里修改昵称", "昵称"), ("怎么扫条码", "条码"), ("训练心得怎么写", "心得"), ("头像怎么换", "保存头像"), ("怎么恢复备份", "备份"),
+            ("怎么约下次训练", "约"), ("怎么删好友", "删除好友"),
+        ] {
+            precondition(help.reply(to: question)?.contains(step) == true, "Expected steps for \(question)")
+        }
         // 例句与 cloudflare/tests/ai-coach-chat-intent.test.mjs 相同，再加几句容易误判的。
         for question in [
             "生成计划",

@@ -16,7 +16,13 @@ enum NativeProductHelp {
 
     struct Index {
         private struct Alias {
+            /// 去掉空白和标点，追问时整句比较。
+            let plain: String
+            /// 动词统一后的写法，见 `canonical`。
             let text: String
+            let label: String
+            /// 纯英文的别名按整词找，「use」不会从「muse」里找出来。
+            let word: NSRegularExpression?
             let topic: Catalogue.Topic
         }
 
@@ -24,40 +30,30 @@ enum NativeProductHelp {
 
         private let aliases: [Alias]
         private let overview: Set<String>
-        private static let routePhrases = ["在哪", "哪里", "哪儿", "从哪", "入口", "教程", "怎么点", "点哪个", "哪个按钮", "底栏", "设置里", "搭子和好友有什么区别", "where", "whichbutton"]
-        private static let questions = ["怎么", "如何", "怎样", "教我", "带我", "howto", "howdo"]
-        private static let interfaceActions = ["打开", "记录", "记餐", "记饮食", "添加", "导入", "授权", "查看", "使用", "绑定", "连接", "设置", "开启", "关闭", "筛选", "保存", "开始训练", "删除计划", "改昵称", "改头像", "换头像", "更换头像", "改用户名", "加好友", "找搭子", "打气", "拍照", "同步", "排期", "操作", "怎么弄", "怎么记", "open", "add", "import", "record", "log", "connect", "enable", "use",
-                                               "复制提示词", "复制prompt", "复制连接令牌", "编辑模板", "编辑个人模板", "修改模板", "修改个人模板",
-                                               "改模板", "改个人模板", "删除模板", "删除个人模板", "上传动作gif", "上传gif", "移除动作gif", "移除演示动图",
-                                               "加备注", "改备注", "编辑备注", "移除备注", "删除备注", "好友备注", "搭子备注",
-                                               "约下次训练", "约搭子训练", "约训练", "训练邀约", "删除好友", "移除好友", "删好友", "解除搭子", "删除搭子", "取消搭子", "换搭子", "解除配对", "拉黑", "举报",
-                                               "退出训练", "暂停训练", "结束训练", "重新开始训练", "删除本次训练", "删除训练草稿", "删除常用餐",
-                                               "撤销上一组", "轮换", "写心得", "开始计时", "动作倒计时", "切换训练界面", "切换专注训练",
-                                               "动作齿轮", "动作排序", "替换动作", "删除动作", "调整组间休息", "调整某个动作休息",
-                                               "分享体重", "分享体脂",
-                                               "退出账号", "退出登录", "删除账号", "注销账号", "碳循环", "手动填写营养目标"]
-        private static let product = ["训练搭子", "spotter", "这个app", "这个应用", "这个软件", "app里", "应用里", "软件里"]
         private static let followUps = ["那", "还有", "以及", "接着", "另外", "and", "whatabout"]
-        private static let shortRouteQuestions = ["怎么加", "怎么进", "怎么开", "怎么看", "怎么找", "怎么改", "怎么用"]
         private static let web = ["网页版", "网页端", "网页上", "网站上", "浏览器", "cloudflare"]
-        private static let writeRequest = #"(?:^|然后|顺便|再)(?:请|先|麻烦)?(?:帮我|替我|给我|直接)(?:把|记|添加|保存|导入|写入|删除|修改)"#
 
         init(_ catalogue: Catalogue) {
-            overview = Set(catalogue.overviewAliases.map(Self.normalize))
+            overview = Set(catalogue.overviewAliases.map(Self.plain))
             aliases = catalogue.topics.flatMap { topic in
-                (topic.aliases + [topic.title]).map { Alias(text: Self.normalize($0), topic: topic) }
+                (topic.aliases + [topic.title]).map { alias in
+                    let text = Question.normalize(alias)
+                    let words = text.split { $0 == " " || $0 == "-" }.joined(separator: "[ -]+")
+                    let word = text.range(of: #"^[a-z\d][a-z\d -]*[a-z\d]$"#, options: .regularExpression) == nil ? nil
+                        : try? NSRegularExpression(pattern: "(?<![a-z\\d])\(words)(?![a-z\\d])")
+                    return Alias(plain: Self.plain(alias), text: Question.canonical(text), label: Question.compact(text), word: word, topic: topic)
+                }
             }.filter { !$0.text.isEmpty }.sorted { $0.text.count > $1.text.count }
         }
 
         func reply(to question: String, previousQuestion: String? = nil) -> String? {
-            let current = Self.normalize(question)
-            guard !current.isEmpty, current.count <= 1000,
-                  current.range(of: Self.writeRequest, options: .regularExpression) == nil else { return nil }
-            let prior = previousQuestion.map(Self.normalize)
-            var match = matchExplicit(current)
-            if match == nil, let prior, let previousMatch = matchExplicit(prior) ?? findTopic(in: prior).map(Match.topic),
+            let current = Self.plain(question)
+            guard !current.isEmpty, current.count <= 1000, !Question.asksForWork(question) else { return nil }
+            var match = matchExplicit(question)
+            if match == nil, let prior = previousQuestion,
+               let previousMatch = matchExplicit(prior) ?? findTopic(in: prior).map(Match.topic),
                let subject = followUpSubject(current, question: question) {
-                if let alias = aliases.first(where: { $0.text == subject }) { match = .topic(alias.topic) }
+                if let alias = aliases.first(where: { $0.plain == subject }) { match = .topic(alias.topic) }
                 else if Self.web.contains(subject), case .topic = previousMatch { match = previousMatch }
             }
             guard let match else { return nil }
@@ -73,8 +69,9 @@ enum NativeProductHelp {
                 想跟着屏幕上的高亮按钮操作，打开「设置 → 关于与更新 → 重新查看使用引导」。
                 """
             case .topic(let topic):
+                let prior = previousQuestion.map(Self.plain)
                 let wantsWeb = Self.web.contains(where: current.contains) ||
-                    (!matchIsExplicit(current) && prior.map { prior in Self.web.contains(where: prior.contains) } == true)
+                    (!Question.looksForScreen(question) && prior.map { prior in Self.web.contains(where: prior.contains) } == true)
                 let webSteps = wantsWeb ? topic.web : nil
                 let surface = webSteps == nil ? "iPhone App" : "网页版"
                 let steps = (webSteps ?? topic.ios).enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n")
@@ -84,22 +81,22 @@ enum NativeProductHelp {
             }
         }
 
-        private func matchExplicit(_ text: String) -> Match? {
-            if overview.contains(text) { return .overview }
-            guard matchIsExplicit(text) else { return nil }
-            if let topic = findTopic(in: text) { return .topic(topic) }
-            return Self.product.contains(where: text.contains) ? .unknown : nil
+        private func matchExplicit(_ question: String) -> Match? {
+            if overview.contains(Self.plain(question)) || Question.asksForOverview(question) { return .overview }
+            guard Question.looksForScreen(question) else { return nil }
+            if let topic = findTopic(in: question) { return .topic(topic) }
+            return Question.namesApp(question) ? .unknown : nil
         }
 
-        private func matchIsExplicit(_ text: String) -> Bool {
-            Self.routePhrases.contains(where: text.contains) || Self.shortRouteQuestions.contains(where: text.hasSuffix) ||
-                (Self.questions.contains(where: text.contains) &&
-                (Self.interfaceActions.contains(where: text.contains) || Self.product.contains(where: text.contains)))
-        }
-
-        private func findTopic(in text: String) -> Catalogue.Topic? {
-            let search = text.replacingOccurrences(of: "训练搭子里", with: "").replacingOccurrences(of: "spotter里", with: "")
-            return aliases.first { search.contains($0.text) }?.topic
+        private func findTopic(in question: String) -> Catalogue.Topic? {
+            let subject = Question.subject(question)
+            let text = Question.searchText(subject), typed = Question.compact(subject)
+            let matches = aliases.filter { alias in
+                if let word = alias.word { return Question.has(subject, word) }
+                return text.contains(alias.text)
+            }
+            // 「加动作」和「新建动作」统一后一样长，按原话里的说法选。
+            return (matches.first { $0.text.count == matches[0].text.count && typed.contains($0.label) } ?? matches.first)?.topic
         }
 
         private func followUpSubject(_ normalized: String, question: String) -> String? {
@@ -111,9 +108,109 @@ enum NativeProductHelp {
             return String(subject.hasSuffix("呢") ? subject.dropLast() : subject)
         }
 
-        private static func normalize(_ text: String) -> String {
+        private static func plain(_ text: String) -> String {
             let characters = text.precomposedStringWithCompatibilityMapping.lowercased().unicodeScalars
             return String(String.UnicodeScalarView(characters.filter { CharacterSet.alphanumerics.contains($0) }))
+        }
+    }
+
+    /// 判断一句话是在找页面和按钮，还是在问训练、饮食和身体。规则和例句与网页的 `productHelpReply`（features/ai-coach/product-help.ts）相同，两边一起改。
+    private enum Question {
+        /// 对页面或记录做的事。「改善」「看待」「开始」「加重」说的是训练本身。
+        private static let interfaceVerb = "打开(?!胸|髋|肩|背)|找|看(?!待|出|法|作|成|起来)|查|改(?!善|进|变)|修改|更改|更换|编辑|换|设|开(?!始|胸|肩|髋|背)|关(?!节|注)|进(?!步)|点|新建|创建|建(?!议)|添加|加(?!重|强|速|量|大|进)|"
+            + "删|注销|移除|记(?!住)|写(?!出|[^,，。;?!]{0,8}计划)|填(?!满|补)|输入|收藏|排序|调整动作|(?:开始|结束|暂停|继续)(?:今天的?|自由)?训练|导|倒入|粘贴|下载|上传|拍|扫|管理|操作|切换|绑|解绑|解除|连(?!续)|断开|登录|退出|保存|存|复制|分享|约(?!束)|邀请|接收|通过|举报|拉黑|隐藏|撤销|取消|恢复|备份|授权|同步|顺延|移动|请假|打卡|用(?=ai|模板)|买(?=会员)|重新|有(?!问题|不|毛病|错|差|进步|缺|漏|待|改进|可以|需要|点|些|没|疼|痛|伤|感觉|卖)"
+        /// 「训练计划在哪」「在哪里改昵称」是找入口。「区别在哪」「哪里不合理」「练哪里」不是。
+        private static let location = regex("(?<!(?:区别|不同|差别|差异|问题|原因|毛病|优势|好处|坏处|意义|关键|重点|好|错|差|卡|出|练|吃|住|痛|疼|酸|伤|弱|强|到)出?在?)哪(?:里|儿)?(?![个一种些天组])"
+            + "\\s*(?:可以|才能|能够|能)?\\s*(?:(?:\(interfaceVerb))|[啊呀呢吗嘛]?\\s*(?:[?!.,，;]|$))"
+            + "|使用引导|新手引导|怎么点|哪[个一]页|点哪个|哪个按钮|(?:入口|教程|路径)(?:在|是|呢|[?.!]|$)|搭子和好友有什么区别"
+            + "|\(word("where|which button|walk me through|step by step"))")
+        /// 「怎么样」是在问看法。
+        private static let how = regex("怎么(?!样|办|回事)|如何|怎样(?!\\s*(?:[?!.]|$))|教我|\(word("how|show me how"))")
+        private static let howToOperate = regex("(?:怎么(?!样|办|回事)|如何|怎样|教我)\\s*(?:才能|可以|能)?\\s*(?:把[^,，?。]{1,14}?)?(?:\(interfaceVerb))")
+        /// 句子里提到了 App 里的东西，但问的是训练建议。
+        private static let advice = regex("坚持|该怎么|新手|零基础|小白|没基础|初学|多久|几[次组天]|多少|合理|科学|正确|标准|有效|比较好|最好|更(?![换改新])|姿势|发力|高低|准[?。]*$|疼|痛|受伤|不适|没有|区别|原因")
+        /// 「划船机怎么用」问的是器械。
+        private static let gymMachine = regex("(?:器械|划船机|椭圆机|跑步机|动感单车|史密斯|龙门架|蝴蝶机|哑铃|杠铃|壶铃|弹力带)[^,，?。]{0,4}(?:怎么|如何|怎样)(?:使)?用|(?:怎么|如何|怎样)(?:使)?用[^,，?。]{0,6}(?:器械|划船机|椭圆机|跑步机|动感单车|史密斯|龙门架|蝴蝶机|哑铃|杠铃|壶铃|弹力带)")
+        private static let appName = regex("训练搭子|这个\\s*(?:软件|应用|app)|应用里|软件里|app\\s*[里内上]|网页版|苹果手表版|\(word("spotter|(?:this|the) app|in app|the website"))")
+        private static let action = regex("使用|打开|进入|切换|找到|查看|查询|添加|导入|导出|连接|绑定|同步|授权|设置|修改|更改|更换|分享|关闭|开启|删除|提醒|记录|记餐|记下|记(?:早餐|午餐|晚餐|饮食|体重|饭|水|训练)|取消|停用|管理|发给|编辑|新增|保存|退出|注销账号|手动填写营养目标|打卡|打气|拍照|查找|找(?:动作|搭子|好友|计划|入口)|看(?!待|出|法|作|成|起来)|加(?:好友|搭子|计划|食物|器械|备注)|(?:开|关)(?:通知|推送)|(?:改|换)(?:昵称|头像|名字|用户名|tag|日期|训练日期|备注)|复制\\s*(?:提示词|prompt|连接令牌)|改(?:个人)?模板|上传(?:动作\\s*)?gif|移除(?:动作\\s*gif|演示动图|备注)|(?:好友|搭子)备注|开始计时|动作倒计时|拉黑|举报|轮换|撤销|碳循环"
+            + "|动作齿轮|动作排序|替换动作|调整(?:组间|某个动作)休息|\(word("use|open|find|see|view|check|add|import|export|connect|link|sync|allow|change|edit|share|enable|disable|delete|log|record|save"))")
+        private static let shortNavigation = regex("(?:怎么|如何|怎样)(?:找|点|加|删|改|设|开|关|用|进|记|看|弄)[啊呀吗呢]?[。.!?]*$")
+        private static let coaching = regex("(?:如何|怎样|怎么)(?:给自己|为自己|科学地|合理地)?(?:安排|编排|制定|训练|练|增肌|增加|降低|减少|控制|减脂|减肥|改善|提高|选择|计算|评估)|\(word("how (?:to |(?:can|do|should) (?:i|we) )?(?:train|build muscle|lose weight|improve|calculate)"))")
+        private static let overview = regex("^(?:(?:这个)?(?:app|应用|软件|训练搭子|spotter))?(?:怎么用|怎么使用|如何使用|怎样使用)(?:这个(?:app|应用|软件)|训练搭子|spotter)?$")
+        private static let capabilities = regex("(?:有什么|有哪些|包含哪些|可以做什么|能做什么|支持什么)(?:功能)?|\(word("what (?:can|does) (?:this|the) app (?:do|support)"))")
+        private static let productNamePrefix = regex("(?:训练搭子|spotter)(?=\\s*(?:网(?:页|站)|软件|应用|里面|里|[中内上]|的|app))")
+        private static let directAction = regex("^(?:再|就|先|顺便|也|然后|并|还要)?\\s*(?:(?:帮|替|给)我|麻烦(?:你)?|请(?:你)?|我(?:要|想让你)|直接|please(?![a-z])|(?:can|could) you(?![a-z]))\\s*(?:直接\\s*)?(?:把|改|换|调整|安排|看看|看一下|分析|加|添加|补记|记|写入|保存|删|导入|修改|更改|生成|(?:create|record|log|save|add|delete|import)(?![a-z]))")
+        private static let clauseBreak = regex("[。;!?，,\\n]+|(?=顺便|也帮我|并帮我|再帮我|然后帮我)")
+        private static let extraWords = regex("(?:今天|明天|昨天|每天|每日|这周|下周|本周)的?|这个|那个|这份|这条|自己的|我的|一下|一个|一份|一条|掉")
+        /// 「把计划删了」「计划怎么删」「计划在哪删」都是「删计划」。
+        private static let objectFirst = regex("把([^,，。;?!]{1,14}?)(删|加|改|换|导出|导入|复制|分享|取消|打开|关闭|关|移动|顺延|解绑|绑定|存|保存|隐藏|恢复|备份)")
+        private static let subjectFirst = regex("([^,，。;?!]{1,12}?)(?:怎么|如何|怎样|[在从]?哪(?:里|儿)?)(?:可以|能)?(删|加|改|看|查|换|导出|导入|复制|分享|取消|打开|关闭|关|开|记|写|填|移动|顺延|解绑|绑定|连接|连|存|保存|设置|调整|隐藏|恢复|备份)")
+
+        static func looksForScreen(_ message: String) -> Bool {
+            let question = normalize(message)
+            guard navigates(question) else { return false }
+            if namesApp(question) { return true }
+            return !has(question, gymMachine) && (has(question, location) || !has(question, coaching) && !has(question, advice))
+        }
+
+        /// 有一句是在让教练做事或报告吃了什么，就整句交给教练。
+        static func asksForWork(_ message: String) -> Bool {
+            let question = normalize(message)
+            return replace(question, clauseBreak, with: "\n").split(separator: "\n").contains { part in
+                let clause = part.trimmingCharacters(in: .whitespaces)
+                return NativeCoachPlanRequest.matches(clause) || NativeCoachPlanRequest.reportsMeal(clause, answeringPlan: true)
+                    || !navigates(clause) && has(clause, directAction)
+            }
+        }
+
+        static func asksForOverview(_ message: String) -> Bool {
+            let question = normalize(message)
+            return has(compact(question).trimmingCharacters(in: CharacterSet(charactersIn: "?!.。")), overview)
+                || namesApp(question) && has(question, capabilities)
+        }
+
+        static func namesApp(_ message: String) -> Bool { has(normalize(message), appName) }
+
+        /// 「训练搭子里的计划在哪」去掉开头的 App 名，不当成在问搭子。
+        static func subject(_ message: String) -> String { replace(normalize(message), productNamePrefix, with: "") }
+
+        static func searchText(_ subject: String) -> String {
+            let text = canonical(subject), short = replace(text, extraWords, with: "")
+            return [text, short, replace(short, objectFirst, with: "$2$1"), replace(short, subjectFirst, with: "$2$1")].joined(separator: "\n")
+        }
+
+        /// 同一步骤的不同说法统一成一个动词。「删掉今天的训练计划」找得到「删除训练计划」。
+        static func canonical(_ text: String) -> String {
+            [("删除|删掉|移除|去掉", "删"), ("添加|新增|新建|创建|建立", "加"), ("修改|更改|编辑|更换", "改"),
+             ("查看|查询", "看"), ("记录(?=[^,，。;?!在])", "记")].reduce(compact(text)) {
+                $0.replacingOccurrences(of: $1.0, with: $1.1, options: .regularExpression)
+            }
+        }
+
+        static func normalize(_ text: String) -> String {
+            text.precomposedStringWithCompatibilityMapping.lowercased()
+                .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        }
+
+        static func compact(_ text: String) -> String { text.filter { !$0.isWhitespace } }
+
+        static func has(_ text: String, _ pattern: NSRegularExpression) -> Bool {
+            pattern.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
+        }
+
+        private static func navigates(_ part: String) -> Bool {
+            has(part, location) || has(part, shortNavigation) || has(part, how) && has(part, action) || has(part, howToOperate)
+        }
+
+        private static func replace(_ text: String, _ pattern: NSRegularExpression, with template: String) -> String {
+            pattern.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: template)
+        }
+
+        /// ICU 的 `\b` 把汉字也算成单词，英文紧挨着中文时会漏掉，所以自己写边界。
+        private static func word(_ alternatives: String) -> String { "(?<![a-z\\d])(?:\(alternatives))(?![a-z\\d])" }
+
+        private static func regex(_ pattern: String) -> NSRegularExpression {
+            try! NSRegularExpression(pattern: pattern)
         }
     }
 
@@ -235,7 +332,7 @@ enum NativeCoachDrinkRequest {
         let note = message.precomposedStringWithCompatibilityMapping
         // 「上周五」「昨晚」「三天前」「昨天练完喝的」：整句只回答了哪天喝的。
         if has(note, answeredDay) { return true }
-        let otherTopic = "[?]|什么|怎么|如何|多少|吗[。!]?$|练|吃|体重|计划|帮我(?!记)"
+        let otherTopic = "[?]|什么|怎么|如何|多少|吗[。!]?$|练|吃|体重|计划|每(?:周|天|日|个?(?:星期|礼拜))|帮我(?!记)"
         let detail = "(?i)\\d|奶|水|粉|脂|杯|勺|克|毫升|今天|今日|昨天|昨日|前天|\\b(?:milk|water|whey)\\b"
         return note.utf16.count <= 60 && !has(note, otherTopic) && has(note, detail)
     }
