@@ -484,6 +484,9 @@ struct NativeSpotterStats: View {
             rangePicker
             if let request {
                 if let historyKey { SecondaryHistoryStatus(cache: historyCache, request: historyKey, store: store) }
+                if !request.selection.audience.sharedFrom.isEmpty {
+                    SecondaryNotice(message: "你或搭子开启了「仅显示最近 3 天」，这里只统计 \(request.selection.audience.sharedFrom) 起的训练。")
+                }
                 if period == .week, request.selection.audience.subject == store.owner { weekProgress }
                 if let statistics, statistics.request.selection.audience == request.selection.audience {
                     statisticsCards(statistics, updating: statistics.request.selection != request.selection)
@@ -1492,7 +1495,12 @@ private struct SecondaryHistory: View {
                 }
                 if let orderError { SecondaryNotice(message: orderError, warning: true) }
                 if daily.isEmpty {
-                    SecondaryNotice(message: visibleScope == .partner ? "搭子这一天还没有训练记录。" : "这一天还没有训练记录。")
+                    if visibleScope != .mine, day < store.room["partnerCheckinsFrom"].string {
+                        SecondaryNotice(message: visibleScope == .partner ? "搭子这一天的训练未公开。"
+                                        : "你这一天没有训练记录，搭子的训练未公开。")
+                    } else {
+                        SecondaryNotice(message: visibleScope == .partner ? "搭子这一天还没有训练记录。" : "这一天还没有训练记录。")
+                    }
                 }
                 ForEach(shown, id: \.key) { record in
                     HStack(spacing: 5) {

@@ -188,7 +188,7 @@ struct NativeFoodSearchQuery {
     }
 }
 
-private enum NativeFoodSearchIndex {
+enum NativeFoodSearchIndex {
     private struct IndexedFood {
         let food: NativeNutritionFood
         let keys: [NativeFoodSearchKey]
@@ -1272,7 +1272,7 @@ struct NativeMealLogger: View {
                 .font(.subheadline).foregroundStyle(SpotterPalette.muted)
                 .fixedSize(horizontal: false, vertical: true)
             if let policy = URL(string: api.origin + "/privacy#external-ai") {
-                Link("查看数据处理说明", destination: policy).font(.footnote).buttonStyle(.spotterPress)
+                Link("查看数据处理说明", destination: policy).font(.footnote).buttonStyle(.spotterTextPress)
             }
             Button { decideLabelConsent(allow: true) } label: { Text("允许并识别").frame(maxWidth: .infinity) }
                 .buttonStyle(.spotterPrimaryControl)
@@ -2650,7 +2650,7 @@ private struct NativeBarcodeScannerView: View {
 }
 
 @MainActor
-private func nativeCameraAllowed() async -> Bool {
+func nativeCameraAllowed() async -> Bool {
     guard UIImagePickerController.isSourceTypeAvailable(.camera) else { return false }
     switch AVCaptureDevice.authorizationStatus(for: .video) {
     case .authorized: return true

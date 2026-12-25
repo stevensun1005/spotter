@@ -4,17 +4,25 @@ set -uo pipefail
 cd "$(dirname "$0")/../.."
 export UI_WORK="$PWD/work/ui-check"; OUT="$UI_WORK/out"; mkdir -p "$OUT"
 sudo systemsetup -settimezone America/Toronto >/dev/null 2>&1
-(npm --prefix cloudflare ci --silent && npm --prefix cloudflare run build > "$OUT/web-build.log" 2>&1 && .github/ui-check/run-server.sh > "$OUT/server.log" 2>&1; tail -12 "$OUT/server.log" | cut -c1-600) &
-SERVER=$!
 plutil -replace SpotterWebRelease.origin -string https://localhost:8787 ios/SpotterHealth/Info.plist
+(xcodebuild -quiet -project ios/SpotterHealth.xcodeproj -scheme Spotter -sdk iphonesimulator -configuration Debug \
+  -destination 'generic/platform=iOS Simulator' -derivedDataPath work/ios-derived CODE_SIGNING_ALLOWED=NO build > "$OUT/app-build.log" 2>&1; echo "app build exit $?") &
+BUILD=$!
+npm --prefix cloudflare ci --silent && npm --prefix cloudflare run build > "$OUT/web-build.log" 2>&1 && .github/ui-check/run-server.sh > "$OUT/server.log" 2>&1
+tail -12 "$OUT/server.log" | cut -c1-600
+if ! grep -q "^ready " "$OUT/server.log"; then
+  echo "--- worker log"; tail -80 "$UI_WORK/worker.log" | cut -c1-400
+  echo "--- port"; lsof -nP -iTCP:8787 | head; which openssl; openssl version; node --version; openssl x509 -in "$UI_WORK/cert.pem" -noout -text | head -40
+  curl -sv --max-time 10 --cacert "$UI_WORK/cert.pem" https://localhost:8787/api/auth/oauth/status 2>&1 | tail -30
+  ps aux | grep -E "wrangler|workerd" | cut -c1-300 | head
+  kill $BUILD; exit 1
+fi
 (brew list xcodegen >/dev/null 2>&1 || HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen >/dev/null 2>&1
  cd .github/ui-check && xcodegen generate --quiet)
-xcodebuild -quiet -project ios/SpotterHealth.xcodeproj -scheme Spotter -sdk iphonesimulator -configuration Debug \
-  -destination 'generic/platform=iOS Simulator' -derivedDataPath work/ios-derived CODE_SIGNING_ALLOWED=NO build > "$OUT/app-build.log" 2>&1; echo "app build exit $?"
-grep -nE "error:|warning: unre" "$OUT/app-build.log" | cut -c1-600 | sort -u | head -80; wc -l "$OUT/app-build.log"; grep -n -B4 -A12 "failed with exit code 0" "$OUT/app-build.log" | cut -c1-400 | head -80
+wait $BUILD
+grep -nE "error:|warning: unre" "$OUT/app-build.log" | cut -c1-600 | sort -u | head -80
 APP=work/ios-derived/Build/Products/Debug-iphonesimulator/Spotter.app
 [ -d "$APP" ] || { echo "app build failed"; exit 1; }
-wait $SERVER
 xcrun simctl list runtimes | tail -5
 xcrun simctl list devices available | grep -E "iOS|iPhone" | head -40
 read -r UDID DEVICE_NAME < <(xcrun simctl list devices available -j | python3 -c "

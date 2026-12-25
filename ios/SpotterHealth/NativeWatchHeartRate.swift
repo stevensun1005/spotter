@@ -206,6 +206,8 @@ final class NativeWatchHeartRate: NSObject, ObservableObject {
               NativeWorkoutHealthSync.shared.expect(token: request.id, origin: origin, owner: context.owner, entry: entry)
         else { return }
         finishing = request.id
+        // 训练已经结束，重新启动后不能再认领手表上的这次训练。
+        UserDefaults.standard.removeObject(forKey: Self.requestKey)
         finishMessage = message
         sendFinish()
         timeout?.cancel()
@@ -261,7 +263,7 @@ final class NativeWatchHeartRate: NSObject, ObservableObject {
         if let session, session !== incoming { session.delegate = nil }
         session = incoming
         mirroredAtLeastOnce = true
-        UserDefaults.standard.set(try? JSONEncoder().encode(request), forKey: Self.requestKey)
+        if finishing == nil { UserDefaults.standard.set(try? JSONEncoder().encode(request), forKey: Self.requestKey) }
         reading = nil
         incoming.delegate = self
         if finishing == request.id { sendFinish(); return }

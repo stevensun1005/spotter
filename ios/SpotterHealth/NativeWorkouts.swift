@@ -192,6 +192,11 @@ struct NativeWorkoutView: View {
                 }, start: { queuedPlanStart = $0 })
             }
         }
+        .task {
+            // 编辑到一半时 App 被系统结束，下次打开首页就接着编辑。
+            guard !showsAllPlans, planEditor == nil, let draft = NativePlanDraftRecovery.take(store) else { return }
+            planEditor = draft
+        }
         .sheet(item: $planScheduleAction) { action in
             switch action {
             case .move(let plan):
@@ -335,7 +340,7 @@ struct NativeWorkoutView: View {
             if let message = store.errorMessage {
                 Button { Task { await store.load() } } label: {
                     Label(message, systemImage: "arrow.clockwise").font(.footnote).foregroundStyle(SpotterPalette.muted)
-                }.buttonStyle(.spotterPress)
+                }.buttonStyle(.spotterTextPress)
             }
         }
         .padding(.horizontal, 14).padding(.top, topPadding).padding(.bottom, 26)
@@ -468,8 +473,13 @@ struct NativeWorkoutView: View {
             .filter { !$0.isEmpty && $0 <= day }
             .max()
         let sentCheer = store.entries.contains { $0.kind == "cheer" && $0.owner == store.owner && $0.day == day }
-        let receivedCheer = store.entries.contains { entry in
-            guard entry.kind == "cheer", entry.owner == store.partnerID else { return false }
+        // 先比日期文字，时差最多差一天。加油记录会一直积累，逐条解析时间会拖慢首页滑动。
+        let nearby = Set([-1, 0, 1].compactMap { offset in
+            Calendar.current.date(byAdding: .day, value: offset, to: selectedDate).map { NativeWorkoutSession.day($0) }
+        })
+        let receivedCheer = isToday && store.entries.contains { entry in
+            guard entry.kind == "cheer", entry.owner == store.partnerID,
+                  nearby.contains(String(entry.updated.prefix(10))) else { return false }
             return localRecordDay(entry.updated) == day
         }
         let connected = !store.partnerID.isEmpty

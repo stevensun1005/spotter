@@ -214,7 +214,7 @@ struct NativeWidgetBuddyDay: Identifiable {
 struct NativeFriends: View {
     let api: NativeAPI
     let owner: String
-    let buddySearchRequest: Int
+    @Binding var buddySearchRequest: Int
     @Binding var widgetBuddyRequest: NativeWidgetBuddyDay?
     let notificationRequest: NativeSocialNotification?
     let openOwnLog: (@MainActor (String) -> Void)?
@@ -246,7 +246,6 @@ struct NativeFriends: View {
     @State private var sharesBuddyNutrition = true
     @State private var pendingBuddyAcceptance: String?
     @State private var sharesAcceptedBuddyNutrition = true
-    @State private var handledBuddyRequest = 0
     @State private var code = ""
     @State private var search = ""
     @State private var results: [SearchPerson]?
@@ -283,14 +282,14 @@ struct NativeFriends: View {
     }
 
     init(api: NativeAPI, owner: String, initialPage: NativeFriendsPage = .contacts, initialBuddySearch: Bool = false,
-         buddySearchRequest: Int = 0, widgetBuddyRequest: Binding<NativeWidgetBuddyDay?> = .constant(nil),
+         buddySearchRequest: Binding<Int> = .constant(0), widgetBuddyRequest: Binding<NativeWidgetBuddyDay?> = .constant(nil),
          notificationRequest: NativeSocialNotification? = nil,
          openOwnLog: (@MainActor (String) -> Void)? = nil,
          openOwnLogDay: (@MainActor (String, String) -> Void)? = nil,
          refreshPlans: @escaping @MainActor () async -> Void) {
         self.api = api
         self.owner = owner
-        self.buddySearchRequest = buddySearchRequest
+        _buddySearchRequest = buddySearchRequest
         _widgetBuddyRequest = widgetBuddyRequest
         self.notificationRequest = notificationRequest
         self.openOwnLog = openOwnLog
@@ -943,7 +942,7 @@ struct NativeFriends: View {
                 }
 
                 Button("停用邀请码") { Task { await mutateList(["action": "revoke"], confirmation: "邀请码已停用。") } }
-                    .buttonStyle(.spotterPress).foregroundStyle(SpotterPalette.accent).disabled(busy)
+                    .buttonStyle(.spotterTextPress).foregroundStyle(SpotterPalette.accent).disabled(busy)
             } else {
                 Button("生成邀请码") { Task { await mutateList(["action": "invite"], confirmation: "邀请码已生成。") } }
                     .buttonStyle(SecondaryButtonStyle(primary: true)).disabled(busy)
@@ -1065,8 +1064,9 @@ struct NativeFriends: View {
     }
 
     private func presentRequestedBuddySearch() {
-        guard buddySearchRequest > handledBuddyRequest else { return }
-        handledBuddyRequest = buddySearchRequest
+        guard buddySearchRequest > 0 else { return }
+        // 用过就清掉。这一页重新建立时不能再自己打开一次。
+        buddySearchRequest = 0
         page = .contacts
         open(.invite, kind: .buddy)
     }
@@ -1959,7 +1959,7 @@ private struct SecondaryFriendRemarkEditor: View {
                     if let problem { SecondaryNotice(message: problem, warning: true) }
                     if !previous.isEmpty {
                         Button("移除备注", role: .destructive) { Task { await save("") } }
-                            .buttonStyle(.spotterPress).foregroundStyle(.red).frame(minHeight: 44).disabled(busy)
+                            .buttonStyle(.spotterTextPress).foregroundStyle(.red).disabled(busy)
                     }
                 }.padding(14).secondaryCard().padding(14)
             }

@@ -177,10 +177,11 @@ struct NativeNutritionCarbCycleSettings: View {
                     .font(.footnote).foregroundStyle(SpotterPalette.muted).monospacedDigit()
             }
             Spacer(minLength: 0)
-            Button("编辑", action: onOpenGoals)
+            Button(action: onOpenGoals) {
+                Text("编辑").font(.footnote.weight(.semibold))
+                    .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+            }
                 .buttonStyle(.borderless)
-                .font(.footnote.weight(.semibold))
-                .frame(minWidth: 44, minHeight: 44)
                 .accessibilityLabel("编辑营养目标")
         }
     }

@@ -1,5 +1,32 @@
 import SwiftUI
 
+/// 没保存的计划或模板。只在 App 退到后台时写到本机，回到前台就删掉。
+@MainActor
+enum NativePlanDraftRecovery {
+    private static func url(_ store: NativeWorkoutStore) -> URL? {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("Spotter/plan-editor-\(store.watchBinding).json")
+    }
+
+    static func save(_ draft: NativePlanDraft, _ store: NativeWorkoutStore) {
+        guard let url = url(store) else { return }
+        var copy = draft
+        copy.recovered = true
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? JSONEncoder().encode(copy).write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
+
+    static func clear(_ store: NativeWorkoutStore) {
+        if let url = url(store) { try? FileManager.default.removeItem(at: url) }
+    }
+
+    static func take(_ store: NativeWorkoutStore) -> NativePlanDraft? {
+        guard let url = url(store), let data = try? Data(contentsOf: url) else { return nil }
+        try? FileManager.default.removeItem(at: url)
+        return try? JSONDecoder().decode(NativePlanDraft.self, from: data)
+    }
+}
+
 /// 新建 / 编辑训练计划和个人模板。版式与「开始训练」一致：顶部是标题与统计，中间是动作卡片，底部是操作栏。
 struct NativePlanEditorPanel: View {
     let store: NativeWorkoutStore?
@@ -20,6 +47,8 @@ struct NativePlanEditorPanel: View {
     @State private var confirmingLeave = false
     @State private var moveName = ""
     @State private var manualMoveRequest = 0
+    /// 已保存或已放弃，收起的那一会儿不再写恢复文件。
+    @State private var finished = false
     private static let manualMoveID = "manual-move"
     @FocusState private var focusedField: Field?
     private let original: NativeJSON
@@ -54,7 +83,7 @@ struct NativePlanEditorPanel: View {
     private var linked: Bool { !draft.isTemplate && !draft.plan["templateId"].string.isEmpty }
     private var moves: [NativeJSON] { draft.plan["exercises"].array }
     private var totalSets: Int { moves.reduce(0) { $0 + max(1, Int($1["sets"].number)) } }
-    private var changed: Bool { draft.plan != original || !typedMoveName.isEmpty }
+    private var changed: Bool { draft.recovered || draft.plan != original || !typedMoveName.isEmpty }
     private var typedMoveName: String { moveName.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var kindName: String { draft.isTemplate ? "模板" : "计划" }
     private var title: String {
@@ -104,8 +133,12 @@ struct NativePlanEditorPanel: View {
         }
         .nativeGuideLayer(.planEditor) { dismiss() }
         .interactiveDismissDisabled(busy || changed)
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in keepForRecovery() }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
+            if let store { NativePlanDraftRecovery.clear(store) }
+        }
         .confirmationDialog("放弃这次编辑？", isPresented: $confirmingLeave, titleVisibility: .visible) {
-            Button("放弃更改", role: .destructive) { dismiss() }
+            Button("放弃更改", role: .destructive) { finished = true; dismiss() }
             Button("继续编辑", role: .cancel) {}
         } message: { Text("返回后，这次对\(kindName)的修改不会保存。") }
         .confirmationDialog("统一休息", isPresented: $choosingRest, titleVisibility: .visible) {
@@ -194,6 +227,10 @@ struct NativePlanEditorPanel: View {
             }
             if linked {
                 Text("动作和组数来自个人模板。修改动作仅适用于本次训练。")
+                    .font(.caption).foregroundStyle(SpotterPalette.muted)
+            }
+            if draft.recovered {
+                Label("已恢复上次没保存的编辑", systemImage: "clock.arrow.circlepath")
                     .font(.caption).foregroundStyle(SpotterPalette.muted)
             }
             if let error {
@@ -623,6 +660,15 @@ struct NativePlanEditorPanel: View {
         if changed { confirmingLeave = true } else { dismiss() }
     }
 
+    private func keepForRecovery() {
+        guard let store, changed, !finished else { return }
+        var copy = draft
+        if !typedMoveName.isEmpty, moves.count < 30 {
+            copy.plan["exercises"] = .array(moves + [NativePreferenceKey.newMove(name: String(typedMoveName.prefix(100)))])
+        }
+        NativePlanDraftRecovery.save(copy, store)
+    }
+
     private func commit(thenStart: Bool = false) async {
         focusedField = nil
         // 名称已经输入、还没点「+」的动作也算在内。
@@ -679,6 +725,8 @@ struct NativePlanEditorPanel: View {
             }
             return
         }
+        finished = true
+        NativePlanDraftRecovery.clear(store)
         saved(draft.plan["date"].string)
         if thenStart { start?(draft) }
         dismiss()

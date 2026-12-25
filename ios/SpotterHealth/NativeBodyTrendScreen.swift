@@ -146,7 +146,7 @@ struct NativeBodyTrendScreen: View {
                 NativeBodyTrendChart(snapshot: snapshot, weightColor: weightColor, fatColor: fatColor, selection: $inspectedDate)
                     .frame(height: 290)
                     .padding(.top, 4)
-                chartDetail(snapshot)
+                NativeBodyTrendDetail(snapshot: snapshot, inspectedDate: $inspectedDate)
             } else if loading || (snapshot == nil && loadError == nil) {
                 ProgressView("正在读取身体记录…").frame(maxWidth: .infinity, minHeight: 110)
             } else if loadError == nil {
@@ -271,20 +271,6 @@ struct NativeBodyTrendScreen: View {
         .padding(.horizontal, 10).padding(.vertical, 5)
         .background(color.opacity(0.09), in: RoundedRectangle(cornerRadius: 14))
         .accessibilityElement(children: .combine)
-    }
-
-    private func chartDetail(_ snapshot: NativeBodyTrendSnapshot) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            if let inspectedDate, let period = snapshot.period(containing: inspectedDate) {
-                Text(snapshot.periodLabel(at: period)).fontWeight(.semibold)
-                Text("体重 \(valueLabel(snapshot.weight.point(in: period), unit: "kg")) · 体脂率 \(valueLabel(snapshot.bodyFat.point(in: period), unit: "%"))")
-            } else {
-                Text("体重 \(snapshot.weight.count) 条 · 体脂率 \(snapshot.bodyFat.count) 条")
-                Text("每个时间点是该时段内记录的平均值。")
-            }
-        }
-        .font(.footnote).foregroundStyle(SpotterPalette.muted)
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var importCard: some View {
@@ -463,6 +449,26 @@ struct NativeBodyTrendScreen: View {
 
     private func rangeLabel(_ data: NativeBodyTrendSnapshot) -> String {
         "\(spotterBodyTrendDateLabel(data.firstDay)) – \(spotterBodyTrendDateLabel(data.lastDay))"
+    }
+}
+
+/// 单独成一块：手指在图上划动时只更新这段文字。
+private struct NativeBodyTrendDetail: View {
+    let snapshot: NativeBodyTrendSnapshot
+    @Binding var inspectedDate: Date?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let inspectedDate, let period = snapshot.period(containing: inspectedDate) {
+                Text(snapshot.periodLabel(at: period)).fontWeight(.semibold)
+                Text("体重 \(valueLabel(snapshot.weight.point(in: period), unit: "kg")) · 体脂率 \(valueLabel(snapshot.bodyFat.point(in: period), unit: "%"))")
+            } else {
+                Text("体重 \(snapshot.weight.count) 条 · 体脂率 \(snapshot.bodyFat.count) 条")
+                Text("每个时间点是该时段内记录的平均值。")
+            }
+        }
+        .font(.footnote).foregroundStyle(SpotterPalette.muted)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func valueLabel(_ point: NativeBodyTrendSnapshot.Point?, unit: String) -> String {

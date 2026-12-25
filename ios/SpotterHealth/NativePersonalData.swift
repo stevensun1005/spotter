@@ -59,7 +59,7 @@ struct NativeRestSchedule: View {
                     if let message { Text(message).font(.footnote).foregroundStyle(SpotterPalette.muted) }
                     if !ready {
                         Button("重新读取计划设置") { Task { await load() } }
-                            .buttonStyle(.spotterPress).disabled(busy)
+                            .buttonStyle(.spotterTextPress).disabled(busy)
                     }
                     Button("保存计划设置") { Task { await save() } }
                         .buttonStyle(SpotterNativeButtonStyle(primary: true))
@@ -236,6 +236,8 @@ struct NativeBodyData: View {
     @State private var height = ""
     @State private var age = ""
     @State private var sex = ""
+    /// 上次从云端填入的内容。字段还和它一样，说明本人没改过，可以跟上别处的修改。
+    @State private var filled = (height: "", age: "", sex: "")
 
     private var metric: Metric { Self.metrics.first { $0.id == selected } ?? Self.metrics[0] }
     private var profile: NativeJSON? { library.profile }
@@ -282,7 +284,7 @@ struct NativeBodyData: View {
                 if loading && !ready { ProgressView("正在读取身体数据…") }
                 if !ready && !loading && !busy {
                     Button("重新读取身体数据") { Task { await load(updateProfile: true) } }
-                        .buttonStyle(.spotterPress)
+                        .buttonStyle(.spotterTextPress)
                 }
             }
             .padding(14)
@@ -470,16 +472,17 @@ struct NativeBodyData: View {
             let fillsProfile = updateProfile || !ready
             if !ready { message = nil }
             ready = true
-            if fillsProfile {
-                let values = profile?["values"] ?? .null
-                let cm = values["heightCm"].number
-                height = (50...280).contains(cm) ? format(cm, "") : ""
-                if let years = Int(exactly: values["age"].number), (1...130).contains(years) {
-                    age = String(years)
-                } else { age = "" }
-                let storedSex = values["sex"].string
-                sex = ["male", "female"].contains(storedSex) ? storedSex : ""
-            }
+            let values = profile?["values"] ?? .null
+            let cm = values["heightCm"].number
+            let years = Int(exactly: values["age"].number) ?? 0
+            let storedSex = values["sex"].string
+            let latest = (height: (50...280).contains(cm) ? format(cm, "") : "",
+                          age: (1...130).contains(years) ? String(years) : "",
+                          sex: ["male", "female"].contains(storedSex) ? storedSex : "")
+            if fillsProfile || height == filled.height { height = latest.height }
+            if fillsProfile || age == filled.age { age = latest.age }
+            if fillsProfile || sex == filled.sex { sex = latest.sex }
+            filled = latest
             return true
         } catch is CancellationError {
             return false
@@ -536,7 +539,15 @@ struct NativeBodyData: View {
                 profileMessage = "身体档案已保存到云端。"
                 returnToEstimateIfReady()
             } else {
-                profileMessage = "档案刚在别处改过，已读到最新版本。核对后再保存一次。"
+                var cloud: [String] = []
+                if height != filled.height { cloud.append(filled.height.isEmpty ? "身高未填" : "身高 \(filled.height) 厘米") }
+                if age != filled.age { cloud.append(filled.age.isEmpty ? "年龄未填" : "年龄 \(filled.age) 岁") }
+                if sex != filled.sex {
+                    cloud.append(filled.sex == "male" ? "性别男" : filled.sex == "female" ? "性别女" : "性别未填")
+                }
+                profileMessage = "档案刚在别处改过，你没改的项目已换成最新内容。"
+                    + (cloud.isEmpty ? "" : "云端现在是" + cloud.joined(separator: "，") + "。")
+                    + "核对后再保存一次。"
             }
         } catch { profileMessage = error.localizedDescription }
     }

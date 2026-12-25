@@ -1426,7 +1426,7 @@ private struct NativeWorkoutAddPanel: View {
                         add(NativePreferenceKey.newMove(name: String(query.prefix(100))))
                     } label: {
                         Label("\(pick?.action ?? "添加")手输动作「\(query)」", systemImage: "plus")
-                    }.buttonStyle(.spotterPress)
+                    }.buttonStyle(.spotterTextPress)
                 }
             }
         }

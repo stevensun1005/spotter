@@ -431,7 +431,7 @@ private struct NativeTrainingProgramEditor: View {
             Text(["\(plan.exercises.count) 个动作", session.plan["minutes"].number > 0 ? "\(Int(session.plan["minutes"].number)) 分钟" : nil,
                   plan.video.isEmpty ? nil : "包含跟练视频", "仅自己可见"].compactMap { $0 }.joined(separator: " · "))
                 .font(.caption2).foregroundStyle(SpotterPalette.muted)
-            Button("编辑这一节") { sheet = .session(session) }.buttonStyle(.spotterPress)
+            Button("编辑这一节") { sheet = .session(session) }.buttonStyle(.spotterTextPress)
                 .font(.footnote.weight(.semibold)).foregroundStyle(accent.tint)
         }.frame(maxWidth: .infinity, alignment: .leading).padding(12)
             .background(SpotterPalette.wash.opacity(0.45), in: RoundedRectangle(cornerRadius: 12))
@@ -831,12 +831,12 @@ private struct NativeCreateProgram: View {
                     } else if !day.plan["title"].string.isEmpty {
                         Text(day.plan["title"].string).font(.footnote).foregroundStyle(SpotterPalette.muted)
                     }
-                    Button("编辑训练", systemImage: "pencil") { editedDay = DayEditor(day: day.day) }.buttonStyle(.spotterPress)
+                    Button("编辑训练", systemImage: "pencil") { editedDay = DayEditor(day: day.day) }.buttonStyle(.spotterTextPress)
                     if index > 0 {
                         Button("复制上一节内容", systemImage: "document.on.document") {
                             guard let current = days.firstIndex(where: { $0.day == day.day }), current > 0 else { return }
                             updateDay(day.day, templateID: nil, plan: days[current - 1].plan)
-                        }.buttonStyle(.spotterPress)
+                        }.buttonStyle(.spotterTextPress)
                     }
                 }
             }
@@ -1069,7 +1069,7 @@ private struct NativeProgramPreviewScreen: View {
                         Label(expanded ? "收起其余训练" : "查看全部 \(preview.items.count) 节训练",
                               systemImage: expanded ? "chevron.up" : "chevron.down")
                     }
-                    .buttonStyle(.spotterPress)
+                    .buttonStyle(.spotterTextPress)
                 }
                 ForEach(expanded ? preview.items : Array(preview.items.prefix(12))) { item in
                     VStack(alignment: .leading, spacing: 4) {
@@ -1123,6 +1123,8 @@ private struct NativeProgramImport: View {
                 Section("核对导入") {
                     Text(candidate.title).font(.headline)
                     Text("\(candidate.startDate) 开始 · \(candidate.weeks) 周 · \(candidate.sessions.count) 节训练")
+                    Text("文件中的编排偏好保留在原文件，不覆盖你当前的偏好。")
+                        .font(.footnote).foregroundStyle(SpotterPalette.muted)
                     Button("保存为新周期草稿") { Task { await submit(candidate) }
                     }.buttonStyle(SpotterNativeButtonStyle(primary: true))
                 }

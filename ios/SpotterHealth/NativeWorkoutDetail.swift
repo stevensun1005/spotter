@@ -510,7 +510,9 @@ private struct NativeWorkoutLogEditor: View {
     }
 }
 
-struct NativePlanDraft: Identifiable {
+struct NativePlanDraft: Identifiable, Codable {
+    /// App 在编辑途中被系统结束，这是从本机恢复的内容。
+    var recovered = false
     var id: String
     var revision: String?
     var plan: NativeJSON

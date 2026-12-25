@@ -58,7 +58,7 @@ struct NativeCoachSharingChoice: View {
             Text("你选择发送的对话、照片和训练计划会交由外部 AI 服务处理。可随时在设置中撤销。")
                 .font(.footnote).foregroundStyle(.secondary)
             if let policy = URL(string: origin + "/privacy#external-ai") {
-                Link("查看数据处理说明", destination: policy).font(.footnote).buttonStyle(.spotterPress)
+                Link("查看数据处理说明", destination: policy).font(.footnote).buttonStyle(.spotterTextPress)
             }
         }
     }
@@ -509,7 +509,8 @@ struct NativeCoachView: View {
             guard let choice else { return }
             Task {
                 do {
-                    guard let input = try await choice.loadTransferable(type: Data.self), let jpeg = coachImage(input) else {
+                    guard let input = try await choice.loadTransferable(type: Data.self),
+                          let jpeg = await Task.detached(priority: .userInitiated, operation: { coachImage(input) }).value else {
                         error = "这张照片无法读取，请选择其他照片。"
                         return
                     }
@@ -521,8 +522,11 @@ struct NativeCoachView: View {
             NativeFoodCamera { data in
                 camera = false
                 if let data {
-                    if let jpeg = coachImage(data) { attachMealPhoto(jpeg) }
-                    else { error = "无法读取这张照片。" }
+                    Task {
+                        let jpeg = await Task.detached(priority: .userInitiated) { coachImage(data) }.value
+                        if let jpeg { attachMealPhoto(jpeg) }
+                        else { error = "无法读取这张照片。" }
+                    }
                 }
             }
             .ignoresSafeArea()
@@ -598,7 +602,9 @@ struct NativeCoachView: View {
                         let currentStore = workoutStore.flatMap { $0.owner == owner ? $0 : nil }
                         NativeNutritionDetail(api: api, owner: owner, logs: currentStore?.logs,
                                               plannedWorkouts: currentStore?.nutritionPlannedWorkouts, initialDate: date,
+                                              onDateChange: { next in Task { await currentStore?.loadOlderHistory(weekOf: next) } },
                                               onBodyProfileSaved: { currentStore?.useSavedAnatomyVariant($0) })
+                            .task { await currentStore?.loadOlderHistory(weekOf: date) }
                     }
                 }
             }
@@ -1052,8 +1058,7 @@ struct NativeCoachView: View {
                         }
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(accent.fill)
-                        .buttonStyle(.spotterPress)
-                        .frame(minHeight: 44)
+                        .buttonStyle(.spotterTextPress)
                         .accessibilityIdentifier("coach-catalogue-add-" + reference.key)
                     }
                 }
@@ -1139,12 +1144,12 @@ struct NativeCoachView: View {
                     Text("喝的是哪一款？").font(.subheadline.weight(.semibold))
                     ForEach(session.drinkOptions) { option in
                         Button(option.name) { Task { await recordDrink(selectDrink(option, for: pendingDrink)) } }
-                            .buttonStyle(.spotterPress).frame(minHeight: 38)
+                            .buttonStyle(.spotterTextPress)
                     }
                 } else if error != nil {
                     coachPrimary("重试记录") { Task { await recordDrink(pendingDrink) } }
                 }
-                Button("取消这次记录") { clearDrink() }.font(.footnote).buttonStyle(.spotterPress)
+                Button("取消这次记录") { clearDrink() }.font(.footnote).buttonStyle(.spotterTextPress)
             }
             if let duplicateDrink = session.duplicateDrink {
                 coachPrimary("刚喝了另一杯，继续记") {
@@ -1183,7 +1188,7 @@ struct NativeCoachView: View {
                 .transition(panelTransition)
             }
             Button("问答定制训练计划") { openGuide() }
-                .buttonStyle(.spotterPress).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .buttonStyle(.spotterTextPress).frame(maxWidth: .infinity, alignment: .leading)
                 .disabled(hasReachedLimit)
         }
         .font(.footnote).padding(11).coachPanel()
@@ -1195,7 +1200,7 @@ struct NativeCoachView: View {
             if showsSuggestions && !(compact && showsAgentInvitationCard) {
                 suggestedReplies.transition(panelTransition)
             }
-            if let picture = session.picture, let image = UIImage(data: picture) {
+            if session.picture != nil, let image = session.picturePreview {
                 HStack(spacing: 9) {
                     Image(uiImage: image).resizable().scaledToFill().frame(width: 42, height: 42)
                         .clipShape(RoundedRectangle(cornerRadius: 9))
@@ -1221,7 +1226,7 @@ struct NativeCoachView: View {
                     Text(session.weightPrompt ? "记录体重" : "正在调整训练草稿")
                     Spacer()
                     Button("取消") { planMode = false; session.weightPrompt = false }
-                        .buttonStyle(.spotterPress).disabled(session.busy)
+                        .buttonStyle(.spotterTextPress).disabled(session.busy)
                 }.font(.footnote).foregroundStyle(CoachColors.muted).padding(.horizontal, 4)
                     .transition(panelTransition)
             }
@@ -1245,7 +1250,7 @@ struct NativeCoachView: View {
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
                     Button("刷新额度") { Task { await refreshQuota() } }
-                        .font(.caption2.weight(.semibold)).buttonStyle(.spotterPress)
+                        .font(.caption2.weight(.semibold)).buttonStyle(.spotterTextPress)
                 }
                 .transition(.opacity)
             }
@@ -1887,7 +1892,7 @@ struct NativeCoachView: View {
                 planMode = true
                 editingMessage = true
             }
-            .font(.footnote.weight(.semibold)).buttonStyle(.spotterPress).frame(minHeight: 44).disabled(session.busy || hasReachedLimit)
+            .font(.footnote.weight(.semibold)).buttonStyle(.spotterTextPress).disabled(session.busy || hasReachedLimit)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14).coachPanel()
@@ -1942,7 +1947,7 @@ struct NativeCoachView: View {
                 Text("\(session.mealDate) · \(meal)").font(.footnote).foregroundStyle(CoachColors.muted)
                 HStack(spacing: 12) {
                     coachPrimary("重试记录") { Task { await retryMeal(draft) } }
-                    Button("关闭重试", action: discardTextMealRetry).buttonStyle(.spotterPress).disabled(session.busy)
+                    Button("关闭重试", action: discardTextMealRetry).buttonStyle(.spotterTextPress).disabled(session.busy)
                 }
             } else {
                 SpotterMenuPicker("餐次", selection: mealSelection, options: mealOptions)
@@ -1950,8 +1955,8 @@ struct NativeCoachView: View {
                 HStack(spacing: 12) {
                     coachPrimary("添加到\(meal)") { Task { await retryMeal(draft) } }
                     Button("不记这餐", action: discardPhotoMeal)
-                        .font(.footnote.weight(.semibold)).frame(minHeight: 44)
-                        .buttonStyle(.spotterPress).disabled(session.busy)
+                        .font(.footnote.weight(.semibold))
+                        .buttonStyle(.spotterTextPress).disabled(session.busy)
                 }
             }
         }
@@ -2222,8 +2227,8 @@ struct NativeCoachView: View {
             session.mealEstimate = nil
             session.photoMealHistory = []
             session.lines = []
-            session.picturePreview = UIImage(data: jpeg)
         }
+        session.picturePreview = UIImage(data: jpeg)
         if session.picture == nil {
             session.photoDay = nutritionDate ?? spotterDay()
             session.meal = entryMeal
@@ -2883,7 +2888,7 @@ private struct NativePlanQuestions: View {
             if loadingCatalogue { ProgressView("正在读取动作库…") }
             if catalogueError {
                 Button("重新读取动作库") { Task { await loadCatalogue() } }
-                    .buttonStyle(.spotterPress).foregroundStyle(SpotterPalette.accent)
+                    .buttonStyle(.spotterTextPress).foregroundStyle(SpotterPalette.accent)
                     .transition(.opacity)
             }
             ForEach(presets) { preset in
@@ -3287,7 +3292,11 @@ struct NativeFoodCamera: UIViewControllerRepresentable {
         func imagePickerControllerDidCancel(_ picker: UIImagePickerController) { complete(nil) }
         func imagePickerController(_ picker: UIImagePickerController,
                                    didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
-            complete((info[.originalImage] as? UIImage)?.jpegData(compressionQuality: 0.9))
+            guard let image = info[.originalImage] as? UIImage else { complete(nil); return }
+            picker.view.isUserInteractionEnabled = false
+            Task { @MainActor [complete] in
+                complete(await Task.detached(priority: .userInitiated) { image.jpegData(compressionQuality: 0.9) }.value)
+            }
         }
     }
 }

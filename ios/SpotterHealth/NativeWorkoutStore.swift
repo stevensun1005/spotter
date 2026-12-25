@@ -625,6 +625,12 @@ final class NativeWorkoutStore: ObservableObject {
         await loadHistory(from: from, through: through)
     }
 
+    func loadOlderHistory(weekOf date: Date) async {
+        let week = SpotterWeekDateStrip.dates(containing: date)
+        guard let first = week.first, let last = week.last else { return }
+        await loadOlderHistoryIfNeeded(from: spotterDay(first), through: spotterDay(last))
+    }
+
     func loadEarlierHistory(before: String) async -> String? {
         guard let first = nativePlanDate(before),
               let end = Calendar.current.date(byAdding: .day, value: -1, to: first),
@@ -729,6 +735,7 @@ final class NativeWorkoutStore: ObservableObject {
 
     func clearLocalData() {
         localRevision &+= 1
+        NativePlanDraftRecovery.clear(self)
         widgetOverviewDay = nil
         widgetHistory = nil
         widgetNutrition = nil
@@ -778,7 +785,7 @@ final class NativeWorkoutStore: ObservableObject {
 
     private func removeDraft(_ entry: NativeWorkoutEntry, replacingWith replacement: NativeWorkoutEntry?) -> Bool {
         guard entry.owner == owner, entry.kind == "draft", UUID(uuidString: entry.id) != nil,
-              !isBusy, entry.key != active?.key || active?.session?.isRunning == false,
+              entry.key != active?.key || active?.session?.isRunning == false,
               active?.key == entry.key || drafts.contains(where: { $0.key == entry.key }) else { return false }
         let current = active
         let previousDirty = draftNeedsSync

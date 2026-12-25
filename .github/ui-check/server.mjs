@@ -33,9 +33,11 @@ child.unref();
 writeFileSync(join(work, "worker.pid"), String(child.pid));
 
 // run.sh creates cert.pem and starts this script with NODE_EXTRA_CA_CERTS, so TLS checks stay on.
+let last = "";
 for (let i = 0; ; i++) {
-  try { if ((await fetch(origin + "/api/auth/oauth/status")).status < 500) break; } catch { /* starting */ }
-  if (i > 400) throw new Error("local Worker did not start");
+  try { const response = await fetch(origin + "/api/auth/oauth/status"); if (response.status < 500) break; last = response.status + " " + (await response.text()).slice(0, 300); }
+  catch (error) { last = String(error) + " " + String(error.cause); }
+  if (i > 90) throw new Error("local Worker did not start: " + last);
   await new Promise((done) => setTimeout(done, 1000));
 }
 const timeZone = process.env.UI_TZ || "America/Toronto";

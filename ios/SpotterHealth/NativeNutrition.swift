@@ -2898,19 +2898,6 @@ struct NativeNutritionFood: Identifiable, Equatable, Sendable {
         self.init(id: "fdc-\(code)", name: name, aliases: aliases, facts: Facts(calories: calories, protein: protein, carbs: carbs, fat: fat))
     }
 
-    private static func normalize(_ name: String) -> String {
-        name.folding(options: [.widthInsensitive, .diacriticInsensitive, .caseInsensitive], locale: .current)
-            .filter { $0.isLetter || $0.isNumber }
-    }
-
-    func matches(_ text: String) -> Bool {
-        let needle = Self.normalize(text)
-        guard !needle.isEmpty else { return true }
-        return ([name] + aliases).contains { candidate in
-            let key = Self.normalize(candidate)
-            return !key.isEmpty && (key.contains(needle) || needle.contains(key))
-        }
-    }
 }
 
 @MainActor
@@ -2936,9 +2923,25 @@ private struct NativeNutritionVoice: View {
         }
     }
 
-    private var suggestions: [NativeNutritionFood] {
-        guard !voice.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
-        return Array((personal + NativeNutritionFood.builtIn).filter { $0.matches(voice.text) }.prefix(15))
+    @State private var suggestions: [NativeNutritionFood] = []
+    @State private var searchedText = ""
+
+    /// 每说一个字都会变，停一下再找，也不占用界面。
+    private func search(_ text: String) async {
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            suggestions = []
+            searchedText = text
+            return
+        }
+        do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
+        let foods = personal
+        let work = Task.detached(priority: .userInitiated) {
+            NativeFoodSearchIndex.matching(foods, text: text, includeCatalog: true)
+        }
+        let found = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
+        guard !Task.isCancelled else { return }
+        suggestions = Array(found.prefix(15))
+        searchedText = text
     }
 
     var body: some View {
@@ -2950,6 +2953,7 @@ private struct NativeNutritionVoice: View {
             voiceInput
             foodList
         }
+        .task(id: voice.text) { await search(voice.text) }
         .onDisappear { voice.stop() }
     }
 
@@ -2988,7 +2992,7 @@ private struct NativeNutritionVoice: View {
                     .contentShape(Rectangle())
                 }
             }
-            if !voice.text.isEmpty, suggestions.isEmpty {
+            if !voice.text.isEmpty, searchedText == voice.text, suggestions.isEmpty {
                 Text("没有找到匹配的食物，试试食物简称。")
                     .font(.footnote).foregroundStyle(.secondary)
             }

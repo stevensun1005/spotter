@@ -51,18 +51,11 @@ struct NativeBodyTrendChart: View {
         let weightScale = Scale(points: snapshot.weight.points, minimumSpan: 2)
         let fatScale = Scale(points: snapshot.bodyFat.points, minimumSpan: 1)
         let fatSegmentSizes = Dictionary(grouping: snapshot.bodyFat.points, by: \.segment).mapValues(\.count)
+        let weightSegmentSizes = Dictionary(grouping: snapshot.weight.points, by: \.segment).mapValues(\.count)
 
         return Chart {
             fatArea(scale: fatScale, segmentSizes: fatSegmentSizes)
-            weightLine(scale: weightScale)
-
-            if let date = selection?.wrappedValue,
-               let period = snapshot.period(containing: date),
-               let selected = snapshot.weight.point(in: period) ?? snapshot.bodyFat.point(in: period) {
-                RuleMark(x: .value("当前时间", selected.plotDate))
-                    .foregroundStyle(.primary.opacity(0.30))
-                    .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 4]))
-            }
+            weightLine(scale: weightScale, segmentSizes: weightSegmentSizes)
         }
         .chartXScale(domain: snapshot.dateDomain)
         .chartYScale(domain: 0.0...1.0)
@@ -98,6 +91,10 @@ struct NativeBodyTrendChart: View {
                 }
             }
         }
+        .chartOverlay { proxy in
+            // 手指划动时只重画这条线。放在图里会连同全部数据点一起重建。
+            if let selection { NativeBodyTrendMarker(proxy: proxy, snapshot: snapshot, selection: selection) }
+        }
         .accessibilityLabel("体重和体脂率趋势图")
     }
 
@@ -132,7 +129,7 @@ struct NativeBodyTrendChart: View {
     }
 
     @ChartContentBuilder
-    private func weightLine(scale: Scale) -> some ChartContent {
+    private func weightLine(scale: Scale, segmentSizes: [Int: Int]) -> some ChartContent {
         ForEach(snapshot.weight.points) { point in
             let x: PlottableValue<Date> = .value("时间", point.plotDate)
             let y: PlottableValue<Double> = .value("体重", scale.position(point.value))
@@ -142,10 +139,13 @@ struct NativeBodyTrendChart: View {
                 .accessibilityLabel(snapshot.periodLabel(at: point.periodStart))
                 .accessibilityValue("\(point.value.formatted(.number.precision(.fractionLength(0...1)))) kg")
 
-            PointMark(x: x, y: y)
-                .foregroundStyle(weightColor)
-                .symbolSize(snapshot.weight.points.count < 90 ? 16 : 8)
-                .accessibilityHidden(true)
+            // 单独一天连不成线，圆点必须保留。
+            if snapshot.weight.points.count <= 180 || segmentSizes[point.segment] == 1 {
+                PointMark(x: x, y: y)
+                    .foregroundStyle(weightColor)
+                    .symbolSize(snapshot.weight.points.count < 90 ? 16 : 8)
+                    .accessibilityHidden(true)
+            }
         }
     }
 
@@ -166,5 +166,28 @@ struct NativeBodyTrendChart: View {
         if span > 1_095 { return date.formatted(.dateTime.year().locale(locale)) }
         if span > 365 { return date.formatted(.dateTime.year(.twoDigits).month(.defaultDigits).locale(locale)) }
         return date.formatted(.dateTime.month(.defaultDigits).day(.defaultDigits).locale(locale))
+    }
+}
+
+private struct NativeBodyTrendMarker: View {
+    let proxy: ChartProxy
+    let snapshot: NativeBodyTrendSnapshot
+    @Binding var selection: Date?
+
+    var body: some View {
+        GeometryReader { geometry in
+            if let date = selection, let period = snapshot.period(containing: date),
+               let selected = snapshot.weight.point(in: period) ?? snapshot.bodyFat.point(in: period),
+               let x = proxy.position(forX: selected.plotDate) {
+                let area = geometry[proxy.plotAreaFrame]
+                Path { path in
+                    path.move(to: CGPoint(x: area.minX + x, y: area.minY))
+                    path.addLine(to: CGPoint(x: area.minX + x, y: area.maxY))
+                }
+                .stroke(.primary.opacity(0.30), style: StrokeStyle(lineWidth: 1, dash: [3, 4]))
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }

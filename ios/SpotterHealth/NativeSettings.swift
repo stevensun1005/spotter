@@ -120,9 +120,9 @@ struct NativeSettings: View {
                     TextField("搜索设置", text: $search).textInputAutocapitalization(.never).autocorrectionDisabled()
                     if !search.isEmpty {
                         Button { search = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(SpotterPalette.muted) }
-                            .buttonStyle(.spotterPress).accessibilityLabel("清除设置搜索")
+                            .buttonStyle(.spotterTextPress).accessibilityLabel("清除设置搜索")
                     }
-                }.padding(.horizontal, 13).frame(minHeight: 45).secondaryCard(radius: 13)
+                }.padding(.leading, 13).padding(.trailing, search.isEmpty ? 13 : 0).frame(minHeight: 45).secondaryCard(radius: 13)
 
                 if search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     accountHeader
@@ -150,7 +150,8 @@ struct NativeSettings: View {
                     .accessibilityIdentifier("spotter-settings-back")
             }
         }
-        .task { await loadHandle() }
+        // 不用 .task：点进下一层时它会取消读取，用户名就一直空着。
+        .onAppear { if handle == nil { Task { await loadHandle() } } }
         .sheet(isPresented: $showRestSchedule, onDismiss: { Task { await refreshPlans() } }) {
             NativeRestSchedule(api: account.api, owner: owner, addToday: false)
         }
@@ -808,7 +809,7 @@ private struct NativeCoachMessageUsage: View {
                 allowance("本月", remaining: quota.monthlyRemaining, limit: quota.monthlyLimit, reset: quota.monthlyResetsAt)
             } else if failed {
                 Button { Task { await load() } } label: { Label("暂时无法读取用量，点此重试", systemImage: "arrow.clockwise") }
-                    .buttonStyle(.spotterPress).font(.subheadline)
+                    .buttonStyle(.spotterTextPress).font(.subheadline)
             } else if config != nil {
                 Text("AI 教练当前不可用。").font(.subheadline).foregroundStyle(SpotterPalette.muted)
             } else {
@@ -963,7 +964,7 @@ private struct NativeTrainingReminderSettings: View {
             if enabled {
                 Divider()
                 Button("检查系统通知权限") { Task { await requestNotifications(); permissionConfirmed = enabled } }
-                    .buttonStyle(.spotterPress).padding(13)
+                    .buttonStyle(.spotterTextPress).padding(.horizontal, 13)
                 if permissionConfirmed {
                     Text("系统通知已允许。有训练安排的日子会在上面的时间提醒。")
                         .font(.footnote).foregroundStyle(SpotterPalette.muted)
@@ -973,7 +974,7 @@ private struct NativeTrainingReminderSettings: View {
             if let permissionMessage {
                 Text(permissionMessage).font(.footnote).foregroundStyle(SpotterPalette.muted).padding(.horizontal, 13)
                 if let url = URL(string: UIApplication.openSettingsURLString) {
-                    Button("打开 iPhone 设置") { openURL(url) }.buttonStyle(.spotterPress).padding(13)
+                    Button("打开 iPhone 设置") { openURL(url) }.buttonStyle(.spotterTextPress).padding(.horizontal, 13)
                 }
             }
             Divider()
@@ -1096,7 +1097,7 @@ struct NativeGymEquipmentGrid: View {
                 Spacer()
                 Button(preferences.allSelected ? "清空" : "全选", action: toggleAll)
                     .font(.subheadline.weight(.semibold)).foregroundStyle(SpotterPalette.accent)
-                    .buttonStyle(.spotterPress)
+                    .buttonStyle(.spotterTextPress)
                     .accessibilityLabel(preferences.allSelected ? "清空器械" : "全选器械")
             }.padding(.horizontal, 12)
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), alignment: .leading),

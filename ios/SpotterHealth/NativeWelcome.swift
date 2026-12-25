@@ -300,9 +300,8 @@ private struct NativeGuideSpotlight: View {
                             guide.skipSection(guide.step)
                             leave()
                         }
-                        .buttonStyle(.spotterPress)
+                        .buttonStyle(.spotterTextPress)
                         .font(.caption.weight(.semibold))
-                        .frame(minHeight: 44)
                     }
                     Spacer(minLength: 0)
                     if let navigationAction {
@@ -359,10 +358,9 @@ struct NativeWelcomeView: View {
                 .buttonStyle(.spotterPrimaryControl)
                 .accessibilityIdentifier("spotter-guide-continue")
                 Button("跳过引导", action: skip)
-                    .buttonStyle(.spotterPress)
+                    .buttonStyle(.spotterTextPress)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(SpotterPalette.muted)
-                    .frame(minHeight: 44)
             }
             .frame(maxWidth: 510)
             .padding(.horizontal, 22)

@@ -206,14 +206,19 @@ struct NativeProteinView: View {
 
 struct NativeProteinEditor: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
     @Environment(\.spotterInteractionMotion) private var motion
     @Environment(\.spotterAccent) private var accent
     @State private var value: NativeProteinRecipeEditor
     @State private var selectedPhoto: PhotosPickerItem?
     @State private var showCamera = false
+    @State private var cameraDenied = false
     @State private var busy = false
+    @State private var reading = false
+    @State private var labelNotice: LabelNotice?
     @State private var message: String?
     private let initial: NativeProteinRecipeEditor
+    private struct LabelNotice: Equatable { let text: String; let failed: Bool }
     let confirmTitle: String
     let save: (NativeJSON, Bool) async -> String?
 
@@ -239,11 +244,32 @@ struct NativeProteinEditor: View {
                         .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                 }
                 .disabled(busy)
-                Button { showCamera = true } label: {
+                Button {
+                    Task {
+                        let allowed = await nativeCameraAllowed()
+                        cameraDenied = !allowed
+                        if allowed { showCamera = true }
+                    }
+                } label: {
                     Label("拍摄标签", systemImage: "camera").foregroundStyle(SpotterPalette.accent)
                         .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                 }
                     .disabled(busy || !UIImagePickerController.isSourceTypeAvailable(.camera))
+                if cameraDenied {
+                    Text("没有相机权限。可以选择标签照片，或在系统设置里允许相机。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    Button {
+                        if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                    } label: {
+                        Text("打开相机设置").foregroundStyle(SpotterPalette.accent)
+                            .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                    }
+                }
+                if reading { ProgressView("正在识别标签…").font(.footnote) }
+                else if let labelNotice {
+                    Text(labelNotice.text).font(.footnote)
+                        .foregroundStyle(labelNotice.failed ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+                }
                 Text("识别在设备上进行。照片不会上传；识别结果只是草稿，请核对计量口径和数值后再加入仓库。")
                     .font(.footnote).foregroundStyle(.secondary)
                 if !value.recognized.isEmpty {
@@ -304,7 +330,7 @@ struct NativeProteinEditor: View {
             Task {
                 guard let photo else { return }
                 if let data = try? await photo.loadTransferable(type: Data.self) { await recognize(data) }
-                else { message = "暂时无法读取照片。你可以重选或手动填写。" }
+                else { labelNotice = .init(text: "暂时无法读取照片。你可以重选或手动填写。", failed: true) }
             }
         }
         .sheet(isPresented: $showCamera) { ProteinCamera { data in showCamera = false; if let data { Task { await recognize(data) } } } }
@@ -333,7 +359,8 @@ struct NativeProteinEditor: View {
     }
 
     private func recognize(_ data: Data) async {
-        busy = true; defer { busy = false }
+        busy = true; reading = true; labelNotice = nil; cameraDenied = false
+        defer { busy = false; reading = false }
         do {
             let text = try await Task.detached(priority: .userInitiated) { () -> String in
                 let request = VNRecognizeTextRequest()
@@ -348,23 +375,23 @@ struct NativeProteinEditor: View {
                 return String(text[range])
             }
             // 与记餐的营养标签共用一套规则，能读英法双语标签（例如「Protein / Protéines 25 g」）。
-            let reading = NativeLabelReader.parse(text)
-            if let grams = match("(?:scoop|每勺|每份|serving size)[^\\d\\n]{0,20}(\\d+(?:\\.\\d+)?)\\s*g") ?? reading.servingGrams.map(nutritionInput) {
+            let label = NativeLabelReader.parse(text)
+            if let grams = match("(?:scoop|每勺|每份|serving size)[^\\d\\n]{0,20}(\\d+(?:\\.\\d+)?)\\s*g") ?? label.servingGrams.map(nutritionInput) {
                 value.scoop = grams; value.servingGrams = grams
             }
-            let facts = ["protein": reading.protein, "carbs": reading.carbs, "fat": reading.fat, "calories": reading.calories]
-            if !reading.isEmpty {
-                let perServing = !reading.per100g
+            let facts = ["protein": label.protein, "carbs": label.carbs, "fat": label.fat, "calories": label.calories]
+            if !label.isEmpty {
+                let perServing = !label.per100g
                 // 口径变了，没读到的字段不能沿用旧口径的数值。
                 if perServing != value.perServing { value.powder = [:] }
                 for (key, number) in facts { if let number { value.powder[key] = nutritionInput(number) } }
                 value.perServing = perServing
                 value.estimated = true
             }
-            message = text.isEmpty ? "没有识别到标签文字，请重新拍摄或手动填写。"
-                : reading.isEmpty ? "没有读到营养数值，原来的数值没有改动。请重新拍摄或手动填写。"
-                : "已填入识别草稿。请逐项核对，尤其是每份克数和营养口径；未识别的字段需要手动补齐。"
-        } catch { message = "暂时无法识别这张照片，请重新拍摄或手动填写。" }
+            labelNotice = text.isEmpty ? .init(text: "没有识别到标签文字，请重新拍摄或手动填写。", failed: true)
+                : label.isEmpty ? .init(text: "没有读到营养数值，原来的数值没有改动。请重新拍摄或手动填写。", failed: true)
+                : .init(text: "已填入识别草稿。请逐项核对，尤其是每份克数和营养口径；未识别的字段需要手动补齐。", failed: false)
+        } catch { labelNotice = .init(text: "暂时无法识别这张照片，请重新拍摄或手动填写。", failed: true) }
     }
 }
 

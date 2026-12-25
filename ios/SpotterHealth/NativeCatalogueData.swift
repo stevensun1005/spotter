@@ -47,7 +47,8 @@ struct NativeGymPreferences: Codable, Equatable {
         guard !selected.isEmpty, !allSelected else { return [] }
         var gear = selected
         if selected.contains("band") { gear.insert("resistance band") }
-        if selected.contains("barbell") { gear.insert("olympic barbell") }
+        // 清单里没有单独的曲杆、六角杠和地雷杆，和动作库的「杠铃」分区一样归到杠铃。
+        if selected.contains("barbell") { gear.formUnion(["olympic barbell", "ez barbell", "trap bar", "landmine"]) }
         return gear
     }
 
