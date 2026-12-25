@@ -1117,7 +1117,7 @@ private struct NativeAppearancePreferences: View {
 
             }.padding(13)
             Divider()
-            NativeSettingToggle(title: "加大文字", detail: "增大使用系统动态字体的文字。", value: $largerText)
+            NativeSettingToggle(title: "加大文字", detail: "放大 App 里的文字，训练页面也会跟着变大。", value: $largerText)
             Divider()
             NativeSettingToggle(title: "减少动画", detail: "减少应用内的界面过渡。", value: $reduceMotion)
         }

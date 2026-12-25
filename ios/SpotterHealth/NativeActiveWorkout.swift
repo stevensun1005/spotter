@@ -343,7 +343,7 @@ struct NativeActiveWorkoutView: View {
                             VStack(alignment: .leading, spacing: 12) {
                                 Link(destination: video) { Label("打开跟练视频", systemImage: "play.circle") }
                                 Toggle("已完成跟练", isOn: Binding(get: { session.raw["finishedVideo"].bool }, set: { value in store.mutate { $0.raw["finishedVideo"] = .bool(value) } }))
-                            }.font(.system(size: 14)).padding(13).spotterCard()
+                            }.spotterText(14).padding(13).spotterCard()
                         }
                         if focused {
                             focusedWorkout(session, position: position, next: nextPosition, resting: focusedRest)
@@ -356,10 +356,10 @@ struct NativeActiveWorkoutView: View {
                             }
                         }
                         if session.plan.exercises.isEmpty && session.raw["cardio"] == .null {
-                            VStack(spacing: 12) { tile("dumbbell", size: 44); Text("添加动作，开始记录训练").font(.system(size: 15, weight: .semibold)); Button("添加动作") { panel = .add }.buttonStyle(SpotterNativeButtonStyle(primary: true)) }
+                            VStack(spacing: 12) { tile("dumbbell", size: 44); Text("添加动作，开始记录训练").spotterText(15, .semibold); Button("添加动作") { panel = .add }.buttonStyle(SpotterNativeButtonStyle(primary: true)) }
                                 .frame(maxWidth: .infinity).padding(30).spotterCard()
                         }
-                        if let error = store.errorMessage { Text(error).font(.system(size: 13)).foregroundStyle(.red) }
+                        if let error = store.errorMessage { Text(error).spotterText(13).foregroundStyle(.red) }
                     }.padding(14)
                 }
                 .task(id: entry.key) {
@@ -527,7 +527,7 @@ struct NativeActiveWorkoutView: View {
                 .accessibilityLabel("撤销上一组")
                 .accessibilityIdentifier("workout-undo-set")
                 Button(store.isBusy ? "正在保存" : "结束训练") { finish(entry) }
-                    .font(.system(size: 14, weight: .bold)).buttonStyle(SpotterNativeButtonStyle(primary: true))
+                    .spotterText(14, .bold, limit: 1.15).buttonStyle(SpotterNativeButtonStyle(primary: true))
                     .fixedSize(horizontal: true, vertical: false)
                     .disabled(store.isBusy || edit != nil)
                     .accessibilityIdentifier("workout-finish")
@@ -535,7 +535,7 @@ struct NativeActiveWorkoutView: View {
             HStack(alignment: .center, spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 5) {
-                        Text(session.plan.category).font(.system(size: 11)).foregroundStyle(SpotterPalette.muted)
+                        Text(session.plan.category).spotterText(11).foregroundStyle(SpotterPalette.muted)
                         syncIndicator
                         if #available(iOS 17.0, *) {
                             NativeWatchWorkoutBPM(context: watchContext(entry, session: session))
@@ -545,10 +545,10 @@ struct NativeActiveWorkoutView: View {
                         HStack(spacing: 5) {
                             Image(systemName: "pencil.line").font(.system(size: 15)).foregroundStyle(SpotterPalette.muted)
                             TextField("输入训练标题", text: workoutTitleBinding(session))
-                                .font(.system(size: 16, weight: .bold))
+                                .spotterText(16, .bold)
                         }.padding(.horizontal, 9).padding(.vertical, 7).background(SpotterPalette.card.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
                     } else {
-                        Text(entry.title).font(.system(size: 18, weight: .bold))
+                        Text(entry.title).spotterText(18, .bold)
                     }
                 }
                 Spacer(minLength: 0)
@@ -557,9 +557,9 @@ struct NativeActiveWorkoutView: View {
                         .accessibilityHidden(true)
                 } else {
                     VStack(alignment: .trailing, spacing: 3) {
-                        Text("\(session.completedSets)/\(session.totalSets) 组").font(.system(size: 14, weight: .bold))
+                        Text("\(session.completedSets)/\(session.totalSets) 组").spotterText(14, .bold)
                             .accessibilityIdentifier("workout-sets-progress")
-                        Text("\(session.volumeKg.formatted(.number.precision(.fractionLength(0...1)))) kg 容量").font(.system(size: 11)).foregroundStyle(SpotterPalette.muted)
+                        Text("\(session.volumeKg.formatted(.number.precision(.fractionLength(0...1)))) kg 容量").spotterText(11).foregroundStyle(SpotterPalette.muted)
                     }
                 }
             }
@@ -769,11 +769,11 @@ struct NativeActiveWorkoutView: View {
             HStack(spacing: 4) {
                 Button { withAnimation(motion) { openedMove = openedMove == index ? -1 : index; edit = nil } } label: {
                     HStack(spacing: 9) {
-                        Text(move["sourceSlot"].string.isEmpty ? "\(index + 1)" : move["sourceSlot"].string).font(.system(size: 13, weight: .bold)).frame(width: 34, height: 30).background(SpotterPalette.wash, in: RoundedRectangle(cornerRadius: 8))
-                        Text(move["name"].string).font(.system(size: 16, weight: .bold)).multilineTextAlignment(.leading)
+                        Text(move["sourceSlot"].string.isEmpty ? "\(index + 1)" : move["sourceSlot"].string).spotterText(13, .bold).lineLimit(1).minimumScaleFactor(0.7).frame(width: 34, height: 30).background(SpotterPalette.wash, in: RoundedRectangle(cornerRadius: 8))
+                        Text(move["name"].string).spotterText(16, .bold).multilineTextAlignment(.leading)
                         Spacer(minLength: 0)
                         Text("\(rows.filter { $0["done"].bool }.count)/\(rows.count) 组")
-                            .font(.system(size: 12)).foregroundStyle(SpotterPalette.muted)
+                            .spotterText(12).foregroundStyle(SpotterPalette.muted)
                             .monospacedDigit().fixedSize()
                         Image(systemName: "chevron.down").font(.system(size: 12)).foregroundStyle(SpotterPalette.muted)
                             .rotationEffect(.degrees(openedMove == index ? 180 : 0))
@@ -794,7 +794,7 @@ struct NativeActiveWorkoutView: View {
                 let reference = previous.map { NativeExerciseHistory.previousRows(for: rows, from: $0, move: move) }
                 let suggestion = session.plan.category == "力量训练" ? exerciseHistory.increase(for: move) : nil
                 VStack(alignment: .leading, spacing: 8) {
-                    if !move["cue"].string.isEmpty { Text(move["cue"].string).font(.system(size: 13)).foregroundStyle(SpotterPalette.muted) }
+                    if !move["cue"].string.isEmpty { Text(move["cue"].string).spotterText(13).foregroundStyle(SpotterPalette.muted) }
                     if let previous, let reference, zip(rows, reference).contains(where: { row, source in
                         source.map { NativeExerciseHistory.copied(row, from: $0, record: previous, move: move) != row } ?? false
                     }) {
@@ -806,7 +806,7 @@ struct NativeActiveWorkoutView: View {
                                previous: reference?[row], previousUnit: previous?.unit, isNext: row == nextRow)
                             .id(NativeWorkoutSession.SetPosition(move: index, row: row))
                     }
-                    Button { withAnimation(motion) { store.mutate { $0.addSet(move: index) } } } label: { Label("增加一组", systemImage: "plus").font(.system(size: 13, weight: .semibold)).frame(maxWidth: .infinity) }
+                    Button { withAnimation(motion) { store.mutate { $0.addSet(move: index) } } } label: { Label("增加一组", systemImage: "plus").spotterText(13, .semibold).frame(maxWidth: .infinity) }
                         .buttonStyle(SpotterNativeButtonStyle(primary: false)).disabled((session.rows.indices.contains(index) ? session.rows[index].count : 30) >= 30)
                 }.transition(.offset(y: -5).combined(with: .opacity))
             }
@@ -815,7 +815,7 @@ struct NativeActiveWorkoutView: View {
 
     private func exerciseSummary(_ index: Int, move: NativeJSON, category: String) -> some View {
         let summary = HStack(spacing: 6) {
-            Text(prescription(move)).font(.system(size: 13)).foregroundStyle(SpotterPalette.muted)
+            Text(prescription(move)).spotterText(13).foregroundStyle(SpotterPalette.muted)
             if showTempo, let tempo = NativeExerciseTempo.display(move, category: category) {
                 Text(tempo.prescribed ? tempo.value : "建议 \(tempo.value)")
                     .font(.system(size: 11, weight: .semibold, design: .monospaced))
@@ -916,8 +916,8 @@ struct NativeActiveWorkoutView: View {
                         previous: NativeJSON?, previousUnit: String?, isNext: Bool) -> some View {
         HStack(alignment: .top, spacing: 4) {
             VStack(spacing: 3) {
-                Text("\(row + 1)").font(.system(size: 16, weight: .bold))
-                if !line["kind"].string.isEmpty { Text(line["kind"].string == "warmup" ? "热身" : "递减").font(.system(size: 9)).foregroundStyle(SpotterPalette.muted) }
+                Text("\(row + 1)").spotterText(16, .bold).lineLimit(1).minimumScaleFactor(0.6)
+                if !line["kind"].string.isEmpty { Text(line["kind"].string == "warmup" ? "热身" : "递减").spotterText(9).lineLimit(1).minimumScaleFactor(0.7).foregroundStyle(SpotterPalette.muted) }
             }.frame(width: 24, height: 50)
             VStack(spacing: 5) {
                 HStack(spacing: 5) {
@@ -931,7 +931,7 @@ struct NativeActiveWorkoutView: View {
                         setNumber(NativeSetTarget(move: moveIndex, row: row, key: "reps", right: true), label: "右 次数", value: line["right"]["reps"].number, done: line["done"].bool)
                     }
                 }
-                if showEffort && line["rpe"] != .null { Text("RPE \(line["rpe"].number.formatted())").font(.system(size: 11, weight: .semibold)).padding(.horizontal, 7).padding(.vertical, 4).background(SpotterPalette.wash, in: RoundedRectangle(cornerRadius: 7)).frame(maxWidth: .infinity, alignment: .leading) }
+                if showEffort && line["rpe"] != .null { Text("RPE \(line["rpe"].number.formatted())").spotterText(11, .semibold).padding(.horizontal, 7).padding(.vertical, 4).background(SpotterPalette.wash, in: RoundedRectangle(cornerRadius: 7)).frame(maxWidth: .infinity, alignment: .leading) }
                 if let previous, let previousUnit {
                     Text("上次 " + NativeExerciseHistory.amount(previous, unit: previousUnit, showEffort: showEffort))
                         .font(.caption2)
@@ -1041,7 +1041,7 @@ struct NativeActiveWorkoutView: View {
 
     private func setNumber(_ target: NativeSetTarget, label: String, value: Double, done: Bool) -> some View {
         Button { activate(target, value: value) } label: {
-            VStack(spacing: 1) { Text(label).font(.system(size: 10, weight: .semibold)).foregroundStyle(SpotterPalette.muted); Text(value.formatted(.number.precision(.fractionLength(0...2)))).font(.system(size: 19, weight: .bold)).monospacedDigit() }
+            VStack(spacing: 1) { Text(label).spotterText(10, .semibold).foregroundStyle(SpotterPalette.muted); Text(value.formatted(.number.precision(.fractionLength(0...2)))).spotterText(19, .bold).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6) }
                 .frame(maxWidth: .infinity, minHeight: 50)
                 .background(edit == target ? accent.selection : done ? SpotterPalette.wash.opacity(0.4) : SpotterPalette.card, in: RoundedRectangle(cornerRadius: 10))
                 .overlay(RoundedRectangle(cornerRadius: 10).stroke(edit == target ? accent.tint : SpotterPalette.line, lineWidth: edit == target ? 2 : 1))
@@ -1056,7 +1056,7 @@ struct NativeActiveWorkoutView: View {
                 Button { panel = .add } label: {
                     VStack(spacing: 4) {
                         Image(systemName: "plus").font(.system(size: 20, weight: .semibold))
-                        Text("加动作").font(.system(size: 10, weight: .bold)).lineLimit(1)
+                        Text("加动作").spotterText(10, .bold).lineLimit(1)
                     }
                     .frame(maxWidth: .infinity, minHeight: 50)
                 }
@@ -1092,7 +1092,7 @@ struct NativeActiveWorkoutView: View {
         Button(action: action) {
             VStack(spacing: 4) {
                 Image(systemName: symbol).font(.system(size: 19))
-                Text(title).font(.system(size: 10, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.75)
+                Text(title).spotterText(10, .semibold).lineLimit(1).minimumScaleFactor(0.75)
             }
             .frame(maxWidth: .infinity, minHeight: 50)
         }
@@ -1162,13 +1162,13 @@ struct NativeActiveWorkoutView: View {
         return VStack(spacing: 6) {
             HStack {
                 HStack {
-                    Text("第 \(target.row + 1) 组 · \(side)\(field)").font(.system(size: 12)).foregroundStyle(SpotterPalette.muted)
-                    Text(editText.isEmpty ? (target.key == "rpe" ? "未填" : "0") : editText).font(.system(size: 17, weight: .bold)).monospacedDigit()
+                    Text("第 \(target.row + 1) 组 · \(side)\(field)").spotterText(12).foregroundStyle(SpotterPalette.muted)
+                    Text(editText.isEmpty ? (target.key == "rpe" ? "未填" : "0") : editText).spotterText(17, .bold).monospacedDigit()
                 }
                 .accessibilityElement(children: .combine)
                 .accessibilityAddTraits(.updatesFrequently)
                 Spacer()
-                Button("完成") { edit = nil }.font(.system(size: 14, weight: .bold)).padding(7)
+                Button("完成") { edit = nil }.spotterText(14, .bold).padding(7)
             }
             ForEach(0..<4) { row in
                 HStack(spacing: 5) {
@@ -1186,7 +1186,7 @@ struct NativeActiveWorkoutView: View {
     }
     private func padAction(_ label: String, selected: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(label).font(.system(size: 11, weight: .semibold))
+            Text(label).spotterText(11, .semibold)
                 .frame(maxWidth: .infinity, minHeight: 44)
                 .background(selected ? accent.selection : SpotterPalette.background, in: RoundedRectangle(cornerRadius: 9))
         }
@@ -1238,7 +1238,7 @@ private struct NativeWorkoutNotePanel: View {
     var body: some View {
         VStack(spacing: 18) {
             TextEditor(text: Binding(get: { store.active?.data["note"].string ?? "" }, set: { value in store.mutate { $0.raw["note"] = .string(String(value.prefix(1500))) } }))
-                .font(.system(size: 16)).frame(minHeight: 130).padding(8).spotterCard()
+                .spotterText(16).frame(minHeight: 130).padding(8).spotterCard()
             Button("完成") { dismiss() }.buttonStyle(SpotterNativeButtonStyle(primary: true)).frame(maxWidth: .infinity, alignment: .trailing)
             Spacer()
         }.padding(18).background(SpotterPalette.background).navigationTitle("训练心得").navigationBarTitleDisplayMode(.inline)
@@ -1493,22 +1493,22 @@ private struct NativeWorkoutFinishPanel: View {
     @Environment(\.dismiss) private var dismiss
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Toggle("已喝蛋白粉", isOn: Binding(get: { store.active?.data["proteinShake"].bool ?? false }, set: { store.setProteinConsumed($0) })).font(.system(size: 16, weight: .semibold))
+            Toggle("已喝蛋白粉", isOn: Binding(get: { store.active?.data["proteinShake"].bool ?? false }, set: { store.setProteinConsumed($0) })).spotterText(16, .semibold)
             if let product = store.active?.data["proteinProduct"], product != .null {
                 VStack(alignment: .leading, spacing: 7) {
-                    Text(product["name"].string).font(.system(size: 16, weight: .bold))
-                    Text("1 勺 · \(product["scoopGrams"].number.formatted()) g · \(product["mixer"]["name"].string.isEmpty ? "水" : product["mixer"]["name"].string) \(product["cupMl"].number.formatted()) mL").font(.system(size: 13)).foregroundStyle(SpotterPalette.muted)
+                    Text(product["name"].string).spotterText(16, .bold)
+                    Text("1 勺 · \(product["scoopGrams"].number.formatted()) g · \(product["mixer"]["name"].string.isEmpty ? "水" : product["mixer"]["name"].string) \(product["cupMl"].number.formatted()) mL").spotterText(13).foregroundStyle(SpotterPalette.muted)
                 }.padding(14).frame(maxWidth: .infinity, alignment: .leading).spotterCard()
             }
             if store.proteinProducts.count > 1 {
-                Text("喝的是哪款？").font(.system(size: 14, weight: .semibold))
+                Text("喝的是哪款？").spotterText(14, .semibold)
                 ForEach(Array(store.proteinProducts.enumerated()), id: \.offset) { _, product in
                     Button { store.setProteinConsumed(true, productID: product["id"].string) } label: {
                         HStack { Image(systemName: store.active?.data["proteinProduct"]["id"].string == product["id"].string ? "largecircle.fill.circle" : "circle"); Text(product["name"].string) }
                     }.buttonStyle(.spotterPress)
                 }
             }
-            if let error = store.errorMessage { Text(error).font(.system(size: 13)).foregroundStyle(.red) }
+            if let error = store.errorMessage { Text(error).spotterText(13).foregroundStyle(.red) }
             Spacer(minLength: 0)
             HStack {
                 Button("返回训练") { dismiss() }.buttonStyle(SpotterNativeButtonStyle(primary: false)).disabled(store.isBusy)
@@ -1588,7 +1588,7 @@ private struct NativeWorkoutCardioFields: View {
 
     private func cardioNumber(_ label: String, key: String, maximum: Double) -> some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text(label).font(.system(size: 12)).foregroundStyle(SpotterPalette.muted)
+            Text(label).spotterText(12).foregroundStyle(SpotterPalette.muted)
             TextField("可不填", value: Binding<Double?>(get: {
                 guard case .number(let value) = store.active?.data["cardio"][key] else { return nil }
                 return value

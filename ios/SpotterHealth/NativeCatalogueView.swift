@@ -177,7 +177,7 @@ struct NativeCatalogueBrowser: View {
                         .foregroundStyle(SpotterPalette.muted)
                         .accessibilityHidden(true)
                     TextField("搜索动作名称", text: $browsing.filters.query)
-                        .font(.system(size: 15))
+                        .spotterText(15)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .focused($searchFocused)
@@ -450,12 +450,12 @@ struct NativeCatalogueBrowser: View {
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 5) {
                 Text(section.title)
-                    .font(.system(size: 16, weight: .bold))
+                    .spotterText(16, .bold)
                     .accessibilityAddTraits(.isHeader)
                     .accessibilityFocused($focusedSection, equals: section.id)
                 Spacer(minLength: 0)
                 Text("\(section.rows.count.formatted(.number.grouping(.never))) 个")
-                    .font(.system(size: 12))
+                    .spotterText(12)
                     .foregroundStyle(SpotterPalette.muted)
             }
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6, alignment: .top), count: cards ? 2 : 1), spacing: 6) {
@@ -465,7 +465,7 @@ struct NativeCatalogueBrowser: View {
             }
             if section.rows.count > limit {
                 Button("显示更多") { browsing.sectionLimits[section.id] = limit + batch }
-                    .font(.system(size: 12, weight: .semibold))
+                    .spotterText(12, .semibold)
                     .buttonStyle(SpotterNativeButtonStyle(primary: false))
                     .accessibilityLabel("显示更多 " + section.title)
             }
@@ -538,12 +538,12 @@ struct NativeCatalogueBrowser: View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(alignment: .firstTextBaseline, spacing: 3) {
                 if pinned { Image(systemName: "star.fill").font(.system(size: 9)).foregroundStyle(SpotterPalette.accent) }
-                Text(title).font(.system(size: 13, weight: .bold))
+                Text(title).spotterText(13, .bold)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
             }
             Text(catalogueMetadata(for: entry, index: index))
-                .font(.system(size: 10.5))
+                .spotterText(10.5)
                 .foregroundStyle(SpotterPalette.muted)
                 .lineLimit(2)
                 .multilineTextAlignment(.leading)
@@ -990,7 +990,7 @@ private struct NativeCatalogueVariantChooser: View {
                             HStack(spacing: 10) {
                                 NativeCatalogueCover(index: index, entry: entry, ratio: 1).frame(width: 46)
                                 VStack(alignment: .leading, spacing: 4) {
-                                    Text(entry.name).font(.system(size: 14, weight: .semibold))
+                                    Text(entry.name).spotterText(14, .semibold)
                                     Text(catalogueMetadata(for: entry, index: index))
                                         .font(.caption).foregroundStyle(SpotterPalette.muted)
                                 }

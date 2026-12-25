@@ -1,6 +1,24 @@
 import SwiftUI
 import UIKit
 
+/// 训练页面的字号按固定排版设计。系统文字调大时跟着放大，最多到 `limit` 倍，组次表格不会挤乱；不会比原来小。
+private struct SpotterScaledText: ViewModifier {
+    let size: CGFloat
+    let weight: Font.Weight
+    let limit: CGFloat
+    @ScaledMetric(relativeTo: .body) var scale: CGFloat = 1
+
+    func body(content: Content) -> some View {
+        content.font(.system(size: size * min(max(scale, 1), limit), weight: weight))
+    }
+}
+
+extension View {
+    func spotterText(_ size: CGFloat, _ weight: Font.Weight = .regular, limit: CGFloat = 1.35) -> some View {
+        modifier(SpotterScaledText(size: size, weight: weight, limit: limit))
+    }
+}
+
 struct SpotterControlButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
     @Environment(\.spotterAccent) private var accent

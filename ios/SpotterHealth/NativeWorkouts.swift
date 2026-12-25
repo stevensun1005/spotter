@@ -354,7 +354,7 @@ struct NativeWorkoutView: View {
         if selectedDay == today, !store.pendingCheckins.isEmpty || store.pendingDraftRemovalCount > 0 { pendingCard }
         HStack {
             Text(selectedDay == today ? "今日训练" : "\(shortDay(selectedDay))的训练")
-                .font(.system(size: 18, weight: .bold))
+                .spotterText(18, .bold)
             Spacer()
             Button { openAllPlans?() } label: {
                 Label("全部计划", systemImage: "chevron.right")
@@ -388,7 +388,7 @@ struct NativeWorkoutView: View {
             Button { openCoach?() } label: {
                 HStack(spacing: 12) {
                     tile("sparkles", color: Color(red: 0.57, green: 0.45, blue: 0.78))
-                    VStack(alignment: .leading, spacing: 4) { Text("添加计划").font(.system(size: 16, weight: .bold)); Text("用 AI 起草训练计划").font(.system(size: 13)).foregroundStyle(SpotterPalette.muted) }
+                    VStack(alignment: .leading, spacing: 4) { Text("添加计划").spotterText(16, .bold); Text("用 AI 起草训练计划").spotterText(13).foregroundStyle(SpotterPalette.muted) }
                     Spacer(); Image(systemName: "chevron.right").foregroundStyle(SpotterPalette.muted)
                 }.padding(15).spotterCard()
             }.buttonStyle(.spotterPress)
@@ -470,11 +470,11 @@ struct NativeWorkoutView: View {
         return VStack(alignment: .leading, spacing: 13) {
             HStack(spacing: 9) {
                 tile("person.2", size: 36)
-                Text(isToday ? "今日搭子打卡" : "\(shortDay(day))的搭子打卡").font(.system(size: 17, weight: .bold))
+                Text(isToday ? "今日搭子打卡" : "\(shortDay(day))的搭子打卡").spotterText(17, .bold)
                 Spacer()
                 if connected && canSeePartner {
                     Text("\((mine ? 1 : 0) + (partner ? 1 : 0)) / 2 已打卡")
-                        .font(.system(size: 12, weight: .semibold)).foregroundStyle(SpotterPalette.muted)
+                        .spotterText(12, .semibold).foregroundStyle(SpotterPalette.muted)
                 }
             }
             HStack(spacing: 12) {
@@ -537,10 +537,10 @@ struct NativeWorkoutView: View {
                     foreground: SpotterPalette.deep, background: purple ? SpotterPalette.color(0xe8def7) : accent.fill,
                     fallbackIcon: connected ? nil : "person", outlined: false
                 ))
-                Text(name).font(.system(size: 14, weight: .bold)).lineLimit(1)
+                Text(name).spotterText(14, .bold).lineLimit(1)
             }
             Label(statusOverride ?? (connected ? (checked ? "已打卡" : store.isLoading ? "同步中" : "未打卡") : "未连接"), systemImage: checked ? "checkmark" : "circle")
-                .font(.system(size: 12, weight: .semibold)).foregroundStyle(checked ? SpotterPalette.accent : SpotterPalette.muted)
+                .spotterText(12, .semibold).foregroundStyle(checked ? SpotterPalette.accent : SpotterPalette.muted)
                 .lineLimit(1)
         }.frame(maxWidth: .infinity, alignment: .topLeading).padding(11)
             .background(purple ? SpotterPalette.adaptive(0xf4effa, 0x372c45) : SpotterPalette.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: 12))
@@ -762,21 +762,21 @@ struct NativeWorkoutView: View {
     private func planMovementRow(_ index: Int, move: NativeJSON, showsDemo: Bool) -> some View {
         HStack(alignment: .top, spacing: 10) {
             Text(move["sourceSlot"].string.isEmpty ? "\(index + 1)" : move["sourceSlot"].string)
-                .font(.system(size: 13, weight: .bold))
+                .spotterText(13, .bold)
                 .frame(width: 34, height: 30)
                 .background(SpotterPalette.wash, in: RoundedRectangle(cornerRadius: 8))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 5) {
-                Text(move["name"].string).font(.system(size: 15, weight: .bold))
-                Text(prescription(move)).font(.system(size: 13)).foregroundStyle(SpotterPalette.muted)
+                Text(move["name"].string).spotterText(15, .bold)
+                Text(prescription(move)).spotterText(13).foregroundStyle(SpotterPalette.muted)
                 if !move["cue"].string.isEmpty {
-                    Text(move["cue"].string).font(.system(size: 12)).foregroundStyle(SpotterPalette.muted)
+                    Text(move["cue"].string).spotterText(12).foregroundStyle(SpotterPalette.muted)
                 }
             }
             Spacer(minLength: 0)
             if showsDemo {
                 Label("演示", systemImage: "play.rectangle")
-                    .font(.system(size: 12, weight: .semibold))
+                    .spotterText(12, .semibold)
                     .foregroundStyle(accent.tint)
                     .fixedSize()
                     .frame(minHeight: 30)
@@ -793,7 +793,7 @@ struct NativeWorkoutView: View {
         let row = HStack(spacing: 10) {
             tile("clock", size: 34)
             VStack(alignment: .leading, spacing: 4) {
-                Text(entry.title).font(.system(size: 14, weight: .bold))
+                Text(entry.title).spotterText(14, .bold)
                 Text("\(entry.session?.completedSets ?? 0) 组完成 · \(current ? (running ? "进行中" : "计时已暂停") : "训练草稿")")
                     .font(.caption).foregroundStyle(SpotterPalette.muted)
             }
@@ -840,10 +840,10 @@ struct NativeWorkoutView: View {
                 HStack(spacing: 9) {
                     tile(isFollowAlong(entry.data) ? "play.rectangle" : "dumbbell", size: 34)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(plan.displayTitle).font(.system(size: 14, weight: .bold)).lineLimit(2)
+                        Text(plan.displayTitle).spotterText(14, .bold).lineLimit(2)
                         Text([shortDay(entry.day), plan.weekDay, plan.category,
                               entry.durationMinutes > 0 ? "\(entry.durationMinutes) 分钟" : ""].filter { !$0.isEmpty }.joined(separator: " · "))
-                            .font(.system(size: 12)).foregroundStyle(SpotterPalette.muted)
+                            .spotterText(12).foregroundStyle(SpotterPalette.muted)
                     }
                     Spacer(minLength: 0)
                     Button("开始") { store.start(plan: plan, id: entry.id); openWorkout() }
@@ -889,8 +889,8 @@ struct NativeWorkoutView: View {
                 HStack(spacing: 8) {
                     tile("checkmark", size: 38)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(entry.displayTitle).font(.system(size: 15, weight: .bold)).lineLimit(2)
-                        Text(subtitle).font(.system(size: 12)).foregroundStyle(SpotterPalette.muted)
+                        Text(entry.displayTitle).spotterText(15, .bold).lineLimit(2)
+                        Text(subtitle).spotterText(12).foregroundStyle(SpotterPalette.muted)
                     }
                     .layoutPriority(1)
                     Spacer(minLength: 0)
@@ -904,7 +904,7 @@ struct NativeWorkoutView: View {
                         .accessibilityLabel("更多训练选项")
                     }
                     Button { recordSheet = .record(entry) } label: {
-                        Text("查看记录").font(.system(size: 13, weight: .bold)).lineLimit(1).fixedSize()
+                        Text("查看记录").spotterText(13, .bold).lineLimit(1).fixedSize()
                     }
                     .buttonStyle(SpotterNativeButtonStyle(primary: false))
                     .accessibilityHint(entry.displayTitle)
@@ -951,7 +951,7 @@ struct NativeWorkoutView: View {
         let partnerDays = Set(store.room["partnerCheckins"].array.filter { $0["count"].number > 0 }.map { $0["date"].string })
         return VStack(alignment: .leading, spacing: 9) {
             HStack {
-                Text("近 7 天打卡").font(.system(size: 17, weight: .bold))
+                Text("近 7 天打卡").spotterText(17, .bold)
                 Spacer()
                 if let openStats {
                     nativeIconButton("chart.bar", label: "查看训练统计", action: openStats)
@@ -1036,7 +1036,7 @@ struct NativeWorkoutView: View {
         if trainingTab == "我的计划" {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    Text("全部计划").font(.system(size: 18, weight: .bold))
+                    Text("全部计划").spotterText(18, .bold)
                     Spacer()
                     HStack(spacing: 4) {
                         SpotterMenu {
@@ -1044,13 +1044,13 @@ struct NativeWorkoutView: View {
                             if let openImport { Button("粘贴已有内容", systemImage: "list.bullet.clipboard", action: openImport) }
                             if let openPrograms { Button("训练周期", systemImage: "calendar.badge.plus", action: openPrograms) }
                         } label: {
-                            Label("添加计划", systemImage: "plus.square.on.square").font(.system(size: 12, weight: .semibold))
+                            Label("添加计划", systemImage: "plus.square.on.square").spotterText(12, .semibold)
                         }
                         Button {
                             planEditor = NativePlanDraft(day: newPlanDay)
                             guide?.advance(.newPlan)
                         } label: {
-                            Label("新建计划", systemImage: "plus").font(.system(size: 12, weight: .semibold))
+                            Label("新建计划", systemImage: "plus").spotterText(12, .semibold)
                         }
                         .buttonStyle(.spotterPrimaryControl)
                         .nativeGuideTarget(.newPlan)
@@ -1225,8 +1225,8 @@ struct NativeWorkoutView: View {
     private func emptyCard(_ title: String, symbol: String, detail: String? = nil) -> some View {
         VStack(spacing: 12) {
             tile(symbol, size: 46)
-            Text(title).font(.system(size: 17, weight: .bold))
-            if let detail { Text(detail).font(.system(size: 13)).foregroundStyle(SpotterPalette.muted).multilineTextAlignment(.center) }
+            Text(title).spotterText(17, .bold)
+            if let detail { Text(detail).spotterText(13).foregroundStyle(SpotterPalette.muted).multilineTextAlignment(.center) }
         }.frame(maxWidth: .infinity).padding(.vertical, 30).padding(.horizontal, 18).spotterCard()
     }
 

@@ -124,17 +124,17 @@ struct NativePlanEditorPanel: View {
         VStack(alignment: .leading, spacing: 11) {
             HStack(spacing: 10) {
                 Button(action: leave) {
-                    Text("返回").font(.system(size: 15, weight: .bold))
+                    Text("返回").spotterText(15, .bold)
                 }
                 .buttonStyle(SpotterNativeButtonStyle(primary: false))
                 .disabled(busy)
                 .accessibilityIdentifier("plan-editor-back")
                 Spacer(minLength: 4)
-                Text(title).font(.system(size: 17, weight: .bold)).lineLimit(1)
+                Text(title).spotterText(17, .bold).lineLimit(1)
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 4)
                 Button(busy ? "保存中" : reviewed == nil ? "保存" : "完成核对") { Task { await commit() } }
-                    .font(.system(size: 15, weight: .bold))
+                    .spotterText(15, .bold)
                     .buttonStyle(SpotterNativeButtonStyle(primary: true))
                     .disabled(busy || guide?.step == .planFields)
                     .accessibilityIdentifier("plan-editor-save")
@@ -144,7 +144,7 @@ struct NativePlanEditorPanel: View {
                     Image(systemName: "pencil.line").font(.system(size: 15)).foregroundStyle(SpotterPalette.muted)
                         .accessibilityHidden(true)
                     TextField("未命名" + kindName, text: text("title", maximum: 100))
-                        .font(.system(size: 18, weight: .bold))
+                        .spotterText(18, .bold)
                         .focused($focusedField, equals: .title)
                         .submitLabel(.done)
                         .accessibilityLabel(kindName + "名称")
@@ -155,8 +155,8 @@ struct NativePlanEditorPanel: View {
                 .nativeGuideTarget(.planFields)
                 Spacer(minLength: 0)
                 VStack(alignment: .trailing, spacing: 3) {
-                    Text("\(totalSets) 组").font(.system(size: 14, weight: .bold)).monospacedDigit()
-                    Text("\(moves.count) 个动作").font(.system(size: 11)).foregroundStyle(SpotterPalette.muted)
+                    Text("\(totalSets) 组").spotterText(14, .bold).monospacedDigit()
+                    Text("\(moves.count) 个动作").spotterText(11).foregroundStyle(SpotterPalette.muted)
                 }
                 .accessibilityElement(children: .combine)
             }
@@ -187,7 +187,7 @@ struct NativePlanEditorPanel: View {
                     .font(.caption).foregroundStyle(SpotterPalette.muted)
             }
             if let error {
-                Text(error).font(.system(size: 13)).foregroundStyle(.red)
+                Text(error).spotterText(13).foregroundStyle(.red)
                     .accessibilityIdentifier("plan-editor-error")
             }
         }
@@ -204,7 +204,7 @@ struct NativePlanEditorPanel: View {
                     .foregroundStyle(SpotterPalette.accent)
                     .background(SpotterPalette.accent.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
                     .accessibilityHidden(true)
-                Text("添加动作，开始编排\(kindName)").font(.system(size: 15, weight: .semibold))
+                Text("添加动作，开始编排\(kindName)").spotterText(15, .semibold)
                 Button("添加动作", action: openPicker).buttonStyle(SpotterNativeButtonStyle(primary: true))
             }
             .frame(maxWidth: .infinity).padding(30).spotterCard()
@@ -233,7 +233,7 @@ struct NativePlanEditorPanel: View {
                 HStack(spacing: 10) {
                     Image(systemName: "play.rectangle").foregroundStyle(accent.tint).accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("跟练视频").font(.system(size: 14, weight: .bold))
+                        Text("跟练视频").spotterText(14, .bold)
                         Text(draft.plan["video"].string).font(.caption).foregroundStyle(SpotterPalette.muted).lineLimit(1)
                     }
                     Spacer(minLength: 0)
@@ -275,12 +275,12 @@ struct NativePlanEditorPanel: View {
             } label: {
                 HStack(spacing: 9) {
                     Text(move["sourceSlot"].string.isEmpty ? "\(index + 1)" : move["sourceSlot"].string)
-                        .font(.system(size: 13, weight: .bold)).frame(width: 34, height: 30)
+                        .spotterText(13, .bold).lineLimit(1).minimumScaleFactor(0.7).frame(width: 34, height: 30)
                         .background(SpotterPalette.wash, in: RoundedRectangle(cornerRadius: 8))
                     VStack(alignment: .leading, spacing: 3) {
                         Text(move["name"].string.isEmpty ? "未命名动作" : move["name"].string)
-                            .font(.system(size: 16, weight: .bold)).multilineTextAlignment(.leading)
-                        Text(Self.summary(move)).font(.system(size: 12)).foregroundStyle(SpotterPalette.muted)
+                            .spotterText(16, .bold).multilineTextAlignment(.leading)
+                        Text(Self.summary(move)).spotterText(12).foregroundStyle(SpotterPalette.muted)
                     }
                     Spacer(minLength: 0)
                     Image(systemName: "chevron.down").font(.system(size: 12)).foregroundStyle(SpotterPalette.muted)
@@ -308,13 +308,13 @@ struct NativePlanEditorPanel: View {
                 get: { move["name"].string },
                 set: { setMove(index, key: "name", value: .string(String($0.prefix(100)))) }
             ))
-            .font(.system(size: 15, weight: .semibold))
+            .spotterText(15, .semibold)
             .focused($focusedField, equals: .moveName(index))
             .padding(.horizontal, 10).padding(.vertical, 9)
             .background(SpotterPalette.background, in: RoundedRectangle(cornerRadius: 10))
             .accessibilityLabel("动作名称")
             if !move["cue"].string.isEmpty {
-                Text(move["cue"].string).font(.system(size: 13)).foregroundStyle(SpotterPalette.muted)
+                Text(move["cue"].string).spotterText(13).foregroundStyle(SpotterPalette.muted)
             }
             Picker("记录方式", selection: Binding(get: { timed }, set: { setTimed(index, $0) })) {
                 Text("按次数").tag(false)
@@ -388,13 +388,13 @@ struct NativePlanEditorPanel: View {
 
     private func setsStepper(_ index: Int, value: Int) -> some View {
         VStack(spacing: 2) {
-            Text("组数").font(.system(size: 10, weight: .semibold)).foregroundStyle(SpotterPalette.muted)
+            Text("组数").spotterText(10, .semibold).foregroundStyle(SpotterPalette.muted)
             HStack(spacing: 0) {
                 Button { setMove(index, key: "sets", value: .number(Double(max(1, value - 1)))) } label: {
                     Image(systemName: "minus").font(.system(size: 13, weight: .bold)).frame(width: 34, height: 40).contentShape(Rectangle())
                 }
                 .buttonStyle(.spotterPress).disabled(value <= 1).accessibilityLabel("减少一组")
-                Text("\(value)").font(.system(size: 19, weight: .bold)).monospacedDigit().frame(minWidth: 24)
+                Text("\(value)").spotterText(19, .bold).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6).frame(minWidth: 24)
                 Button { setMove(index, key: "sets", value: .number(Double(min(30, value + 1)))) } label: {
                     Image(systemName: "plus").font(.system(size: 13, weight: .bold)).frame(width: 34, height: 40).contentShape(Rectangle())
                 }
@@ -411,7 +411,7 @@ struct NativePlanEditorPanel: View {
     private func numberBox(_ index: Int, key: String, label: String, value: Double, maximum: Double, decimal: Bool) -> some View {
         let focused = focusedField == .number(index, key)
         return VStack(spacing: 1) {
-            Text(label).font(.system(size: 10, weight: .semibold)).foregroundStyle(SpotterPalette.muted)
+            Text(label).spotterText(10, .semibold).foregroundStyle(SpotterPalette.muted)
             NativePlanNumberField(label: label, value: value, decimal: decimal, editing: focused) { entry in
                 let rounded = decimal ? (entry * 100).rounded() / 100 : entry.rounded()
                 setMove(index, key: key, value: .number(min(maximum, max(0, rounded))))
@@ -441,7 +441,7 @@ struct NativePlanEditorPanel: View {
             Button(action: openPicker) {
                 VStack(spacing: 4) {
                     Image(systemName: "plus").font(.system(size: 20, weight: .semibold))
-                    Text("添加动作").font(.system(size: 10, weight: .bold)).lineLimit(1)
+                    Text("添加动作").spotterText(10, .bold).lineLimit(1)
                 }
                 .frame(maxWidth: .infinity, minHeight: 50)
             }
@@ -460,7 +460,7 @@ struct NativePlanEditorPanel: View {
         Button(action: action) {
             VStack(spacing: 4) {
                 Image(systemName: symbol).font(.system(size: 19))
-                Text(title).font(.system(size: 10, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.75)
+                Text(title).spotterText(10, .semibold).lineLimit(1).minimumScaleFactor(0.75)
             }
             .frame(maxWidth: .infinity, minHeight: 50)
         }
@@ -685,7 +685,7 @@ private struct NativePlanNumberField: View {
 
     var body: some View {
         TextField(label, text: $text)
-            .font(.system(size: 19, weight: .bold)).monospacedDigit()
+            .spotterText(19, .bold).monospacedDigit()
             .multilineTextAlignment(.center)
             .keyboardType(decimal ? .decimalPad : .numberPad)
             .accessibilityLabel(label)
@@ -759,7 +759,7 @@ private struct NativePlanExercisePicker: View {
                     .accessibilityAddTraits(.updatesFrequently)
                     Spacer(minLength: 8)
                     Button("完成") { dismiss() }
-                        .font(.system(size: 15, weight: .bold))
+                        .spotterText(15, .bold)
                         .buttonStyle(SpotterNativeButtonStyle(primary: true))
                         .accessibilityIdentifier("plan-picker-done")
                 }
