@@ -480,7 +480,7 @@ struct NativeFriends: View {
                 if !buddies.isEmpty { contactGroup("训练搭子", friends: buddies) }
                 if !ordinary.isEmpty { contactGroup("普通好友", friends: ordinary) }
                 if data.friends.isEmpty { SecondaryNotice(message: "添加好友后，可从联系人查看对方分享的每日记录。") }
-            } else if !error { ProgressView("正在读取好友…") }
+            } else if !loadFailed { ProgressView("正在读取好友…") }
             else { Button("重新读取") { Task { await load() } }.buttonStyle(SecondaryButtonStyle()) }
         }.animation(motion, value: data?.friends.map(\.id))
     }
@@ -813,7 +813,7 @@ struct NativeFriends: View {
                 Text("要单独调整对某个人的分享，在「联系人」打开对方资料。")
                     .font(.footnote).foregroundStyle(SpotterPalette.muted)
                     .fixedSize(horizontal: false, vertical: true)
-            } else if !error { ProgressView("正在读取朋友圈权限…") }
+            } else if !loadFailed { ProgressView("正在读取朋友圈权限…") }
             else { Button("重新读取") { Task { await load() } }.buttonStyle(SecondaryButtonStyle()) }
         }.padding(12).frame(maxWidth: .infinity, alignment: .leading).secondaryCard()
     }
@@ -958,7 +958,8 @@ struct NativeFriends: View {
                 if social.incoming.isEmpty && social.outgoing.isEmpty { SecondaryNotice(message: "还没有好友或搭子申请。") }
                 if !social.incoming.isEmpty { requestGroup("收到的申请", values: social.incoming, incoming: true) }
                 if !social.outgoing.isEmpty { requestGroup("发出的申请", values: social.outgoing, incoming: false) }
-            } else if !error { ProgressView("正在读取好友申请…") }
+            } else if !loadFailed { ProgressView("正在读取好友申请…") }
+            else { Button("重新读取") { Task { await load() } }.buttonStyle(SecondaryButtonStyle()) }
         }
     }
 
@@ -1081,7 +1082,7 @@ struct NativeFriends: View {
     }
 
     private func load(quiet: Bool = false) async {
-        if loadFailed, !quiet { notice = nil; error = false }
+        if loadFailed, !quiet { loadFailed = false; notice = nil; error = false }
         async let contacts = api.spotterRead(listPath, as: SecondaryFriendList.self)
         async let preferences = api.spotterRead(socialPath, as: SecondarySocial.self)
         do {
@@ -1091,8 +1092,8 @@ struct NativeFriends: View {
             if loadFailed { loadFailed = false; notice = nil; error = false }
             if data?.friends.contains(where: \.buddy) == true { await loadEngagement() }
         }
-        catch is CancellationError { }
-        catch let reason as URLError where reason.code == .cancelled { }
+        catch is CancellationError { if data == nil || social == nil { loadFailed = true } }
+        catch let reason as URLError where reason.code == .cancelled { if data == nil || social == nil { loadFailed = true } }
         catch {
             guard !quiet else { return }
             loadFailed = true

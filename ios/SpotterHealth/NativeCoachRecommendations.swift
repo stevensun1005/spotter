@@ -73,7 +73,9 @@ struct NativeCoachRecommendationQuery: Sendable {
     static func parse(_ input: String, refining previous: Self? = nil, shown: [NativeCoachRecommendation] = []) -> Self? {
         let value = input.precomposedStringWithCompatibilityMapping.lowercased()
         let contains: ([String]) -> Bool = { terms in terms.contains { value.contains($0) } }
-        guard !contains(["疼痛", "受伤", "术后", "康复", "hurt", "injury", "post surgery",
+        // 伤痛和饮食问题交给教练回答，本机的模板和动作卡片答不了。
+        guard !contains(["疼", "痛", "受伤", "拉伤", "扭伤", "不舒服", "术后", "康复", "hurt", "pain", "injury", "post surgery",
+                         "食", "餐", "早饭", "午饭", "晚饭", "营养", "蛋白", "补剂", "热量", "吃", "喝", "diet", "meal", "food", "snack", "nutrition", "recipe",
                          "不要推荐", "不用推荐", "别推荐", "不推荐", "do not recommend"]) else { return nil }
 
         let goal: NativeOfficialTrainingTemplate.Goal? = contains(["增肌", "塑形", "hypertrophy", "build muscle"]) ? .hypertrophy

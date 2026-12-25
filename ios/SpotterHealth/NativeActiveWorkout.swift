@@ -51,13 +51,31 @@ struct NativeActiveWorkoutView: View {
         case unfinished(Int)
         /// 刚开始就结束的有氧。打卡保存后不能删除，先问一次。
         case brief
+        /// 组都记过，但很久没有操作，多半是忘了结束。带着最后一次操作的时间和剩余组数。
+        case idle(Int64, remaining: Int)
+        /// 有氧或跟练的计时走了很久，数字是分钟。
+        case long(Int)
 
         var title: String {
             switch self {
             case .empty: return "这次还没有可打卡的内容"
             case .unfinished: return "结束这次训练？"
             case .brief: return "这次有氧不到 1 分钟"
+            case .idle(let last, _): return "这次训练停在\(Self.moment(last))"
+            case .long(let minutes): return "计时已经走了 \(minutes / 60) 小时 \(minutes % 60) 分钟"
             }
+        }
+
+        static func clock(_ milliseconds: Int64) -> String {
+            Date(timeIntervalSince1970: Double(milliseconds) / 1_000).formatted(date: .omitted, time: .shortened)
+        }
+
+        static func moment(_ milliseconds: Int64) -> String {
+            let date = Date(timeIntervalSince1970: Double(milliseconds) / 1_000)
+            let calendar = Calendar.current
+            let day = calendar.isDateInToday(date) ? "今天" : calendar.isDateInYesterday(date) ? "昨天"
+                : "\(calendar.component(.month, from: date)) 月 \(calendar.component(.day, from: date)) 日"
+            return day + " " + clock(milliseconds)
         }
     }
 
@@ -92,6 +110,8 @@ struct NativeActiveWorkoutView: View {
     @State private var dismissAfterPanel = false
     /// 打开「完成训练」前计时在走。没保存就返回训练时接着计时，否则组间休息会停在原处。
     @State private var resumeAfterPanel = false
+    /// 选了按最后一次操作的时间结束时，保存用这个时间。
+    @State private var finishAt: Int64?
     @State private var changedIdleTimer = false
     @State private var lastRestRemaining: Int?
     @State private var undoneSet: NativeWorkoutSession.SetPosition?
@@ -158,6 +178,13 @@ struct NativeActiveWorkoutView: View {
                     dismiss()
                 }
                 Button("继续训练", role: .cancel) {}
+            case .idle(let last, _):
+                Button("按 \(WorkoutPrompt.clock(last)) 结束并保存") { saveCheckin(prompt.draft, at: last) }
+                Button("按现在的时间结束") { saveCheckin(prompt.draft) }
+                Button("继续训练", role: .cancel) {}
+            case .long:
+                Button("按计时保存") { saveCheckin(prompt.draft) }
+                Button("返回修改时长", role: .cancel) {}
             }
         } message: { prompt in
             switch prompt.kind {
@@ -167,6 +194,12 @@ struct NativeActiveWorkoutView: View {
                 Text("还有 \(remaining) 组没做完。结束后会保存打卡，这次训练不能再接着练。")
             case .brief:
                 Text("保存后会成为一条打卡记录，之后不能删除。点错了可以直接删除本次训练。")
+            case .idle(_, let remaining):
+                Text("之后一直没有新的记录，计时也停在那时。" + (remaining > 0 ? "还有 \(remaining) 组没做完。" : "") + "结束后会保存打卡，这次训练不能再接着练。")
+            case .long:
+                Text(store.active?.session?.cardioActivity == nil
+                     ? "如果是忘了结束，请先返回，在「训练设置」里填写「实际时长」。"
+                     : "如果是忘了结束，请先返回填写「实际时长」。")
             }
         }
         .alert("删除动作？", isPresented: Binding(
@@ -204,7 +237,7 @@ struct NativeActiveWorkoutView: View {
                 case .exerciseSettings:
                     if let request = exerciseSettingsRequest { exerciseSettingsPanel(request) }
                 case .finish:
-                    NativeWorkoutFinishPanel(store: store) { record in
+                    NativeWorkoutFinishPanel(store: store, finishAt: finishAt) { record in
                         completed(record)
                         dismissAfterPanel = true
                         panel = nil
@@ -1116,8 +1149,14 @@ struct NativeActiveWorkoutView: View {
     }
     private func finish(_ entry: NativeWorkoutEntry) {
         guard store.active?.key == entry.key, let session = store.active?.session else { return }
-        // 还有没做完的组时先确认。这时不暂停计时，点错了可以原样接着练。全部做完时照旧一下结束。
         let remaining = session.totalSets - session.completedSets
+        // 昨晚做完、今早才点结束：先问按哪个时间保存，免得记成今天，还多出一整夜的时长。
+        if let last = store.idleSince {
+            store.settleIdleClock()
+            prompt(.idle(last, remaining: max(0, remaining)), for: entry)
+            return
+        }
+        // 还有没做完的组时先确认。这时不暂停计时，点错了可以原样接着练。全部做完时照旧一下结束。
         if remaining > 0, session.hasCheckinContent() {
             prompt(.unfinished(remaining), for: entry)
             return
@@ -1127,10 +1166,18 @@ struct NativeActiveWorkoutView: View {
             prompt(.brief, for: entry)
             return
         }
+        // 有氧和跟练没有逐组记录，只能看计时。走了四小时以上、又没手填时长，先确认一次。
+        let elapsed = session.elapsedMilliseconds()
+        let typed = session.cardioActivity == nil ? session.raw["minutes"].number : session.raw["cardio"]["durationSeconds"].number
+        if session.completedSets == 0, session.hasCheckinContent(), typed <= 0, elapsed >= 4 * 3_600_000 {
+            prompt(.long(elapsed / 60_000), for: entry)
+            return
+        }
         saveCheckin(entry)
     }
 
-    private func saveCheckin(_ entry: NativeWorkoutEntry) {
+    private func saveCheckin(_ entry: NativeWorkoutEntry, at end: Int64? = nil) {
+        finishAt = end
         let wasRunning = store.active?.session?.isRunning == true
         store.pauseClock()
         guard store.active?.key == entry.key, let session = store.active?.session, !session.isRunning else { return }
@@ -1143,7 +1190,7 @@ struct NativeActiveWorkoutView: View {
             panel = .finish
         } else {
             Task {
-                if let record = await store.finish() { completed(record); dismiss() }
+                if let record = await store.finish(at: end) { completed(record); dismiss() }
             }
         }
     }
@@ -1489,6 +1536,7 @@ private struct NativeWorkoutAddPanel: View {
 
 private struct NativeWorkoutFinishPanel: View {
     @ObservedObject var store: NativeWorkoutStore
+    var finishAt: Int64? = nil
     var saved: (NativeWorkoutEntry) -> Void
     @Environment(\.dismiss) private var dismiss
     var body: some View {
@@ -1513,7 +1561,7 @@ private struct NativeWorkoutFinishPanel: View {
             HStack {
                 Button("返回训练") { dismiss() }.buttonStyle(SpotterNativeButtonStyle(primary: false)).disabled(store.isBusy)
                 Spacer()
-                Button { Task { if let record = await store.finish() { saved(record) } } } label: { Label(store.isBusy ? "正在保存" : "保存打卡", systemImage: "checkmark") }
+                Button { Task { if let record = await store.finish(at: finishAt) { saved(record) } } } label: { Label(store.isBusy ? "正在保存" : "保存打卡", systemImage: "checkmark") }
                     .buttonStyle(SpotterNativeButtonStyle(primary: true)).disabled(store.isBusy)
             }
         }.padding(18).background(SpotterPalette.background).navigationTitle("完成训练").navigationBarTitleDisplayMode(.inline)

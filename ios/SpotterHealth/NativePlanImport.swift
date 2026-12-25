@@ -15,6 +15,8 @@ struct NativePlanImportView: View {
     @State private var busy = false
     @State private var error: String?
     @State private var receipt: String?
+    @State private var unread: [String] = []
+    @State private var confirmingLeave = false
     @FocusState private var editingText: Bool
 
     var body: some View {
@@ -32,9 +34,14 @@ struct NativePlanImportView: View {
         .foregroundStyle(SpotterPalette.ink)
         .scrollDismissesKeyboard(.interactively)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() }.disabled(busy) } }
+        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { if previews.isEmpty { dismiss() } else { confirmingLeave = true } }.disabled(busy) } }
         .toolbar(.visible, for: .navigationBar)
-        .interactiveDismissDisabled(busy)
+        .navigationBarBackButtonHidden(!previews.isEmpty)
+        .interactiveDismissDisabled(busy || !previews.isEmpty)
+        .confirmationDialog("还没有保存到计划", isPresented: $confirmingLeave, titleVisibility: .visible) {
+            Button("放弃导入", role: .destructive) { dismiss() }
+            Button("继续核对", role: .cancel) {}
+        } message: { Text("核对过的 \(previews.count) 堂训练还没有保存，离开后会丢失。") }
         .fullScreenCover(item: $editing) { draft in
             NavigationStack {
                 NativePlanEditorPanel(imported: draft) { edited in
@@ -89,6 +96,11 @@ struct NativePlanImportView: View {
     private var previewCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("核对 \(previews.count) 堂训练").font(.headline)
+            if !unread.isEmpty {
+                Label("这 \(unread.count) 行没有识别成动作。如果是动作，请点开训练手动补上：" + unread.prefix(5).joined(separator: "；") + (unread.count > 5 ? "…" : ""),
+                      systemImage: "exclamationmark.circle")
+                    .font(.footnote).foregroundStyle(SpotterPalette.muted)
+            }
             ForEach(previews) { draft in
                 let plan = NativePlan(raw: draft.plan)
                 Button { editing = draft } label: {
@@ -118,6 +130,7 @@ struct NativePlanImportView: View {
                 draft.plan = plan
                 return draft
             }
+            unread = NativePlanImport.unreadLines(source)
             error = nil
         } catch {
             previews = []

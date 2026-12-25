@@ -59,8 +59,15 @@ private final class NativeProteinStore: ObservableObject {
             let receipt = try JSONDecoder().decode(NativeJSON.self, from: data)
             revision = receipt["updated"].string
             warehouse = .object(updated); products = next
-            if makeDefault { try await saveDefault(product["id"].string) }
-            message = "配方已保存到蛋白粉仓库。"
+            let id = product["id"].string
+            var saved = "配方已保存到蛋白粉仓库。"
+            // 只在默认真的改变时写入，否则改一次粉量会把关掉的蛋白粉打卡重新打开。
+            if makeDefault, id != defaultID { try await saveDefault(id) }
+            else if !makeDefault, id == defaultID {
+                try await clearDefault()
+                saved = products.count == 1 ? "配方已保存，已取消训练默认。仓库只有这一款时，训练打卡仍会选它。" : "配方已保存，已取消训练默认。"
+            }
+            message = saved
             return nil
         } catch {
             message = error.localizedDescription
@@ -83,6 +90,15 @@ private final class NativeProteinStore: ObservableObject {
         let body: NativeJSON = .object(["action": .string("save"), "expectedOwner": .string(owner), "data": .object(raw)])
         _ = try await api.request("/api/library", method: "POST", json: JSONEncoder().encode(body))
         preference = .object(raw); defaultID = id
+    }
+
+    private func clearDefault() async throws {
+        var raw = preference.object
+        raw.removeValue(forKey: "updated"); raw.removeValue(forKey: "defaultProductId")
+        raw["kind"] = .string("protein-preference")
+        let body: NativeJSON = .object(["action": .string("save"), "expectedOwner": .string(owner), "data": .object(raw)])
+        _ = try await api.request("/api/library", method: "POST", json: JSONEncoder().encode(body))
+        preference = .object(raw); defaultID = nil
     }
 }
 
@@ -197,14 +213,22 @@ struct NativeProteinEditor: View {
     @State private var showCamera = false
     @State private var busy = false
     @State private var message: String?
+    private let initial: NativeProteinRecipeEditor
     let confirmTitle: String
     let save: (NativeJSON, Bool) async -> String?
 
     init(initial: NativeProteinRecipeEditor, confirmTitle: String = "核对无误，保存到仓库",
          save: @escaping (NativeJSON, Bool) async -> String?) {
         _value = State(initialValue: initial)
+        self.initial = initial
         self.confirmTitle = confirmTitle
         self.save = save
+    }
+
+    /// 有改动，或带着教练识别好的草稿时，不允许下滑关闭。左上角的关闭按钮照旧可用。
+    private var hasInput: Bool {
+        value != initial || (initial.original == .object([:])
+            && !(initial.name.isEmpty && initial.scoop.isEmpty && initial.powder.isEmpty))
     }
 
     var body: some View {
@@ -269,6 +293,7 @@ struct NativeProteinEditor: View {
         .animation(motion, value: message != nil)
         .animation(motion, value: busy)
         .navigationTitle("蛋白粉配方").navigationBarTitleDisplayMode(.inline)
+        .interactiveDismissDisabled(busy || hasInput)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
                 Button { dismiss() } label: { Image(systemName: "xmark").frame(width: 38, height: 44) }
@@ -328,10 +353,17 @@ struct NativeProteinEditor: View {
                 value.scoop = grams; value.servingGrams = grams
             }
             let facts = ["protein": reading.protein, "carbs": reading.carbs, "fat": reading.fat, "calories": reading.calories]
-            for (key, number) in facts { if let number { value.powder[key] = nutritionInput(number) } }
-            value.perServing = !reading.per100g
-            value.estimated = true
-            message = text.isEmpty ? "没有识别到标签文字，请重新拍摄或手动填写。" : "已填入识别草稿。请逐项核对，尤其是每份克数和营养口径；未识别的字段需要手动补齐。"
+            if !reading.isEmpty {
+                let perServing = !reading.per100g
+                // 口径变了，没读到的字段不能沿用旧口径的数值。
+                if perServing != value.perServing { value.powder = [:] }
+                for (key, number) in facts { if let number { value.powder[key] = nutritionInput(number) } }
+                value.perServing = perServing
+                value.estimated = true
+            }
+            message = text.isEmpty ? "没有识别到标签文字，请重新拍摄或手动填写。"
+                : reading.isEmpty ? "没有读到营养数值，原来的数值没有改动。请重新拍摄或手动填写。"
+                : "已填入识别草稿。请逐项核对，尤其是每份克数和营养口径；未识别的字段需要手动补齐。"
         } catch { message = "暂时无法识别这张照片，请重新拍摄或手动填写。" }
     }
 }

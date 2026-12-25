@@ -89,6 +89,32 @@ struct NativeWorkoutSmoke {
         let restored = try JSONDecoder().decode(NativeWorkoutEntry.self, from: encoded)
         expect(restored == entry && restored.id == id, "Recovery reuses the same check-in ID")
         expect(restored.workoutWindow?.from == started && restored.workoutWindow?.to == started + 180_000, "History keeps the exact time window")
+        // 练完忘了结束：三小时内不打扰，之后能查到最后一次操作的时间，停表后仍能按那时结束。
+        let lastSet = Date(timeIntervalSince1970: Double(started) / 1_000).addingTimeInterval(3_600)
+        let lastSetAt = started + 3_600_000
+        let morning = lastSetAt + 10 * 3_600_000
+        var forgotten = NativeWorkoutEntry(id: id, owner: "synthetic-owner", kind: "draft", updated: lastSet.formatted(.iso8601), data: session.raw)
+        forgotten.data["clock"] = .object(["elapsed": .number(0), "runningSince": .number(Double(started))])
+        forgotten.data["rest"] = .null
+        expect(forgotten.idleSince(now: lastSetAt + 60_000) == nil, "A short pause is still training")
+        let idle = forgotten.idleSince(now: morning) ?? 0
+        expect(abs(idle - lastSetAt) < 1_000, "The last action is kept as the possible end time")
+        expect(forgotten.settleIdleClock(now: morning) && !forgotten.settleIdleClock(now: morning), "An idle clock stops once")
+        expect(forgotten.session?.isRunning == false && abs((forgotten.session?.elapsedMilliseconds(at: morning) ?? 0) - 3_600_000) < 1_000 &&
+               forgotten.idleSince(now: morning) == idle, "Idle hours are not training time")
+        let recovered = try NativeWorkoutSession(raw: forgotten.data).finalizing(at: idle)
+        expect(recovered.raw["minutes"].number == 60 && recovered.raw["ended"].number == Double(idle) &&
+               recovered.raw["date"].string == NativeWorkoutSession.day(lastSet), "A forgotten workout is saved on the day it was done")
+        var cardioDraft = forgotten
+        cardioDraft.data = NativeWorkoutSession.free(cardio: .running, now: started).raw
+        expect(cardioDraft.idleSince(now: morning) == nil, "Long cardio is never treated as forgotten")
+        // 中途停了很久：心率只读结束前的一段。普通停顿不裁剪。
+        var split = entry
+        split.data["ended"] = .number(Double(started + 12 * 3_600_000))
+        split.data["clock"] = .object(["elapsed": .number(4_200_000), "runningSince": .null])
+        expect(split.heartWindow?.to == started + 12 * 3_600_000 &&
+               split.heartWindow?.from == started + 12 * 3_600_000 - 4_200_000 - 1_800_000, "A long break is left out of the heart window")
+        expect(entry.heartWindow?.from == started && entry.heartWindow?.to == started + 180_000, "Short pauses keep the whole window")
         var second = entry
         second.id = UUID().uuidString.lowercased()
         second.data["started"] = .number(Double(started + 210_000))
@@ -185,7 +211,7 @@ struct NativeWorkoutSmoke {
         let incompleteHistory = NativeExerciseHistory(logs: [mostRecentBench, olderBench], owner: entry.owner)
         expect(incompleteHistory.increase(for: bench) == nil, "A session under the target blocks the increase")
         var fixed = bench
-        fixed["loadPercent"] = .number(75)
+        fixed["loadPercent"] = .object(["percent": .number(75), "reference": .number(100), "unit": .string("kg")])
         expect(exerciseHistory.increase(for: fixed) == nil, "Progression respects a prescribed percent")
 
         let splitHistory = NativeExerciseHistory(logs: [entry], owner: entry.owner)
@@ -424,6 +450,12 @@ struct NativeWorkoutSmoke {
                written.exercises[3]["seconds"].number == 45 && written.exercises[4]["seconds"].number == 120 && written.exercises[4]["restSeconds"].number == 60 &&
                written.raw["minutes"].number == 0,
                "Minutes and seconds per set become timed sets, not reps or the length of the workout")
+        let comma = NativePlan(raw: try NativePlanImport.parse("12 月 25 日 推日\n卧推 4 组，每组 8 次 60kg\n深蹲 100kg 五组 5 次", today: "2026-11-24")[0])
+        expect(comma.exercises.count == 1 && comma.exercises[0]["name"].string == "卧推" &&
+               comma.exercises[0]["sets"].number == 4 && comma.exercises[0]["reps"].number == 8, "A comma before 每组 still reads as one exercise")
+        expect(NativePlanImport.unreadLines("12 月 25 日 推日\n卧推 4 组，每组 8 次 60kg\n深蹲 100kg 五组 5 次\n总时长 60 分钟") == ["深蹲 100kg 五组 5 次"],
+               "Lines that look like exercises but were not read are listed")
+        expect(NativePlanImport.unreadLines("[{\"title\":\"5x5 组\"}]").isEmpty, "A JSON plan has no unread lines")
         let videos = try NativePlanImport.parse("https://b23.tv/test\nhttps://b23.tv/test", today: "2026-11-24")
         expect(videos.count == 1 && videos[0]["exercises"].array.isEmpty, "A unique video creates an exercise-free plan")
         let json = String(decoding: try JSONEncoder().encode(training.raw), as: UTF8.self)

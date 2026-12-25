@@ -209,7 +209,16 @@ private struct NativeProgramService {
         }.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
     }
 
+    /// 新周期的编号由 App 生成。云端已有同一编号，说明上次其实存上了，只是没收到结果，这次按修改保存。
     func save(_ draft: NativeTrainingProgram, revision: String?) async throws -> NativeProgramRecord {
+        do { return try await write(draft, revision: revision) }
+        catch let error as NativeAPIError where error.statusCode == 409 && revision == nil {
+            guard let mine = try await load().programs.first(where: { $0.id == draft.id }) else { throw error }
+            return try await write(draft, revision: mine.revision)
+        }
+    }
+
+    private func write(_ draft: NativeTrainingProgram, revision: String?) async throws -> NativeProgramRecord {
         try draft.validate()
         let response: Saved = try await send("save", object: ["program": try payload(draft), "revision": revision.map(NativeJSON.string) ?? .null])
         guard response.program.id == draft.id else { throw NativeAPIError.invalidResponse }
@@ -330,7 +339,13 @@ private struct NativeTrainingProgramEditor: View {
         .alert("\(confirm?.title ?? "确认操作")", isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } }), presenting: confirm) { action in
             Button(action.action, role: .destructive) { perform(action) }
             Button("取消", role: .cancel) { confirm = nil }
-        } message: { action in Text(action.message) }
+        } message: { action in
+            if case .leave = action, record == nil {
+                Text("这个周期还没有保存过，返回后这次的修改会丢失。")
+            } else {
+                Text(action.message)
+            }
+        }
         .fileExporter(isPresented: $exporting, document: document, contentType: .json, defaultFilename: "spotter-program-\(draft.id)") { result in
             switch result {
             case .success: message = "周期及编排偏好已导出。"; issue = nil

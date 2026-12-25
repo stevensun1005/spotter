@@ -137,7 +137,8 @@ private final class SpotterWatchWorkout: NSObject, ObservableObject {
     var launchOptions: [NativeWatchLaunchOption] {
         let today = NativeWorkoutSession.day()
         return availableOptions.filter {
-            $0.day == today && (companionReachable || (!$0.isResume && $0.plan != nil))
+            // 没结束的训练可能是昨天开始的，不按日期过滤。
+            ($0.isResume || $0.day == today) && (companionReachable || (!$0.isResume && $0.plan != nil))
         }
     }
 
@@ -199,7 +200,10 @@ private final class SpotterWatchWorkout: NSObject, ObservableObject {
                 guard let self else { return }
                 // iPhone 在附近但 App 没有载入账号（例如锁屏放在口袋里）：计划已在表上，直接在表上开始。
                 guard !phoneReady, !option.isResume, option.plan != nil, self.pendingActionID == marker else {
-                    self.nearbyLaunchFailed(marker, notice: "请打开 iPhone 上的训练搭子后重试。")
+                    let unfinished = self.local.catalog?.options.contains { $0.isResume && $0.id != option.id } == true
+                    self.nearbyLaunchFailed(marker, notice: phoneReady && unfinished
+                        ? "iPhone 上还有一场没结束的训练，请先在 iPhone 继续或结束它。"
+                        : "请打开 iPhone 上的训练搭子后重试。")
                     return
                 }
                 self.phase = .idle
@@ -448,13 +452,14 @@ private final class SpotterWatchWorkout: NSObject, ObservableObject {
         let archiveEnd = local.checkins.first(where: { $0.id == id }).map {
             Date(timeIntervalSince1970: $0.finished["ended"].number / 1_000)
         } ?? end
+        let trimmed = Self.collectedTooLong(after: archiveEnd)
         let end = min(archiveEnd, end)
         Task {
             do {
                 try await builder.endCollection(at: end)
                 guard session === current else { return }
                 let summary = healthSummary(from: builder, start: start, end: end)
-                if let index = local.checkins.firstIndex(where: { $0.id == id }), summary.isValid {
+                if !trimmed, let index = local.checkins.firstIndex(where: { $0.id == id }), summary.isValid {
                     var updated = local
                     updated.checkins[index].summary = summary
                     _ = saveLocal(updated)
@@ -473,6 +478,9 @@ private final class SpotterWatchWorkout: NSObject, ObservableObject {
         if localDraft == nil, workoutState == nil { actionNotice = "已在手表保存，连接 iPhone 后自动同步。" }
         flushWatchCheckins(using: .default)
     }
+
+    /// 忘了结束、按更早的时间保存时，表上累计的热量和心率包含之后的几个小时，不能算进这次训练。
+    private static func collectedTooLong(after end: Date) -> Bool { Date.now.timeIntervalSince(end) > 1_800 }
 
     private func healthSummary(from builder: HKLiveWorkoutBuilder, start: Date, end: Date) -> NativeWorkoutHealthSummary {
         let kcal = HKUnit.kilocalorie()
@@ -639,7 +647,7 @@ private final class SpotterWatchWorkout: NSObject, ObservableObject {
                 try await builder.endCollection(at: end)
                 guard session === current else { return }
                 let summary = healthSummary(from: builder, start: start, end: end)
-                if let data = NativeWatchWorkoutSummaryPacket(token: pending.token, data: summary).encoded() {
+                if !Self.collectedTooLong(after: end), let data = NativeWatchWorkoutSummaryPacket(token: pending.token, data: summary).encoded() {
                     // Background delivery carries the same one-time token and survives the mirrored session ending.
                     if WCSession.isSupported() {
                         queuedSummaries.append(data)

@@ -16,6 +16,8 @@ struct NativeSettings: View {
     @State private var handle: NativeHandleProfile?
     @State private var username = ""
     @State private var usernameTag = ""
+    @ScaledMetric(relativeTo: .subheadline) private var tagWidth: CGFloat = 66
+    @Environment(\.dynamicTypeSize) private var textSize
     @State private var handleBusy = false
     @State private var handleNotice: String?
     @State private var handleError = false
@@ -462,19 +464,23 @@ struct NativeSettings: View {
                     } label: { Label("复制用户名", systemImage: "doc.on.doc") }
                     .labelStyle(.iconOnly).buttonStyle(SecondaryButtonStyle())
                 }
-                HStack(spacing: 6) {
+                let row = textSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 6))
+                row {
                     TextField("输入新的用户名", text: $username)
                         .textFieldStyle(.roundedBorder).textInputAutocapitalization(.never).autocorrectionDisabled()
                         .submitLabel(.done).onSubmit { Task { await saveHandle() } }
                         .accessibilityLabel("新的用户名")
-                    Text("#").font(.subheadline.monospaced()).foregroundStyle(SpotterPalette.muted).accessibilityHidden(true)
-                    TextField("0000", text: $usernameTag).textFieldStyle(.roundedBorder)
-                        .font(.subheadline.monospaced()).keyboardType(.numberPad).frame(width: 66)
-                        .accessibilityLabel("四位数字标签")
-                        .onChange(of: usernameTag) { value in
-                            let digits = String(value.precomposedStringWithCompatibilityMapping.filter { ("0"..."9").contains($0) }.prefix(4))
-                            if digits != value { usernameTag = digits }
-                        }
+                    HStack(spacing: 6) {
+                        Text("#").font(.subheadline.monospaced()).foregroundStyle(SpotterPalette.muted).accessibilityHidden(true)
+                        TextField("0000", text: $usernameTag).textFieldStyle(.roundedBorder)
+                            .font(.subheadline.monospaced()).keyboardType(.numberPad).frame(width: tagWidth)
+                            .accessibilityLabel("四位数字标签")
+                            .onChange(of: usernameTag) { value in
+                                let digits = String(value.precomposedStringWithCompatibilityMapping.filter { ("0"..."9").contains($0) }.prefix(4))
+                                if digits != value { usernameTag = digits }
+                            }
+                    }
                     Button("保存") { Task { await saveHandle() } }
                         .buttonStyle(SecondaryButtonStyle(primary: true)).disabled(!canSaveHandle)
                 }
@@ -892,6 +898,7 @@ private struct NativeTrainingReminderSettings: View {
     @AppStorage private var minute: Int
     @State private var showPreview = false
     @State private var permissionMessage: String?
+    @State private var permissionConfirmed = false
     @Environment(\.openURL) private var openURL
 
     init(owner: String) {
@@ -914,15 +921,20 @@ private struct NativeTrainingReminderSettings: View {
                 get: { enabled },
                 set: { value in
                     if value { Task { await requestNotifications() } }
-                    else { enabled = false; permissionMessage = nil }
+                    else { enabled = false; permissionMessage = nil; permissionConfirmed = false }
                 }
             ))
             Divider()
             DatePicker("提醒时间", selection: time, displayedComponents: .hourAndMinute).padding(13).disabled(!enabled)
             if enabled {
                 Divider()
-                Button("检查系统通知权限") { Task { await requestNotifications() } }
+                Button("检查系统通知权限") { Task { await requestNotifications(); permissionConfirmed = enabled } }
                     .buttonStyle(.spotterPress).padding(13)
+                if permissionConfirmed {
+                    Text("系统通知已允许。有训练安排的日子会在上面的时间提醒。")
+                        .font(.footnote).foregroundStyle(SpotterPalette.muted)
+                        .padding(.horizontal, 13).padding(.bottom, 13)
+                }
             }
             if let permissionMessage {
                 Text(permissionMessage).font(.footnote).foregroundStyle(SpotterPalette.muted).padding(.horizontal, 13)

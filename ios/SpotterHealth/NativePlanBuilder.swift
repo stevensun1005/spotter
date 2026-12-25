@@ -19,6 +19,8 @@ struct NativePlanEditorPanel: View {
     @State private var choosingRest = false
     @State private var confirmingLeave = false
     @State private var moveName = ""
+    @State private var manualMoveRequest = 0
+    private static let manualMoveID = "manual-move"
     @FocusState private var focusedField: Field?
     private let original: NativeJSON
     private let saved: (String) -> Void
@@ -76,6 +78,14 @@ struct NativePlanEditorPanel: View {
                 .onChange(of: moves.count) { [previous = moves.count] count in
                     guard count > previous, count > 0 else { return }
                     withAnimation(motion) { scroll.scrollTo(count - 1, anchor: .bottom) }
+                }
+                .onChange(of: manualMoveRequest) { _ in
+                    // 输入框在列表末尾，没滚动到时还不存在，先滚过去再聚焦。
+                    withAnimation(motion) { scroll.scrollTo(Self.manualMoveID, anchor: .center) }
+                    Task {
+                        try? await Task.sleep(for: .milliseconds(350))
+                        focusedField = .manualMove
+                    }
                 }
             }
             .background(SpotterPalette.background)
@@ -227,7 +237,7 @@ struct NativePlanEditorPanel: View {
                 .disabled(moves.count >= 30)
                 .spotterPlainListRow(top: 6, bottom: 6)
         }
-        manualMoveRow.spotterPlainListRow(top: 6, bottom: 6)
+        manualMoveRow.spotterPlainListRow(top: 6, bottom: 6).id(Self.manualMoveID)
         if !linked, !draft.plan["video"].string.isEmpty {
             Button { showsDetails = true } label: {
                 HStack(spacing: 10) {
@@ -525,6 +535,8 @@ struct NativePlanEditorPanel: View {
                 fields.removeValue(forKey: "catalogueId")
                 fields.removeValue(forKey: "sourceName")
             }
+            // 手动改了重量或单位，就不再按 1RM 百分比换算，否则保存时会被服务器改回去。
+            if key == "weight" || key == "unit", list[index][key] != value { fields.removeValue(forKey: "loadPercent") }
             if value == .null { fields.removeValue(forKey: key) } else { fields[key] = value }
             if key == "reps", value.number <= 0 || (fields["repsMax"].map { $0.number < value.number } ?? false) {
                 fields.removeValue(forKey: "repsMax")
@@ -603,7 +615,7 @@ struct NativePlanEditorPanel: View {
 
     private func openPicker() {
         focusedField = nil
-        if store != nil { showsPicker = true } else { focusedField = .manualMove }
+        if store != nil { showsPicker = true } else { manualMoveRequest += 1 }
     }
 
     private func leave() {
@@ -643,13 +655,28 @@ struct NativePlanEditorPanel: View {
             do { try await store.saveTemplate(id: draft.id, data: draft.plan, revision: draft.revision) }
             catch {
                 self.error = error.localizedDescription
-                if (error as? NativeAPIError)?.statusCode == 409 { await store.load() }
+                if (error as? NativeAPIError)?.statusCode == 409 || draft.revision == nil {
+                    Task {
+                        await store.load()
+                        if draft.revision == nil,
+                           let row = store.libraryRows.first(where: { $0["kind"].string == "template" && $0["id"].string == draft.id }),
+                           !row["updated"].string.isEmpty {
+                            draft.revision = row["updated"].string
+                        }
+                    }
+                }
                 return
             }
         } else if let message = await store.savePlan(id: draft.id, data: draft.plan, revision: draft.revision) {
             error = message
             // 计划可能在别处变更过：另外读一次最新内容，不让编辑页跟着等。
-            Task { await store.load() }
+            // 新计划的编号由这里生成。云端已有同一编号，说明上次其实存上了，下次保存按修改处理。
+            Task {
+                await store.load()
+                if draft.revision == nil, let stored = store.plans.first(where: { $0.owner == store.owner && $0.id == draft.id }) {
+                    draft.revision = stored.updated
+                }
+            }
             return
         }
         saved(draft.plan["date"].string)

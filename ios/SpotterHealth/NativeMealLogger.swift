@@ -2584,6 +2584,8 @@ private struct NativeBarcodeScannerView: View {
     @State private var allowed: Bool?
     @State private var typing = false
     @State private var typed = ""
+    @State private var badCode = false
+    private static let badCodeMessage = "条码应为 8–14 位数字，请核对后重新输入。"
 
     var body: some View {
         ZStack {
@@ -2608,7 +2610,11 @@ private struct NativeBarcodeScannerView: View {
                     Text("把包装上的条码放进框内").font(.subheadline.weight(.semibold)).foregroundStyle(.white)
                         .padding(.top, 14)
                     Spacer()
-                    Button { typing = true } label: {
+                    if badCode {
+                        Text(Self.badCodeMessage).font(.footnote.weight(.semibold)).foregroundStyle(.white)
+                            .multilineTextAlignment(.center).padding(.horizontal, 24).padding(.bottom, 8)
+                    }
+                    Button { badCode = false; typing = true } label: {
                         Label("手动输入条码", systemImage: "keyboard").font(.subheadline.weight(.semibold))
                             .foregroundStyle(.white).padding(.horizontal, 16).frame(minHeight: 44)
                             .background(.black.opacity(0.45), in: Capsule())
@@ -2620,7 +2626,8 @@ private struct NativeBarcodeScannerView: View {
             } else if allowed == nil {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity).background(SpotterPalette.background.ignoresSafeArea())
             } else {
-                NativeCameraUnavailable(message: "允许相机权限后即可扫描食品条码。也可以手动输入条码。", manualEntry: { typing = true }, close: cancel)
+                NativeCameraUnavailable(message: badCode ? Self.badCodeMessage : "允许相机权限后即可扫描食品条码。也可以手动输入条码。",
+                                        manualEntry: { badCode = false; typing = true }, close: cancel)
             }
         }
         .background(Color.black.ignoresSafeArea())
@@ -2630,7 +2637,7 @@ private struct NativeBarcodeScannerView: View {
             Button("取消", role: .cancel) {}
             Button("查询") {
                 let code = typed.filter(\.isNumber)
-                if (8...14).contains(code.count) { found(code) }
+                if (8...14).contains(code.count) { found(code) } else { badCode = true }
             }
         } message: { Text("条码印在包装背面，通常在数字下方。") }
     }

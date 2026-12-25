@@ -1062,6 +1062,7 @@ private struct NativeSpotterTabs: View {
             }
         }
         .onAppear {
+            workouts.settleIdleClock()
             refreshLiveActivity()
             if !didFinishWelcome && guideStep == nil && !beginGuideAfterWelcome {
                 showWelcome = true
@@ -1096,6 +1097,7 @@ private struct NativeSpotterTabs: View {
         }
         .onChange(of: scenePhase) { phase in
             if phase == .active {
+                workouts.settleIdleClock()
                 refreshHomeDate()
                 Task {
                     async let overview: Void = refreshHome()
@@ -1714,6 +1716,7 @@ private struct NativeSpotterTabs: View {
     }
 
     private func stageInvite() {
+        if inboundInvite != nil, !showActiveWorkout, !inviteBusy { closeCoverForLink() }
         guard let code = inboundInvite, isAvailableForWidget, !showActiveWorkout, !inviteBusy else { return }
         inboundInvite = nil
         inboundInviteConfirmation = code

@@ -143,11 +143,10 @@ final class NativeAutomaticHeartSync {
         let completed = Set(preferences.processed)
         attempts = attempts.filter { now.timeIntervalSince($0.value) < 7 * 24 * 60 * 60 }
         let windows = entries.compactMap { entry -> WorkoutWindow? in
-            let from = Int(entry.data["started"].number)
-            let to = Int(entry.data["ended"].number)
-            let window = WorkoutWindow(id: entry.id, from: from, to: to)
+            guard entry.data["ended"].number > entry.data["started"].number, let interval = entry.heartWindow else { return nil }
+            let window = WorkoutWindow(id: entry.id, from: Int(interval.from), to: Int(interval.to))
             guard entry.owner == owner, entry.kind == "log", !completed.contains(entry.id),
-                  to > from, to >= limit, window.canRead else { return nil }
+                  window.to >= limit, window.canRead else { return nil }
             let last = attempts[preferences.base + entry.id] ?? .distantPast
             return force || now.timeIntervalSince(last) >= 15 * 60 ? window : nil
         }
@@ -232,7 +231,7 @@ struct NativeHeartView: View {
     @State private var confirmsReplacement = false
 
     private var window: WorkoutWindow? {
-        guard entry.owner == owner, entry.kind == "log", let interval = entry.workoutWindow else { return nil }
+        guard entry.owner == owner, entry.kind == "log", let interval = entry.heartWindow else { return nil }
         let value = WorkoutWindow(id: entry.id, from: Int(interval.from), to: Int(interval.to))
         return value.canRead ? value : nil
     }

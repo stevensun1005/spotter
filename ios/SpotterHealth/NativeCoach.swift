@@ -448,7 +448,7 @@ struct NativeCoachView: View {
     private var showsAgentInvitationCard: Bool {
         showAgentInvitation && mode == .coach && showsSuggestions && !session.busy
     }
-    private var showsContextChip: Bool { includePlans && !showsOptions && !session.weightPrompt && session.picture == nil }
+    private var showsContextChip: Bool { includePlans && !planMode && !showsOptions && !session.weightPrompt && session.picture == nil }
     private var hasReachedLimit: Bool { session.quota?.limitMessage != nil }
     private var canUseCamera: Bool { UIImagePickerController.isSourceTypeAvailable(.camera) }
     private let mealOptions = ["早餐", "午餐", "晚餐", "加餐"].map { ($0, $0) }
@@ -1262,10 +1262,12 @@ struct NativeCoachView: View {
         let menu = Menu {
             Button("拍照", systemImage: "camera") {
                 editingMessage = false
+                guard canAddMealPhoto() else { return }
                 openCamera()
             }.disabled(!canUseCamera)
             Button("相册", systemImage: "photo.on.rectangle") {
                 editingMessage = false
+                guard canAddMealPhoto() else { return }
                 showPhotoPicker = true
             }
         } label: {
@@ -1418,7 +1420,7 @@ struct NativeCoachView: View {
     }
 
     private func showPhotoHelp() {
-        guard !session.isTextMealDraft else { return }
+        guard canAddMealPhoto() else { return }
         session.lines += [Line(role: "local-user", content: "拍照记饮食"),
                   Line(role: "meal", content: "用输入栏旁的加号拍照或选照片。写下食物和份量后，可以识别并记餐。")]
         if canUseCamera { openCamera() } else { showPhotoPicker = true }
@@ -2034,6 +2036,10 @@ struct NativeCoachView: View {
 
     private func submit(_ kind: RequestKind) {
         guard !session.busy, !cleanText.isEmpty || kind == .photo || kind == .guided, canSendConversation() else { return }
+        if kind == .chat || kind == .plan, cleanText.utf16.count > 4000 {
+            error = "一条消息最多 4000 个字符，现在有 \(cleanText.utf16.count) 个。请分成几条发送。已有的计划可以在「训练 → 添加计划」粘贴导入。"
+            return
+        }
         editingMessage = false
         guard NativeCoachConsent.isAllowed(owner: owner) else {
             error = Self.sharingDisabledMessage
@@ -2052,7 +2058,7 @@ struct NativeCoachView: View {
             return
         }
         let selection = kind == .guided ? guidedDraft : nil
-        let user = Line(role: "user", content: selection == nil ? String(cleanText.prefix(4000)) : "请根据我选择的条件起草训练计划。")
+        let user = Line(role: "user", content: selection == nil ? cleanText : "请根据我选择的条件起草训练计划。")
         guard !user.content.isEmpty else { return }
         let messageIndex = session.lines.count
         let mealAnchorDate = session.textMealPendingDate ?? spotterDay()
@@ -2080,7 +2086,9 @@ struct NativeCoachView: View {
         session.lines.append(Line(role: "local-user", content: user.content))
         text = ""
         do {
-            let attachingPlans = selection == nil && includePlans
+            let revisesDraft = kind == .plan && !session.planDrafts.isEmpty
+            // 改草稿时用草稿自己的日期范围，不附日历，和网页一样。
+            let attachingPlans = selection == nil && includePlans && !revisesDraft
             var request: [String: Any] = [
                 "expectedOwner": owner, "intent": kind == .chat ? "chat" : "draft",
                 "model": "haiku", "date": selection?.date ?? (attachingPlans ? spotterDay(contextDate) : spotterDay()),
@@ -2098,10 +2106,10 @@ struct NativeCoachView: View {
             }
             if attachingPlans { request["contextRange"] = contextRange }
             if let selection { request["guided"] = selection.values; request["draftDays"] = selection.days }
-            if kind == .plan && !session.planDrafts.isEmpty {
+            if revisesDraft {
                 request["priorDraft"] = ["plans": session.planDrafts.map(\.data)]
                 let dates = session.planDrafts.map(\.date).compactMap { nativePlanDate($0) }.sorted()
-                if let first = dates.first, let last = dates.last, attachingPlans == false {
+                if let first = dates.first, let last = dates.last {
                     // 服务器只接受这段日期。从今天算起放得下就从今天开始，这样能把第一堂提前；结尾至少留满一周，也能往后挪。
                     let calendar = Calendar.current
                     let today = calendar.startOfDay(for: .now)
@@ -2196,8 +2204,17 @@ struct NativeCoachView: View {
                                   mealConversationReply: "这餐尚未确认保存，已关闭重试。"))
     }
 
+    /// 上一餐还没保存时，新照片会把它顶掉，先说明怎么处理。拍照记录页换照片本来就要替换草稿，照旧放行。
+    private func canAddMealPhoto() -> Bool {
+        guard !isNutritionPhoto, session.mealDraft != nil else { return true }
+        error = session.isTextMealDraft
+            ? "上一餐还没确认保存。先点「重试记录」或「关闭重试」，再添加照片。"
+            : "上一餐还没保存。先点「添加到\(meal)」或「不记这餐」，再添加照片。"
+        return false
+    }
+
     private func attachMealPhoto(_ jpeg: Data) {
-        guard !session.isTextMealDraft else { return }
+        guard canAddMealPhoto() else { photoChoice = nil; return }
         session.textMealPendingDate = nil
         session.textMealPendingReceiptID = nil
         if isNutritionPhoto {
@@ -2365,7 +2382,7 @@ struct NativeCoachView: View {
         let id = proteinPhotoID
         let notes = proteinPhotoNotes
         do {
-            let productID = try await commitProteinRecipe(product, makeDefault: makeDefault, operationID: id)
+            let productID = try await commitProteinRecipe(product, makeDefault: makeDefault, operationID: id, reviewed: true)
             await finishProteinRecipe(notes: notes, id: id, productID: productID)
             return nil
         } catch {
@@ -2374,7 +2391,22 @@ struct NativeCoachView: View {
         }
     }
 
-    private func commitProteinRecipe(_ product: NativeJSON, makeDefault: Bool, operationID: String) async throws -> String {
+    /// 仓库里已有完整的同款配方时，服务器保留原配方。读一次仓库，确认这次核对的数值有没有写进去。
+    private func keptOldRecipe(_ product: NativeJSON, id: String) async -> Bool {
+        guard let data = try? await api.request("/api/library", method: "GET", json: nil, for: owner),
+              let rows = try? JSONDecoder().decode(NativeJSON.self, from: data)["rows"].array,
+              let saved = rows.first(where: { $0["kind"].string == "protein-warehouse" })?["products"].array
+                  .first(where: { $0["id"].string == id }) else { return false }
+        let differs: (NativeJSON, NativeJSON) -> Bool = { abs($0.number - $1.number) > 0.01 }
+        return differs(saved["scoopGrams"], product["scoopGrams"]) || differs(saved["cupMl"], product["cupMl"])
+            || ["calories", "protein", "carbs", "fat"].contains {
+                differs(saved["powder"][$0], product["powder"][$0])
+                    || differs(saved["mixer"]["per100ml"][$0], product["mixer"]["per100ml"][$0])
+            }
+    }
+
+    private func commitProteinRecipe(_ product: NativeJSON, makeDefault: Bool, operationID: String,
+                                     reviewed: Bool = false) async throws -> String {
         let body = NativeJSON.object(["expectedOwner": .string(owner), "product": product, "addToWarehouse": .bool(true),
                                       "setTrainingDefault": .bool(makeDefault), "records": .array([])])
         let response = try await api.request("/api/coach-protein", method: "POST", json: JSONEncoder().encode(body), for: owner)
@@ -2383,9 +2415,11 @@ struct NativeCoachView: View {
         let warehouse = receipt["warehouse"].string
         guard UUID(uuidString: productID) != nil, ["added", "existing"].contains(warehouse) else { throw NativeAPIError.invalidResponse }
         let name = product["name"].string
-        var steps: [ProteinOperationReceipt.Step] = [
-            .init(area: .warehouse, result: .saved, detail: warehouse == "added" ? "已加入「\(name)」。" : "已确认仓库中的「\(name)」。")
-        ]
+        let kept = reviewed && warehouse == "existing" ? await keptOldRecipe(product, id: productID) : false
+        let detail: String
+        if kept { detail = "仓库已有「\(name)」，这次填写的数值没有写入，仍用原配方。要更新请点「查看仓库」，再点「编辑配方」。" }
+        else { detail = warehouse == "added" ? "已加入「\(name)」。" : "已确认仓库中的「\(name)」。" }
+        var steps: [ProteinOperationReceipt.Step] = [.init(area: .warehouse, result: kept ? .skipped : .saved, detail: detail)]
         if makeDefault {
             let done = receipt["defaultProductId"].string == productID
             steps.append(.init(area: .trainingDefault, result: done ? .saved : .failed,
@@ -2590,7 +2624,8 @@ struct NativeCoachView: View {
                     "items": batch.map { ["id": $0.id, "data": $0.data] }
                 ])
             }
-            session.planDrafts = []; session.lines.append(Line(role: "status", content: "训练计划已保存。")); error = nil
+            session.planDrafts = []; planMode = false
+            session.lines.append(Line(role: "status", content: "训练计划已保存。")); error = nil
         } catch { self.error = error.localizedDescription }
     }
 }

@@ -311,7 +311,8 @@ struct NativeWorkoutDetailView: View {
 @MainActor
 private struct NativeWorkoutLogEditor: View {
     @Environment(\.spotterInteractionMotion) private var motion
-    let entry: NativeWorkoutEntry
+    /// 打开时的版本。编辑期间云端有更新时仍按这个版本保存，免得悄悄盖掉别处的修改。
+    @State private var opened: NativeWorkoutEntry
     let store: NativeWorkoutStore
     @Environment(\.dismiss) private var dismiss
     @State private var session: NativeWorkoutSession
@@ -320,12 +321,12 @@ private struct NativeWorkoutLogEditor: View {
     @State private var confirmsDiscard = false
 
     init(entry: NativeWorkoutEntry, store: NativeWorkoutStore) {
-        self.entry = entry
+        _opened = State(initialValue: entry)
         self.store = store
         _session = State(initialValue: NativeWorkoutSession(raw: entry.data))
     }
 
-    private var changed: Bool { session.raw != entry.data }
+    private var changed: Bool { session.raw != opened.data }
     private var hasCardio: Bool { session.raw["cardio"] != .null }
     private var today: Date { Calendar.current.startOfDay(for: Date()) }
 
@@ -502,7 +503,7 @@ private struct NativeWorkoutLogEditor: View {
         busy = true; problem = nil
         defer { busy = false }
         session.raw["plan"]["title"] = .string(title)
-        do { _ = try await store.editRecord(entry, data: session.raw); dismiss() }
+        do { _ = try await store.editRecord(opened, data: session.raw); dismiss() }
         catch { problem = error.localizedDescription }
     }
 }

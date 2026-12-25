@@ -177,6 +177,8 @@ struct NativeWatchOfflineWorkout: Codable, Equatable, Sendable {
     private(set) var revision = 0
     private(set) var previous: NativeWorkoutSession.SetPosition?
     private(set) var countdown: NativeWorkoutSession.SetCountdown?
+    /// 最后一次操作的时间。旧版本保存的训练没有它。
+    private(set) var touched: Int64?
 
     var workout: NativeWorkoutSession { .init(raw: raw) }
 
@@ -204,6 +206,12 @@ struct NativeWatchOfflineWorkout: Codable, Equatable, Sendable {
         guard command.encoded() != nil, state.allows(command) else { return false }
         var workout = self.workout
         let position = command.position.map { NativeWorkoutSession.SetPosition(move: $0.move, row: $0.row) }
+        // 隔了三小时以上才接着练：中间这段不算进计时。
+        if workout.isRunning, countdown == nil, let touched, now - touched > NativeWorkoutSession.idleLimit {
+            workout.pause(at: touched)
+            workout.clearRest()
+            workout.resume(at: now)
+        }
         switch command.action {
         case .completeSet:
             guard let position, let completion = workout.completeWatchSet(command, at: position, after: previous,
@@ -234,10 +242,14 @@ struct NativeWatchOfflineWorkout: Codable, Equatable, Sendable {
         }
         raw = workout.raw
         revision += 1
+        touched = now
         return true
     }
 
     func finalizing(now: Int64 = NativeWorkoutSession.nowMilliseconds) throws -> NativeWatchOfflineCheckin {
-        .init(id: id, binding: binding, finished: try workout.finalizing(at: now).raw)
+        // 忘了在表上结束时，按最后一次操作的时间保存，日期和时长才对。
+        var end = now
+        if countdown == nil, let touched, now - touched > NativeWorkoutSession.idleLimit { end = touched }
+        return .init(id: id, binding: binding, finished: try workout.finalizing(at: end).raw)
     }
 }

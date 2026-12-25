@@ -174,6 +174,12 @@ struct NativeWatchHeartRateSmoke {
         precondition(final.id == recovery.id && final.binding == binding)
         precondition(final.finished["planId"].string == option.id && final.finished["clock"]["runningSince"] == .null)
         precondition(final.encoded().flatMap(NativeWatchOfflineCheckin.decode) == final)
+        // 第二天才在表上结束：按最后一次操作的时间保存。接着练时中间的几个小时不算。
+        let forgotten = try draft.finalizing(now: now + 10 * 3_600_000)
+        precondition(forgotten.finished["ended"].number == Double(now + 83_000) && forgotten.finished["minutes"].number == 1)
+        let another = NativeWatchWorkoutCommand(token: draft.id, revision: 5, action: .completeSet, position: secondA1, weight: 15, reps: 8)
+        precondition(draft.apply(another, now: now + 10 * 3_600_000))
+        precondition(draft.workout.elapsedMilliseconds(at: now + 10 * 3_600_000) == 32_000)
     }
 
 }

@@ -228,6 +228,8 @@ struct NativeBodyData: View {
     @State private var removal: NativeBodyLibrary.Record?
     @State private var selected = "weight"
     @State private var date = Date.now
+    @State private var observedToday = spotterDay()
+    @Environment(\.scenePhase) private var phase
     @State private var reading = ""
     @State private var editing: String?
     @State private var nextID = UUID().uuidString.lowercased()
@@ -300,6 +302,13 @@ struct NativeBodyData: View {
         }
         // 从趋势页返回也会触发。已读取过时不覆盖还没保存的身高、年龄和性别。
         .task { await load(updateProfile: !ready) }
+        .onChange(of: phase) { phase in
+            // 页面开着过了一夜：日期还停在昨天的「今天」时跟着更新，早上称的体重不会记到前一天。
+            let today = spotterDay()
+            guard phase == .active, today != observedToday else { return }
+            if editing == nil, spotterDay(date) == observedToday { date = .now }
+            observedToday = today
+        }
         .confirmationDialog("删除这条记录？", isPresented: Binding(get: { removal != nil }, set: { visible in
             if !visible { removal = nil }
         }), titleVisibility: .visible, presenting: removal) { record in
@@ -437,6 +446,8 @@ struct NativeBodyData: View {
     }
 
     private func clearReading() {
+        // 编辑旧记录时日期跟着旧记录走，结束后回到今天，免得下一次测量记到那一天。
+        if editing != nil { date = .now }
         editing = nil
         reading = ""
         nextID = UUID().uuidString.lowercased()

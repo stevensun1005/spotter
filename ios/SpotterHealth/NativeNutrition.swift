@@ -1352,6 +1352,11 @@ struct NativeNutritionDetail: View {
             var request: [String: Any] = ["action": "remove", "kind": "nutrition", "id": id, "expectedOwner": owner]
             if let revision = row.updated { request["revision"] = revision }
             try await api.spotterSend("/api/library", body: request)
+            if row.entry?.type == "weight" {
+                // 和「身体数据」里删除一样记下来，自动同步不会把它从 Apple 健康再加回来。
+                let preferences = NativeHealthPreferences(origin: api.origin, owner: owner)
+                preferences.sentBodySamples = NativeHealthSentSamples.merged(preferences.sentBodySamples, adding: [id])
+            }
             if quickMeal?.rows.contains(where: { $0.id == id }) == true { quickMeal = nil }
             NotificationCenter.default.post(name: .spotterNativeNutritionUpdated, object: nil)
         } catch { mutationError = error.localizedDescription }

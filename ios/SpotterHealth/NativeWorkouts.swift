@@ -1728,8 +1728,13 @@ struct NativeCataloguePlanPicker: View {
     var selectPlan: (NativeWorkoutEntry?) -> Void
 
     private var plans: [NativeWorkoutEntry] {
-        store.plans.filter { $0.owner == store.owner && $0.data["exercises"].array.count < 30 }
-            .sorted { $0.day < $1.day }
+        // 今天和以后的排在前面，过期没练的在后面。练完的计划再加动作不会出现在打卡里，不列出。
+        let today = spotterDay()
+        let open = store.plans.filter {
+            $0.owner == store.owner && $0.data["exercises"].array.count < 30 && !store.hasCompletedPlan(id: $0.id)
+        }
+        return open.filter { $0.day >= today }.sorted { $0.day < $1.day }
+            + open.filter { $0.day < today }.sorted { $0.day > $1.day }
     }
 
     var body: some View {

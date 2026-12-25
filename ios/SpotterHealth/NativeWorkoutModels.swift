@@ -176,8 +176,7 @@ enum NativePlanImport {
 
     static func parse(_ input: String, today: String) throws -> [NativeJSON] {
         guard input.utf8.count <= maximumBytes else { throw Problem("内容太大，请分批导入。") }
-        let raw = input.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{feff}")))
-            .replacingOccurrences(of: #"^```(?:json)?\s*|\s*```$"#, with: "", options: [.regularExpression, .caseInsensitive])
+        let raw = cleaned(input)
         guard !raw.isEmpty else { throw Problem("请先粘贴训练内容或视频链接。") }
         let plans: [NativeJSON]
         if raw.first == "[" || raw.first == "{" {
@@ -247,13 +246,34 @@ enum NativePlanImport {
         return videoHosts.contains(host)
     }
 
-    private static func textPlans(_ raw: String, today: String) -> [NativeJSON] {
-        let lines = raw.components(separatedBy: .newlines).map {
+    private static func cleaned(_ input: String) -> String {
+        input.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{feff}")))
+            .replacingOccurrences(of: #"^```(?:json)?\s*|\s*```$"#, with: "", options: [.regularExpression, .caseInsensitive])
+    }
+
+    /// 看起来写了组数、次数或重量，但没有识别成动作的行。预览时列出来，免得漏掉动作。
+    static func unreadLines(_ input: String) -> [String] {
+        let raw = cleaned(input)
+        guard let first = raw.first, first != "[", first != "{" else { return [] }
+        return textLines(raw).filter {
+            !$0.contains("https://") && $0.rangeOfCharacter(from: .decimalDigits) != nil
+                && $0.range(of: #"组|次|[×xX*]\s*\d|\d\s*(?:kg|lbs?|公斤|磅|秒|sets?|reps?)"#, options: [.regularExpression, .caseInsensitive]) != nil
+                && captures(prescription, in: $0).isEmpty
+        }
+    }
+
+    private static func textLines(_ raw: String) -> [String] {
+        raw.components(separatedBy: .newlines).map {
             $0.replacingOccurrences(of: #"^[\s#*>•-]+|^\d+[.)、]\s*"#, with: "", options: .regularExpression)
                 .replacingOccurrences(of: "**", with: "")
                 .trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "|")))
         }.filter { !$0.isEmpty }
-        let prescription = #"^(.+?)\s*(?:[：:|]\s*|\s+)(\d{1,2})\s*(?:组\s*(?:[×xX*]|每组)?\s*|[×xX*]\s*)(\d{1,3})(?:\s*[-–~～至]\s*(\d{1,3}))?\s*(分钟|mins?\b|minutes?\b|秒钟?|s\b|secs?\b|seconds?\b|次)?(.*)$"#
+    }
+
+    private static let prescription = #"^(.+?)\s*(?:[：:|]\s*|\s+)(\d{1,2})\s*(?:组\s*(?:[×xX*]|[，,、]?\s*每组)?\s*|[×xX*]\s*)(\d{1,3})(?:\s*[-–~～至]\s*(\d{1,3}))?\s*(分钟|mins?\b|minutes?\b|秒钟?|s\b|secs?\b|seconds?\b|次)?(.*)$"#
+
+    private static func textPlans(_ raw: String, today: String) -> [NativeJSON] {
+        let lines = textLines(raw)
         let separators = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "|：:,，@"))
         var others: [String] = []
         let moves = lines.compactMap { line -> NativeJSON? in
@@ -268,7 +288,7 @@ enum NativePlanImport {
                 name = leading[1].trimmingCharacters(in: separators)
                 weight = [leading[0], leading[2], leading[3]]
             }
-            let unit = weight?[2].lowercased() ?? "kg"
+            let unit = weight?[2].lowercased() ?? NativePreferenceKey.newMoveUnit
             var move = NativePreferenceKey.newMove(name: name, sets: Int(fields[2]) ?? 0,
                                                     reps: timed ? 0 : Int(fields[3]) ?? 0,
                                                     unit: unit.hasPrefix("lb") || unit == "磅" ? "lb" : "kg")
@@ -511,6 +531,8 @@ struct NativeWorkoutSession: Equatable, Sendable {
     }
 
     private static let maximumElapsedMilliseconds = 86_400_000
+    /// 完成过组的训练超过三小时没有操作，就当作早已练完、忘了结束。
+    static let idleLimit: Int64 = 3 * 3_600_000
     static let maximumRestSeconds = 600
 
     var raw: NativeJSON
@@ -1225,7 +1247,7 @@ struct NativeExerciseHistory: Sendable {
     }
 
     func increase(for move: NativeJSON) -> Increase? {
-        guard move["seconds"].number <= 0, !move["fixedLoad"].bool, move["loadPercent"].number <= 0,
+        guard move["seconds"].number <= 0, !move["fixedLoad"].bool, move["loadPercent"] == .null,
               move["reps"].number >= 2, !NativeExerciseLabel(move).warmup else { return nil }
         let comparable = matching(Identity(move)).filter { $0.strength && !$0.isTimed && !$0.warmup }
         guard let latest = comparable.first, let earlier = comparable.first(where: { $0.workoutID != latest.workoutID }) else { return nil }
@@ -1319,6 +1341,34 @@ struct NativeWorkoutEntry: Codable, Equatable, Identifiable, Sendable {
     var day: String { data["date"].string }
     var durationMinutes: Int { Int(data["minutes"].number) }
     var key: Key { Key(owner: owner, id: id) }
+    /// 最后一次操作离现在超过三小时时，返回那次操作的时间，否则为空。
+    /// 只看完成过组的训练：有氧和跟练中途本来就不用碰手机，不能当成忘了结束。
+    func idleSince(now: Int64 = NativeWorkoutSession.nowMilliseconds) -> Int64? {
+        guard kind == "draft", let session, session.completedSets > 0,
+              let stamp = (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(updated))
+                  ?? (try? Date.ISO8601FormatStyle().parse(updated)) else { return nil }
+        let last = max(Int64(stamp.timeIntervalSince1970 * 1_000), session.started, Int64(session.raw["clock"]["runningSince"].number))
+        return now - last > NativeWorkoutSession.idleLimit ? last : nil
+    }
+
+    /// 忘了结束的训练把计时停在最后一次操作，隔夜的几个小时不算训练时长。`updated` 保持不变，结束时还能查到那个时间。
+    mutating func settleIdleClock(now: Int64 = NativeWorkoutSession.nowMilliseconds) -> Bool {
+        guard let last = idleSince(now: now), var session, session.isRunning else { return false }
+        session.pause(at: last)
+        // 休息倒计时按训练计时推算，停表后不该接着昨天的休息倒数。
+        session.clearRest()
+        data = session.raw
+        return true
+    }
+
+    /// 读取训练心率的时间段。中途停了两小时以上时，只取结束前与计时等长的一段，另留 30 分钟给短暂停顿。
+    var heartWindow: (from: Int64, to: Int64)? {
+        guard let window = workoutWindow else { return nil }
+        let elapsed = Int64(data["clock"]["elapsed"].number)
+        guard elapsed > 0, window.to - window.from - elapsed > 2 * 3_600_000 else { return window }
+        return (max(window.from, window.to - elapsed - 1_800_000), window.to)
+    }
+
     var planKey: Key? {
         let planID = data["planId"].string
         return kind == "log" && !planID.isEmpty ? Key(owner: owner, id: planID) : nil
@@ -1442,7 +1492,7 @@ struct NativeWorkoutState: Decodable, Sendable {
     var completedPlanIds: [String]?
 }
 
-struct NativeProteinRecipeEditor: Identifiable {
+struct NativeProteinRecipeEditor: Identifiable, Equatable {
     let id: String
     var original: NativeJSON
     var name = ""
