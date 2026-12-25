@@ -2,7 +2,8 @@ import { tempoFromCue } from "@/features/exercises/tempo";
 import { moveBlank, planMoveSchema, type Move } from "@/features/plans/model";
 
 const by = "[×xX*]";
-const weightText = "(\\d+(?:\\.\\d+)?)\\s*(kg|lbs?|公斤|磅)";
+// 12,5kg is a decimal comma. Two digits after the comma are a second number, as in 休息90,60kg.
+const weightText = "(\\d+(?:\\.\\d+|,\\d(?!\\d))?)\\s*(kg|lbs?|公斤|磅)";
 const range = "\\s*[-–~～至]\\s*";
 const minuteUnit = "分钟|分(?![组腿])|min(?:ute)?s?\\b";
 const secondUnit = "秒钟?|sec(?:ond)?s?\\b|s\\b";
@@ -37,16 +38,19 @@ function readMove(line: string): Move | undefined {
     ...(high && !seconds ? { repsMax: Number(high) } : {}),
     seconds, tempo: tempoFromCue(rest),
     ...(restSeconds !== undefined && restSeconds <= 600 ? { restSeconds } : {}),
-    weight: Number(weight?.[0] ?? 0), unit: /^(?:lb|磅)/i.test(weight?.[1] ?? "") ? "lb" : "kg",
+    weight: Number(weight?.[0].replace(",", ".") ?? 0), unit: /^(?:lb|磅)/i.test(weight?.[1] ?? "") ? "lb" : "kg",
   });
   return checked.success ? checked.data : undefined;
 }
+
+// Digits typed with a Chinese keyboard in full-width mode: ３×１０, １２．５kg.
+const plainDigits = (text: string) => text.replace(/[０-９．]/g, (digit) => String.fromCharCode(digit.charCodeAt(0) - 0xFEE0));
 
 /** Reads a plan written as plain lines. `unread` holds the lines that did not become a movement, the title or the length. */
 export function readPlanText(raw: string) {
   const exercises: Move[] = [];
   const others: string[] = [];
-  for (const row of raw.split("\n")) {
+  for (const row of plainDigits(raw).split("\n")) {
     const line = row.trim().replace(/^[\s#*>•-]+|^\d+[.)、]\s*/g, "").replace(/\*\*/g, "").replace(/^\||\|$/g, "").trim();
     // A Markdown table also has a ruler and a header row.
     if (!/[\p{L}\d]/u.test(line) || line.includes("https://") || line.includes("|") && !/\d/.test(line)) continue;

@@ -92,11 +92,13 @@ export function friendDateLimited(peer: string) {
 }
 
 // peer is an SQL expression, or { id } when the query is about one known account. A known account is looked up once instead of for every row.
-export function friendDateVisible(owner: string, peer: string | { id: string }, day: string, today: string): { condition: string; args: readonly string[] } {
+// `ahead` is 1 for things already done: it can be tomorrow where the friend is, and `today` comes from the reader's network.
+// Plans keep 0, because a plan for tomorrow is outside the recent days a person agreed to show.
+export function friendDateVisible(owner: string, peer: string | { id: string }, day: string, today: string, ahead: 0 | 1 = 0): { condition: string; args: readonly string[] } {
   const known = typeof peer === "object";
   return {
     condition: "(NOT " + friendDateLimited(known ? "?" : peer) + " OR " + day + " BETWEEN ? AND ?)",
-    args: [owner, ...(known ? [peer.id] : []), offsetDate(today, -2), today],
+    args: [owner, ...(known ? [peer.id] : []), offsetDate(today, -2), offsetDate(today, ahead)],
   };
 }
 
@@ -111,7 +113,7 @@ export async function listFriends(db: D1Database, owner: string, day?: string, t
   if (buddy && !friends.some((item) => item.buddy)) friends.push(pairedFriend(buddy));
   friends.sort((a, b) => Number(b.buddy) - Number(a.buddy) || a.name.localeCompare(b.name, "zh-CN"));
   if (day && friends.length) {
-    const visible = friendDateVisible(owner, "contact.value", "target.day", today);
+    const visible = friendDateVisible(owner, "contact.value", "target.day", today, 1);
     const { results } = await db.prepare(
       "SELECT contact.value AS owner, EXISTS (SELECT 1 FROM entries e WHERE e.owner = contact.value " +
       "AND e.kind = 'log' AND json_extract(e.payload, '$.date') = target.day) AS checkedIn " +
@@ -159,7 +161,7 @@ export function sharedCheckinCondition(viewer: string, peer: string) {
 export async function buddyCheckins(db: D1Database, owner: string, friend: string, connection: string,
   today = friendCurrentDay()): Promise<Checkin[]> {
   const day = "json_extract(e.payload, '$.date')";
-  const visible = friendDateVisible(owner, { id: friend }, day, today);
+  const visible = friendDateVisible(owner, { id: friend }, day, today, 1);
   const { results } = await db.prepare(
     "SELECT " + day + " AS date, COUNT(*) AS count FROM entries e WHERE e.owner = ? AND e.kind = 'log' AND " +
     activePair + " AND " + visible.condition + " GROUP BY date ORDER BY date DESC"
@@ -174,7 +176,7 @@ function publicWorkout(id: string, data: Session): SharedWorkout {
 }
 
 export async function friendFeed(db: D1Database, owner: string, today = friendCurrentDay(), ownName: string | null = "我"): Promise<FriendFeed> {
-  const dates = [today, offsetDate(today, -1), offsetDate(today, -2)];
+  const dates = [1, 0, -1, -2].map((offset) => offsetDate(today, offset));
   const { friends } = await listFriends(db, owner);
   const people = ownName === null ? friends : [{ id: owner, name: publicName(ownName), buddy: false }, ...friends];
   const visibleOwners = JSON.stringify(people.map(({ id }) => id));
@@ -223,7 +225,8 @@ export async function friendFeed(db: D1Database, owner: string, today = friendCu
         cheer: { count: cheer?.count ?? 0, given: Boolean(cheer?.given), available: !own } });
     }
   }
-  return { days };
+  // Without a check-in dated tomorrow, the feed keeps its three days.
+  return { days: days.filter(({ date, items }) => date <= today || items.length) };
 }
 
 export async function changeFriendFeedCheer(db: D1Database, owner: string, friend: string, date: string, active: boolean, today: string) {
@@ -233,7 +236,7 @@ export async function changeFriendFeedCheer(db: D1Database, owner: string, frien
       .bind(friend, date, owner).run();
     return;
   }
-  if (date < offsetDate(today, -2) || date > today) throw new HttpError(404, "这条打卡已不在朋友圈里。");
+  if (date < offsetDate(today, -2) || date > offsetDate(today, 1)) throw new HttpError(404, "这条打卡已不在朋友圈里。");
   const { condition, identifiers } = shareAccess(owner, friend, "checkin");
   const result = await db.prepare(
     "INSERT INTO friend_feed_cheers (recipient, day, sender) SELECT ?, ?, ? WHERE " + condition +
@@ -244,17 +247,17 @@ export async function changeFriendFeedCheer(db: D1Database, owner: string, frien
 }
 
 export async function receivedCheers(db: D1Database, owner: string, today: string) {
-  const firstDay = offsetDate(today, -13);
+  const [firstDay, lastDay] = [offsetDate(today, -13), offsetDate(today, 1)];
   const { friends } = await listFriends(db, owner);
   const names = new Map(friends.map(({ id, name }) => [id, name]));
   const [cheers, workouts] = await Promise.all([
     db.prepare("SELECT c.day AS date, c.sender FROM friend_feed_cheers c WHERE c.recipient = ? AND c.day BETWEEN ? AND ? AND " +
       relationshipAccess("SELECT c.sender AS viewer, c.recipient AS peer", "checkin") + " ORDER BY c.day DESC, c.sender")
-      .bind(owner, firstDay, today).all<{ date: string; sender: string }>(),
+      .bind(owner, firstDay, lastDay).all<{ date: string; sender: string }>(),
     db.prepare("SELECT e.id, json_extract(e.payload, '$.date') AS date, json_extract(e.payload, '$.plan.title') AS title " +
       "FROM entries e WHERE e.owner = ? AND e.kind = 'log' AND json_extract(e.payload, '$.date') BETWEEN ? AND ? " +
       "ORDER BY e.updated DESC, e.id")
-      .bind(owner, firstDay, today).all<{ id: string; date: string; title: string }>(),
+      .bind(owner, firstDay, lastDay).all<{ id: string; date: string; title: string }>(),
   ]);
   const byDay = new Map<string, string[]>();
   for (const { date, sender } of cheers.results) {
@@ -285,7 +288,7 @@ function publicTrainingPlan(id: string, plan: Plan): SharedTrainingPlan {
 export async function friendDay(db: D1Database, owner: string, id: string, date: string,
   today = friendCurrentDay()): Promise<FriendDay> {
   const friend = await getFriend(db, owner, id);
-  const access = friendDateVisible(owner, { id }, "target.day", today);
+  const access = friendDateVisible(owner, { id }, "target.day", today, 1);
   const visible = await db.prepare("SELECT 1 FROM (SELECT ? AS peer, ? AS day) AS target WHERE " +
     relationshipAccess("SELECT ? AS viewer, target.peer AS peer", "checkin") + " AND " + access.condition)
     .bind(id, date, owner, ...access.args).first();
@@ -295,8 +298,10 @@ export async function friendDay(db: D1Database, owner: string, id: string, date:
   const plans = shareAccess(owner, id, "plans");
   const dietCheckin = shareAccess(owner, id, "dietCheckin");
   const nutrition = shareAccess(owner, id, "nutrition");
-  const entryAccess = friendDateVisible(owner, { id }, "json_extract(entries.payload, '$.date')", today);
-  const nutritionAccess = friendDateVisible(owner, { id }, "personal_library.day", today);
+  const entryAccess = friendDateVisible(owner, { id }, "json_extract(entries.payload, '$.date')", today, 1);
+  const planAccess = friendDateVisible(owner, { id }, "json_extract(entries.payload, '$.date')", today);
+  const nutritionAccess = friendDateVisible(owner, { id }, "personal_library.day", today, 1);
+  // The two conditions differ only in their bound dates.
   const entryFilter = " FROM entries WHERE owner = ? AND json_extract(payload, '$.date') = ? AND " + entryAccess.condition + " AND ";
   const workoutFilter = entryFilter + "kind = 'log' AND ";
   const mealFilter = " FROM personal_library WHERE owner = ? AND kind = 'nutrition' AND day = ? " +
@@ -311,7 +316,7 @@ export async function friendDay(db: D1Database, owner: string, id: string, date:
       .bind(id, date, ...entryAccess.args, ...training.identifiers).all<Row & { variant: unknown }>() : null,
     friend.buddy ? db.prepare("SELECT id, payload" + entryFilter + "kind = 'plan' AND json_extract(payload, '$.shared') = 1 AND " +
       plans.condition + " ORDER BY +updated DESC, id ASC")
-      .bind(id, date, ...entryAccess.args, ...plans.identifiers).all<Row>() : null,
+      .bind(id, date, ...planAccess.args, ...plans.identifiers).all<Row>() : null,
     friend.shared.nutrition ? db.prepare("SELECT 1" + mealFilter + dietCheckin.condition + " LIMIT 1")
       .bind(id, date, ...nutritionAccess.args, ...dietCheckin.identifiers).first() : null,
     friend.shared.nutritionDetails ? db.prepare("SELECT id, payload" + mealFilter + nutrition.condition + " ORDER BY updated DESC")

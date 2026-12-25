@@ -104,15 +104,16 @@ export async function GET(request?: Request) {
   const dateFilter = history?.success ? " AND e.kind = 'log' AND " + entryDay + " BETWEEN ? AND ?" :
     historyFrom ? " AND (e.kind <> 'log' OR " + entryDay + " >= ?)" : "";
   const dateArgs = history?.success ? [history.data.from, history.data.to] : historyFrom ? [historyFrom] : [];
-  const partnerVisibility = friendDateVisible(me.id, { id: pair?.[2] ?? "" }, "json_extract(e.payload, '$.date')", today);
+  const partnerPlanVisible = friendDateVisible(me.id, { id: pair?.[2] ?? "" }, entryDay, today);
+  const partnerDoneVisible = friendDateVisible(me.id, { id: pair?.[2] ?? "" }, entryDay, today, 1);
   const ownCheer = pair ? " OR (e.kind = 'cheer' AND json_extract(e.payload, '$.connection') = ? " +
     "AND json_extract(e.payload, '$.recipient') = ? AND " + activePair + ")" : "";
   const partnerFilter = pair ?
-    " OR (e.owner = ? AND " + activePair + " AND " + partnerVisibility.condition + " AND (e.kind = 'log' " +
-    "OR (e.kind = 'plan' AND json_extract(e.payload, '$.shared') = 1) " +
+    " OR (e.owner = ? AND " + activePair + " AND " + partnerDoneVisible.condition + " AND (e.kind = 'log' " +
+    "OR (e.kind = 'plan' AND json_extract(e.payload, '$.shared') = 1 AND " + partnerPlanVisible.condition + ") " +
     "OR (e.kind = 'cheer' AND json_extract(e.payload, '$.connection') = ? AND json_extract(e.payload, '$.recipient') = ?)))" : "";
   const ownCheerArgs = pair ? [pair[0], pair[2], ...pair] : [];
-  const partnerArgs = pair ? [pair[2], ...pair, ...partnerVisibility.args, pair[0], me.id] : [];
+  const partnerArgs = pair ? [pair[2], ...pair, ...partnerDoneVisible.args, ...partnerPlanVisible.args, pair[0], me.id] : [];
   const [rows, partnerCheckins, stillPaired, profiles, partnerPlans, completedPlans, invitation] = await Promise.all([
     env.DB.prepare("SELECT e.id, e.owner, e.kind, e.payload, e.updated, json_extract(t.payload, '$.plan') AS templatePlan FROM entries e" + ownTemplateJoin +
       "WHERE ((e.owner = ? AND (e.kind IN ('plan', 'draft', 'log')" + ownCheer + "))" + partnerFilter + ")" +
@@ -126,8 +127,8 @@ export async function GET(request?: Request) {
       (pair ? " OR (p.owner = ? AND " + activePair + ")" : "") + ")")
       .bind(me.id, ...(pair ? [pair[2], ...pair] : [])).all<{ owner: string; variant: unknown }>(),
     pair && history ? env.DB.prepare("SELECT e.id FROM entries e WHERE e.owner = ? AND " + activePair +
-      " AND e.kind = 'plan' AND json_extract(e.payload, '$.shared') = 1 AND " + partnerVisibility.condition)
-      .bind(pair[2], ...pair, ...partnerVisibility.args).all<{ id: string }>() : undefined,
+      " AND e.kind = 'plan' AND json_extract(e.payload, '$.shared') = 1 AND " + partnerPlanVisible.condition)
+      .bind(pair[2], ...pair, ...partnerPlanVisible.args).all<{ id: string }>() : undefined,
     historyFrom ? env.DB.prepare(
       "SELECT DISTINCT json_extract(log.payload,'$.planId') AS id FROM entries log " +
       "JOIN entries plan ON plan.owner=log.owner AND plan.id=json_extract(log.payload,'$.planId') AND plan.kind='plan' " +

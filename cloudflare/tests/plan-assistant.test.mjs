@@ -123,6 +123,12 @@ test("pasted lines keep weights, minutes and rest, and unread lines are reported
   assert.deepEqual(move("卧推 60kg×10×4"), { name: "卧推", sets: 4, reps: 10, weight: 60, ...kg });
   assert.deepEqual(move("哑铃卧推 3×10，12 kg"), { name: "哑铃卧推", sets: 3, reps: 10, weight: 12, ...kg });
   assert.deepEqual(move("卧推 4组，每组 8-10 次，135 lb，休息 90 秒"), { name: "卧推", sets: 4, reps: 8, repsMax: 10, weight: 135, unit: "lb", seconds: 0, restSeconds: 90 });
+  assert.deepEqual(move("哑铃卧推 3×10，12,5kg"), { name: "哑铃卧推", sets: 3, reps: 10, weight: 12.5, ...kg });
+  assert.deepEqual(move("卧推 62,5kg×8×4"), { name: "卧推", sets: 4, reps: 8, weight: 62.5, ...kg });
+  assert.deepEqual(move("深蹲 ５×５ １００kg"), { name: "深蹲", sets: 5, reps: 5, weight: 100, ...kg });
+  assert.deepEqual(move("哑铃弯举 ３×１０ １２．５公斤"), { name: "哑铃弯举", sets: 3, reps: 10, weight: 12.5, ...kg });
+  // A comma before two digits separates two numbers.
+  for (const line of ["卧推 3×10 @8,60kg", "卧推 3×10 休息90,60kg", "卧推 3×10,60kg", "卧推 3×30,60kg"]) assert.equal(move(line).weight, 60, line);
   assert.deepEqual(move("Overhead Press 3 sets of 10"), { name: "Overhead Press", sets: 3, reps: 10, weight: 0, ...kg });
   assert.deepEqual(move("| 深蹲 | 4 | 8 | 100kg |"), { name: "深蹲", sets: 4, reps: 8, weight: 100, ...kg });
   for (const [line, seconds] of [["平板支撑 3×1分钟", 60], ["平板支撑 3组 每组1分钟", 60], ["平板支撑 3×1分30秒", 90], ["Plank 3x60s", 60], ["Plank 3 x 45 sec", 45]]) {
