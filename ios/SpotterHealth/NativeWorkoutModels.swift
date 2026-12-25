@@ -163,6 +163,65 @@ struct NativeExerciseTempo {
     }
 }
 
+/// A Spotter JSON backup picked for restoring. The server takes 8 MB in one request, so a larger file is sent in parts.
+struct NativeBackupFile {
+    static let sizeLimit = 50_000_000
+    let parts: [Data]
+    let training: Int
+    let library: Int
+    let heart: Int
+
+    init(_ data: Data, partLimit: Int = 2_000_000) throws {
+        guard let file = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              file["format"] as? String == "spotter-backup", file["version"] as? Int == 1,
+              let training = file["training"] as? [[String: Any]], let library = file["library"] as? [[String: Any]],
+              let heart = file["heart"] as? [[String: Any]] else { throw CocoaError(.fileReadCorruptFile) }
+        self.training = training.count
+        self.library = library.count
+        self.heart = heart.count
+        guard data.count > partLimit else { parts = [data]; return }
+
+        let names = ["training", "library", "heart"]
+        var parts: [Data] = []
+        var rows: [[Data]] = [[], [], []]
+        var used = 0
+        func close() {
+            guard used > 0 else { return }
+            var text = Data(#"{"format":"spotter-backup","version":1"#.utf8)
+            for (name, rows) in zip(names, rows) {
+                text.append(Data(",\"\(name)\":[".utf8))
+                for (index, row) in rows.enumerated() {
+                    if index > 0 { text.append(Data(",".utf8)) }
+                    text.append(row)
+                }
+                text.append(Data("]".utf8))
+            }
+            text.append(Data("}".utf8))
+            parts.append(text)
+            rows = [[], [], []]
+            used = 0
+        }
+        func add(_ items: [(list: Int, row: [String: Any])]) throws {
+            let encoded = try items.map { (list: $0.list, row: try JSONSerialization.data(withJSONObject: $0.row)) }
+            let size = encoded.reduce(0) { $0 + $1.row.count + 1 }
+            if used + size > partLimit { close() }
+            for item in encoded { rows[item.list].append(item.row) }
+            used += size
+        }
+        // The server skips heart rate whose workout is not in the same request, so the two travel together.
+        var pulses: [String: [String: Any]] = [:]
+        for row in heart { if let id = row["id"] as? String { pulses[id] = row } }
+        for row in training {
+            let pulse = row["kind"] as? String == "log" ? (row["id"] as? String).flatMap { pulses.removeValue(forKey: $0) } : nil
+            try add([(0, row)] + (pulse.map { [(2, $0)] } ?? []))
+        }
+        for row in library { try add([(1, row)]) }
+        for row in pulses.values { try add([(2, row)]) }
+        close()
+        self.parts = parts
+    }
+}
+
 enum NativePlanImport {
     static let categories = ["力量训练", "有氧训练", "拉伸恢复", "跟练视频", "其他"]
     static let maximumBytes = 450_000

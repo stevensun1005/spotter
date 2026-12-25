@@ -633,7 +633,7 @@ final class NativeAccount: NSObject, ObservableObject, ASWebAuthenticationPresen
     private static func oauthError(_ reason: String) -> NativeAPIError {
         switch reason {
         case "use-access-code": return .server(status: 409, message: "这个邮箱已有训练搭子账号。请先用现有方式登录，再到账号设置绑定。")
-        case "link-conflict": return .server(status: 409, message: "这个登录方式已绑定到另一个训练搭子账号。")
+        case "link-conflict": return .server(status: 409, message: "这个登录方式已属于另一个训练搭子账号。想看那个账号里的记录，可以先退出，再用这个方式登录。两个账号的记录不会合并。")
         case "link-already-bound": return .server(status: 409, message: "当前账号已经绑定此登录方式。")
         case "oauth-expired", "link-expired": return .server(status: 400, message: "此次账号操作已过期，请重新发起。")
         default: return .server(status: 400, message: "登录或绑定未完成，请重试。")

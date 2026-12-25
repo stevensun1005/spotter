@@ -3,6 +3,7 @@ import Foundation
 @main
 struct NativeWorkoutSmoke {
     static func main() throws {
+        try backupParts()
         func expect(_ value: @autoclosure () -> Bool, _ description: String) { precondition(value(), description) }
         let started: Int64 = 1_795_536_000_000
         var plan = NativePlan(raw: .object([
@@ -583,5 +584,34 @@ struct NativeWorkoutSmoke {
         free.addExercise(other)
         precondition(free.removeExercise(at: 0)?.selectedMove == nil && free.plan.exercises.isEmpty,
                "An unlinked workout can remove its last exercise and stay an editable draft")
+    }
+
+    private static func backupParts() throws {
+        let training = (0..<40).map { index -> [String: Any] in
+            ["kind": index % 4 == 0 ? "plan" : "log", "id": "t\(index)", "data": ["note": String(repeating: "重", count: 20), "weight": 72.3]]
+        }
+        let library = (0..<10).map { ["kind": "food", "id": "l\($0)", "name": "燕麦\"奶\""] as [String: Any] }
+        let heart = [1, 2, 38, 39].map { ["id": "t\($0)", "data": ["samples": [120, 121]]] as [String: Any] } + [["id": "other", "data": [:]]]
+        let whole = try JSONSerialization.data(withJSONObject: ["format": "spotter-backup", "version": 1, "training": training,
+                                                                "library": library, "heart": heart] as [String: Any])
+        let small = try NativeBackupFile(whole)
+        precondition(small.parts == [whole] && small.training == 40 && small.library == 10 && small.heart == 5, "A small backup is sent as it is")
+
+        let split = try NativeBackupFile(whole, partLimit: 1_000)
+        var seen: [String: [String]] = [:]
+        for part in split.parts {
+            let file = try JSONSerialization.jsonObject(with: part) as! [String: Any]
+            precondition(file["format"] as? String == "spotter-backup" && file["version"] as? Int == 1 && part.count < 1_200, "Each part is a backup of its own")
+            for name in ["training", "library", "heart"] {
+                seen[name, default: []] += (file[name] as! [[String: Any]]).map { $0["id"] as! String }
+            }
+            let logs = Set((file["training"] as! [[String: Any]]).map { $0["id"] as! String })
+            precondition((file["heart"] as! [[String: Any]]).allSatisfy { $0["id"] as! String == "other" || logs.contains($0["id"] as! String) },
+                         "Heart rate travels with its workout")
+        }
+        precondition(split.parts.count > 3 && seen["training"] == training.map { $0["id"] as! String } &&
+                     seen["library"] == library.map { $0["id"] as! String } && Set(seen["heart"]!) == ["t1", "t2", "t38", "t39", "other"] &&
+                     seen["heart"]!.count == 5, "Splitting keeps every record once")
+        precondition((try? NativeBackupFile(Data(#"{"format":"other"}"#.utf8))) == nil, "Another file is refused")
     }
 }
