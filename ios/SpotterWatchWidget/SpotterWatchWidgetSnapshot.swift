@@ -86,3 +86,17 @@ enum SpotterWatchWidgetStore {
         WidgetCenter.shared.reloadTimelines(ofKind: nextKind)
     }
 }
+
+extension SpotterWatchWidgetSnapshot.Next {
+    private enum LegacyKeys: String, CodingKey { case title, day, scheduledDate }
+
+    /// 旧版本存的是时刻。更新后手表 App 还没运行时，表盘仍能读出下一堂。
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: LegacyKeys.self)
+        title = try values.decode(String.self, forKey: .title)
+        if let saved = try values.decodeIfPresent(String.self, forKey: .day) { day = saved; return }
+        let parts = Calendar(identifier: .gregorian).dateComponents([.year, .month, .day],
+                                                                    from: try values.decode(Date.self, forKey: .scheduledDate))
+        day = String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
+    }
+}

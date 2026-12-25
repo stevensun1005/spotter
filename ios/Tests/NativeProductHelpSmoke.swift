@@ -170,6 +170,23 @@ struct NativeProductHelpSmoke {
         for note in ["帮我排一个周一周三周五的力量训练计划", "周二周四", "礼拜三周五", "每两周一次"] {
             precondition(NativeCoachPlanRequest.draftDays(in: note, earlier: nil) == nil, "Weekdays are not a number of weeks: \(note)")
         }
+        for note in ["喝了一杯蛋白粉", "帮我记一杯蛋白粉和两个鸡蛋", "记录蛋白粉，一包", "喝了蛋白粉，一个小时前", "帮我记一下，吃了一勺蛋白粉", "练完吃了饭，喝了一杯蛋白粉",
+                     "吃过午饭喝了一杯蛋白粉", "没吃过早餐，只喝了一杯蛋白粉", "吃了晚饭，喝了一杯蛋白粉", "刚吃了药，喝了一杯蛋白粉",
+                     "训练后喝了一杯蛋白粉，吃了根香蕉", "晚饭有点晚，喝了一杯蛋白粉", "早餐吃过了，记一杯蛋白粉", "drank 记一下 WHEY"] {
+            precondition(NativeCoachDrinkRequest.matches(note, mealLogging: true), "Expected a saved shake for \(note)")
+        }
+        for note in ["喝了一杯蛋白粉和两个鸡蛋", "早上吃了两个鸡蛋，喝了一杯蛋白粉", "记录午餐：鸡胸肉沙拉和一杯蛋白粉", "吃了饭团，喝了一杯蛋白粉",
+                     "前天吃了两个鸡蛋，喝了一杯蛋白粉", "刚吃了早饭，两个包子，喝了一杯蛋白粉", "今天早餐一杯蛋白粉和两个鸡蛋，帮我记一下",
+                     "蛋白粉怎么喝？", "没喝蛋白粉", "喝了一杯牛奶", "把蛋白粉加入仓库"] {
+            precondition(!NativeCoachDrinkRequest.matches(note, mealLogging: true), "Expected no saved shake for \(note)")
+        }
+        precondition(NativeCoachDrinkRequest.matches("喝了一杯蛋白粉和两个鸡蛋", mealLogging: false), "Without meal logging the shake is still saved")
+        for note in ["周五", "上周五", "昨晚", "三天前", "三号", "昨天练完", "昨天练完喝的", "是上周五。", "两勺", "用全脂牛奶", "2026-12-20"] {
+            precondition(NativeCoachDrinkRequest.addsDetail(note), "Expected a detail of the shake for \(note)")
+        }
+        for note in ["周五练腿", "明天练什么", "今天的计划", "昨晚没睡好", "今天练后很累", "每周三天"] {
+            precondition(!NativeCoachDrinkRequest.addsDetail(note), "Expected a new topic for \(note)")
+        }
         print("PASS native product help: shared catalogue, routed answers, short follow-ups and write intent isolation")
     }
 }

@@ -2260,7 +2260,10 @@ private struct NativeCustomFoodEditor: View {
             NotificationCenter.default.post(name: .spotterNativeNutritionUpdated, object: nil)
             removed(draft.id)
             dismiss()
-        } catch { self.error = error.localizedDescription }
+        } catch {
+            // 内容固定，400 只会来自还没更新、不认识这个操作的服务器。
+            self.error = (error as? NativeAPIError)?.statusCode == 400 ? "服务器还不支持删除食物，请以后再试。" : error.localizedDescription
+        }
     }
 
     private func save() async {

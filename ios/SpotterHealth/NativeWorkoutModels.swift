@@ -375,7 +375,7 @@ enum NativePlanImport {
         guard let first = raw.first, first != "[", first != "{" else { return [] }
         return textLines(raw).filter {
             !$0.contains("https://") && $0.rangeOfCharacter(from: .decimalDigits) != nil
-                && $0.range(of: #"组|次|[×xX*]\s*\d|\d\s*(?:kg|lbs?|公斤|千克|磅|秒|sets?|reps?)"#, options: [.regularExpression, .caseInsensitive]) != nil
+                && $0.range(of: #"组|次|[×xX*]\s*(?:\d|[做练至到]*力竭|max|amrap|failure)|\d\s*(?:kg|lbs?|公斤|千克|磅|秒|sets?|reps?)"#, options: [.regularExpression, .caseInsensitive]) != nil
                 && (prescribed($0).map(isPartlyRead) ?? true)
         }
     }
@@ -501,7 +501,7 @@ enum NativePlanImport {
             // 「推日（组间休息90秒）」「推日 5个动作 共18组」是标题，「每个动作组间休息90秒」不是。
             let lead = line.components(separatedBy: clauseMarks).first { !$0.isEmpty } ?? line
             return !line.contains("https://") && !line.contains("|") && lead.range(of: "组间|休息", options: .regularExpression) == nil &&
-                line.range(of: #"(?<![共\d]|共\s)\d+\s*(?:组|kg|lbs?|公斤|千克|磅)"#, options: [.regularExpression, .caseInsensitive]) == nil
+                line.range(of: #"(?<![共\d]|共\s)\d+\s*(?:组|kg|lbs?|公斤|千克|磅|[×xX*]\s*(?:[做练至到]*力竭|max|amrap|failure))"#, options: [.regularExpression, .caseInsensitive]) == nil
         }.map { $0.limited(toUTF16: 100) }
         // 只看动作以外的文字，「平板支撑 3×1 分钟」不是整场时长。写明「总时长」的优先，休息、热身和拉伸的分钟数不算。
         let other = others.filter { $0.range(of: "^[^，,。；;（）()]*(?:组间|休息|间歇|热身|拉伸|放松)", options: .regularExpression) == nil }

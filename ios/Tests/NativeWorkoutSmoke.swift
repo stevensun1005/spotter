@@ -532,6 +532,9 @@ struct NativeWorkoutSmoke {
                qualified.exercises.map { $0["cue"].string } == ["", "每侧分别做", "每侧分别做", "每侧分别做", "", "", ""] &&
                qualified.exercises[0]["weight"].number == 20 && qualified.exercises[3]["seconds"].number == 30,
                "Other words in the bracket stay in the name, and plates per side are not one-sided work")
+        let toFailure = "俯卧撑 3×力竭\n卧推 4×8 最后一组力竭\n双杠臂屈伸 3xAMRAP\n引体向上 3×做到力竭"
+        expect(NativePlanImport.unreadLines(toFailure) == ["俯卧撑 3×力竭", "双杠臂屈伸 3xAMRAP", "引体向上 3×做到力竭"] &&
+               (try? pasted(toFailure))?.title == "导入的力量训练", "Sets to failure without a number are listed")
         let efforts = try pasted("卧推 3×8 @2RIR\n卧推 3×8 @2-3 RIR\n卧推 4×6 @6RM\n卧推 4×6 @3-1-1-0\n卧推 4×6 @8-9\n卧推 4×6 @8")
         expect(efforts.exercises.map { $0["targetRpe"].number } == [0, 0, 0, 0, 8, 8], "Reps in reserve, a rep maximum and a tempo are not an RPE")
         let heading = try pasted("胸部训练 60分钟（组间休息90秒）\n卧推 4×8")

@@ -217,3 +217,48 @@ enum NativeCoachPlanRequest {
         return text.replacingCharacters(in: match, with: "")
     }
 }
+
+/// 教练里「喝了一杯蛋白粉」按仓库配方直接记。同一句还报了别的吃的，才交给整餐估算。
+enum NativeCoachDrinkRequest {
+    static func matches(_ message: String, mealLogging: Bool) -> Bool {
+        let command = message.precomposedStringWithCompatibilityMapping
+        // 认不出是整餐的句子仍按这一杯记，不然服务器不记，这一杯也丢了。
+        if mealLogging, has(command, otherFood + "|" + foodAfter),
+           has(command, reported) || NativeCoachPlanRequest.reportsMeal(command, answeringPlan: false) { return false }
+        let noLogging = "[？?]|要不要|是否|怎么|如何|在哪|几杯|多少|可以吗|好吗|吗[。！!]?$|不想喝|没喝|不喝|别记|不要记|不用记|已经记|喝过了吗|仓库|入库"
+        return !has(command, noLogging) && has(command, "喝(?:了|完了)|饮用(?:了)?|记(?:录|一下|入)?|帮我加") &&
+            has(command, "(?i)蛋白粉|乳清|\\bwhey\\b")
+    }
+
+    /// 对这一杯的补充只会是日期、份量、粉或牛奶种类。其他话不拼进去。
+    static func addsDetail(_ message: String) -> Bool {
+        let note = message.precomposedStringWithCompatibilityMapping
+        // 「上周五」「昨晚」「三天前」「昨天练完喝的」：整句只回答了哪天喝的。
+        if has(note, answeredDay) { return true }
+        let otherTopic = "[?]|什么|怎么|如何|多少|吗[。!]?$|练|吃|体重|计划|帮我(?!记)"
+        let detail = "(?i)\\d|奶|水|粉|脂|杯|勺|克|毫升|今天|今日|昨天|昨日|前天|\\b(?:milk|water|whey)\\b"
+        return note.utf16.count <= 60 && !has(note, otherTopic) && has(note, detail)
+    }
+
+    private static let count = "[一二两三四五六七八九十半几\\d.]+\\s*"
+    /// 「吃了晚饭，喝了一杯蛋白粉」里的饭只说明时间。「吃了早饭，两个包子」写了吃的什么。
+    private static let mealAsTime = "[早午中晚]?(?:餐|饭(?![团盒包]))(?!\\s*[和跟配、:]|[,\\s]*\\p{Han}{0,3}?" + count + "(?:个(?!半?小时|动作)|碗|盘|份|片|根|块|只|笼))"
+    /// 「吃了一勺蛋白粉」仍按仓库配方记。「记录午餐：鸡胸肉沙拉和一杯蛋白粉」是餐次后面先写了别的。
+    private static let otherFood = "(?i)(?<![没不好])吃(?:了|的|过)\\s*(?!" + mealAsTime
+        + "|饱|完|点?东西|(?:" + count + "[颗粒片]\\s*)?(?:药|维生素)|[^,。;、和跟加喝]{0,16}(?:蛋白粉|乳清|whey))[^\\s,。;]"
+        + "|(?:餐|饭|夜宵|宵夜)(?:是|有|:)\\s*(?:喝(?:了|完了)?\\s*)?(?![^,。;、和跟加喝]{0,16}(?:蛋白粉|乳清|whey))[^\\s,。;喝]"
+    /// 「喝了一杯蛋白粉和两个鸡蛋」：别的写在后面。
+    private static let foodAfter = "(?:蛋白粉|乳清|whey)\\s*(?:和|跟|加|、|,|还有|以及|外加)+\\s*(?:还?吃了)?" + count
+        + "(?:个(?!半?小时)|根|片|碗|块|只|颗|盘|串|条)"
+    private static let number = "(?:\\d+|[一二两三四五六七八九十]+)\\s*"
+    private static let time = "大?前[天晚]|昨[天晚夜日]|今[天早晚日]|" + number + "天前|上?个?(?:周|星期|礼拜)[一二三四五六日天]"
+        + "|\\d{4}[-年]\\d{1,2}[-月]\\d{1,2}[日号]?|" + number + "月\\s*" + number + "[日号]?|" + number + "号"
+        + "|现在|早上|上午|中午|下午|晚上|夜里|[早午晚][餐饭]|加餐"
+    /// 和服务器的 `reportsEatenMeal` 一样，只认以时间或餐次开头的「吃了」「喝了」。
+    private static let reported = "^(?:我|自己|刚|才|已经|只|又|的|[,\\s]|" + time + ")*(?:[吃喝]完?了|(?<=[早午晚][餐饭]|加餐)\\s*(?:是|:))"
+    private static let answeredDay = "^(?:就?是|应该是|大概)?\\s*(?:(?:上|这|本)?个?(?:周|星期|礼拜)[一二三四五六日天]|大?前[天晚]|[昨今][天日晚早夜]|"
+        + number + "天前|" + number + "月\\s*" + number + "[号日]?|" + number + "[号日])\\s*的?(?:早上|早晨|上午|中午|下午|傍晚|晚上|睡前)?"
+        + "(?:训?练[完后前]|运动[完后前])?喝?[的吧了呀啊]*[。.!\\s]*$"
+
+    private static func has(_ text: String, _ pattern: String) -> Bool { text.range(of: pattern, options: .regularExpression) != nil }
+}

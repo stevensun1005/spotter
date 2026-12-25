@@ -866,6 +866,7 @@ struct NativeNutritionDetail: View {
     @State private var mutationError: String?
     @State private var destination: NutritionDestination?
     @State private var queuedDestination: NutritionDestination?
+    @State private var queuedWidgetEntry: NativeNutritionWidgetEntry?
     @State private var photoCapture: NutritionPhotoRequest?
     @State private var showDate = false
     @State private var deleting = false
@@ -969,7 +970,7 @@ struct NativeNutritionDetail: View {
         .fullScreenCover(item: $photoCapture) { request in
             NativeNutritionPhotoCapture(api: api, owner: owner, nutritionDate: request.day, initialMeal: request.meal.rawValue)
         }
-        .sheet(isPresented: $showDate) {
+        .sheet(isPresented: $showDate, onDismiss: finishDestination) {
             SpotterWeekCalendarSheet(selection: $date, title: "选择饮食日期", bounds: dateBounds)
         }
         .onChange(of: day) { _ in
@@ -1005,11 +1006,23 @@ struct NativeNutritionDetail: View {
         }
     }
 
-    /// 页面已经打开时再点小组件。正在填写的表单保留，不切换。
+    /// 页面已经打开时再点小组件。正在填写的表单保留，不切换。设置、统计和选日期没有要保留的内容，先收起再打开。
     private func openWidgetRequest() {
         guard let request = widgetRequest else { return }
         widgetRequest = nil
-        guard destination == nil, queuedDestination == nil, photoCapture == nil, !showDate, deleteCandidate == nil else { return }
+        guard queuedDestination == nil, queuedWidgetEntry == nil, photoCapture == nil, deleteCandidate == nil else { return }
+        switch destination {
+        case .none where !showDate:
+            break
+        case .none, .settings?, .stats?:
+            queuedWidgetEntry = request.entry
+            showDate = false
+            destination = nil
+            if day != spotterDay() { date = .now }
+            return
+        default:
+            return
+        }
         if day != spotterDay() { date = .now }
         if let entry = request.entry { open(entry) }
     }
@@ -1307,6 +1320,11 @@ struct NativeNutritionDetail: View {
         if closesAfterGuidedMeal {
             if let guide, guide.step.presentation == .mealEditor { guide.skipSection(guide.step) }
             dismiss()
+            return
+        }
+        if let entry = queuedWidgetEntry {
+            queuedWidgetEntry = nil
+            open(entry)
             return
         }
         guard let next = queuedDestination else { return }

@@ -1520,7 +1520,7 @@ struct NativeCoachView: View {
                 error = "请选择喝的是哪一款蛋白粉。"
                 return
             }
-            if input == "重试" || Self.addsDrinkDetail(input) {
+            if input == "重试" || NativeCoachDrinkRequest.addsDetail(input) {
                 var continued = drink
                 if input != "重试" { continued.text += "，" + input }
                 let next = continued
@@ -1683,33 +1683,8 @@ struct NativeCoachView: View {
         }
     }
 
-    /// 对这一杯的补充只会是日期、份量、粉或牛奶种类。其他话不拼进去。
-    private static func addsDrinkDetail(_ input: String) -> Bool {
-        let note = input.precomposedStringWithCompatibilityMapping
-        let otherTopic = "[?]|什么|怎么|如何|多少|吗[。!]?$|练|吃|体重|计划|帮我(?!记)"
-        let detail = "\\d|奶|水|粉|脂|杯|勺|克|毫升|今天|今日|昨天|昨日|前天|\\b(?:milk|water|whey)\\b"
-        return note.utf16.count <= 60 && note.range(of: otherTopic, options: .regularExpression) == nil &&
-            note.range(of: detail, options: [.regularExpression, .caseInsensitive]) != nil
-    }
-
     private func isDrinkCommand(_ input: String) -> Bool {
-        let command = input.precomposedStringWithCompatibilityMapping
-        // 同一句还报了别的吃的，交给整餐估算。「吃了一勺蛋白粉」仍按仓库配方记。
-        let otherFood = "(?i)吃(?:了|的|过)(?![^，,。；;、和跟加喝]{0,16}(?:蛋白粉|乳清|whey))"
-            // 「记录午餐：鸡胸肉沙拉和一杯蛋白粉」：餐次后面先写了别的。
-            + "|(?:餐|饭|夜宵|宵夜)(?:是|有|[:：])\\s*(?:喝(?:了|完了)?\\s*)?(?![^，,。；;、和跟加喝]{0,16}(?:蛋白粉|乳清|whey))[^\\s,，。;；喝]"
-        guard command.range(of: otherFood, options: .regularExpression) == nil else { return false }
-        // 「喝了一杯蛋白粉和两个鸡蛋」：别的写在后面。服务器只认「喝了」开头或写明餐次的记餐，其他说法仍按这一杯记。
-        let foodAfter = "(?i)(?:蛋白粉|乳清|whey)\\s*(?:和|跟|加|、|,|还有|以及|外加)+\\s*(?:还?吃了)?[一二两三四五六七八九十半几\\d.]+\\s*(?:个(?!半?小时)|根|片|碗|块|只|颗|盘|串|条)"
-        let drank = "^(?:我|刚才|刚刚|刚|今天|今早|昨天|早上|中午|下午|晚上|[早午晚][餐饭]|加餐|[的又只,\\s])*喝(?:完)?了"
-        if session.textMealLoggingEnabled != false,
-           command.range(of: foodAfter, options: .regularExpression) != nil,
-           command.range(of: drank, options: .regularExpression) != nil
-            || NativeCoachPlanRequest.reportsMeal(command, answeringPlan: false) { return false }
-        let noLogging = "[？?]|要不要|是否|怎么|如何|在哪|几杯|多少|可以吗|好吗|吗[。！!]?$|不想喝|没喝|不喝|别记|不要记|不用记|已经记|喝过了吗|仓库|入库"
-        return command.range(of: noLogging, options: .regularExpression) == nil &&
-            command.range(of: "喝(?:了|完了)|饮用(?:了)?|记(?:录|一下|入)?|帮我加", options: .regularExpression) != nil &&
-            command.range(of: "蛋白粉|乳清|\\bwhey\\b", options: [.regularExpression, .caseInsensitive]) != nil
+        NativeCoachDrinkRequest.matches(input, mealLogging: session.textMealLoggingEnabled != false)
     }
 
     private func isProteinRecipeCommand(_ input: String) -> Bool {
