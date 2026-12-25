@@ -97,7 +97,7 @@ async function restDayContext(db: D1Database, owner: string, request: CoachReque
   return "用户设置了这些日期不安排训练，排在这些日期的草稿无法保存，请避开。用户要求在这些日期训练时，请对方先在计划设置里开放日期。\n" + JSON.stringify(closed);
 }
 
-export async function coachReply(owner: string, request: CoachRequest, signal: AbortSignal): Promise<CoachResponse> {
+export async function coachReply(owner: string, request: CoachRequest, signal: AbortSignal, surface: "web" | "ios"): Promise<CoachResponse> {
   if (request.expectedOwner !== owner) throw new HttpError(403, "登录账号已切换，请刷新后重开对话。");
   const mealTurn = mealLoggingTurn(request);
   const alreadyRecorded = { reply: "刚才这餐已经记入饮食。", model: coachModel };
@@ -107,7 +107,7 @@ export async function coachReply(owner: string, request: CoachRequest, signal: A
   if (mealTurn?.kind === "missing-context") return clarifyMeal("你想补记的是哪一餐？请告诉我这餐吃了什么，或正在补充哪一条。");
   const question = request.messages.at(-1)?.content;
   if (request.intent === "chat" && question && !mealTurn) {
-    const reply = productHelpReply(question);
+    const reply = productHelpReply(question, surface);
     if (reply) return { reply, model: coachModel };
   }
   const available = credentials();

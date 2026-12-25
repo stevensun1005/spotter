@@ -89,7 +89,7 @@ export function SettingsHub({ page, open, close, name, cloud, account, children 
         <p className="settings-empty" role="status">没有匹配的设置</p> : <>
         <button type="button" className="settings-account settings-row" onClick={() => open("account")}>
           <span className="settings-account-avatar" aria-hidden="true">{account ? Array.from(name.trim())[0]?.toUpperCase() || "我" : <CircleUserRound size={25} />}</span>
-          <span><strong>{account ? name : "登录训练搭子"}</strong><small>{cloud}</small></span>
+          <span><strong>{account ? name : "登录训练搭子"}</strong><small>{account ? "账号 · " + cloud : cloud}</small></span>
           <ChevronRight className="settings-arrow" size={18} aria-hidden="true" />
         </button>
         {settingsGroups.map(({ title, ids }) => <SettingsRows key={ids[0]} title={title}>{ids.map(link)}</SettingsRows>)}

@@ -217,7 +217,7 @@ export function AiCoachPanel({ active, compact, onExpand, owner, today, selected
   const quotaResetsAt = limitMessage && (currentQuota?.monthlyRemaining === 0 ? currentQuota.monthlyResetsAt : currentQuota?.dailyResetsAt);
   const chatDate = includePlans ? contextDate ?? selectedDate : selectedDate;
   const lastTurn = turns.at(-1);
-  const helpReply = owner && !photo && !protein && !mealPhoto && (!savedDrink || savedDrink.duplicate)
+  const helpReply = owner && !revisionTarget && !photo && !protein && !mealPhoto && (!savedDrink || savedDrink.duplicate)
     ? productHelpReply(input) : undefined;
   const showSuggestions = Boolean(compact && !waiting && !limitMessage && !lastTurn && !mealPhoto && !photo && !protein && !optionsOpen);
 

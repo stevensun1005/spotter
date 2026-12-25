@@ -122,11 +122,11 @@ function get(user) {
   runtime.user = user;
   return route.GET(new Request(origin + "/api/ai-coach"));
 }
-function post(user, body, suppliedOrigin = origin) {
+function post(user, body, suppliedOrigin = origin, extraHeaders = {}) {
   runtime.user = user;
   return route.POST(new Request(origin + "/api/ai-coach", {
     method: "POST",
-    headers: { "Content-Type": "application/json", ...(suppliedOrigin ? { Origin: suppliedOrigin } : {}) },
+    headers: { "Content-Type": "application/json", ...(suppliedOrigin ? { Origin: suppliedOrigin } : {}), ...extraHeaders },
     body: JSON.stringify({ expectedOwner: user?.userId, ...body }),
   }));
 }
@@ -519,7 +519,11 @@ test("AI coach enables every signed-in account when configured and validates ide
 
 test("product help uses verified web or iPhone navigation without spending message quota", async (t) => {
   const { calls, charged, seedMessages, sqlite } = setup(t);
-  const ask = (content) => post(owner, { ...chat, messages: [{ role: "user", content }], mealLogging: {} });
+  const askFrom = (headers) => (content) =>
+    post(owner, { ...chat, messages: [{ role: "user", content }], mealLogging: {} }, origin, headers);
+  // Browsers send Sec-Fetch-Mode with every request. The iPhone app does not.
+  const ask = askFrom({ "Sec-Fetch-Mode": "cors" });
+  const askOnPhone = askFrom({});
   seedMessages(owner, date, 200);
   const lunch = await checked(ask("怎么记录午餐？"));
   assert.match(lunch.reply, /网页版.*\n1\. 打开首页的饮食记录/u);
@@ -550,13 +554,21 @@ test("product help uses verified web or iPhone navigation without spending messa
     ["怎么拉黑好友？", /权限设置.*黑名单/su],
     ["在哪里举报用户？", /举报.*拉黑/su],
     ["训练中怎么开始动作倒计时？", /iPhone App.*开始计时/su],
-    ["怎么切换专注训练界面？", /iPhone App.*训练偏好 → 训练界面/su],
+    ["怎么切换专注训练界面？", /网页版.*训练布局/su],
     ["怎么删除账号？", /权限与隐私 → 删除账号/u],
     ["怎么退出登录？", /退出当前账号/u],
     ["怎么设置碳循环？", /跟随营养目标/u],
     ["营养目标在哪？", /手动填写/u],
   ]) {
     assert.match((await checked(ask(question))).reply, answer);
+  }
+  for (const [question, answer] of [
+    ["怎么切换专注训练界面？", /iPhone App.*训练偏好 → 训练界面/su],
+    ["怎么开通知？", /iPhone App.*允许 iPhone 通知/su],
+    ["怎么开通知", /iPhone App.*允许 iPhone 通知/su],
+    ["我在网页上怎么添加训练计划？", /网页版.*全部计划/su],
+  ]) {
+    assert.match((await checked(askOnPhone(question))).reply, answer);
   }
   const unknown = await checked(ask("训练搭子里在哪里看睡眠评分？"));
   assert.match(unknown.reply, /还没找到这个功能/u);
