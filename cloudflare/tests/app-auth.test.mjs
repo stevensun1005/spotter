@@ -23,6 +23,7 @@ registerHooks({ resolve(specifier, context, next) {
 
 const { POST: signIn } = await import("../app/api/auth/sign-in/route.ts");
 const { POST: signOut } = await import("../app/api/auth/sign-out/route.ts");
+const { POST: signOutOthers } = await import("../app/api/auth/sign-out-others/route.ts");
 const { GET: state } = await import("../app/api/state/route.ts");
 const { GET: readProfile, PATCH: updateNickname } = await import("../app/api/auth/profile/route.ts");
 const { appSessionRecoveryPath, safeReturnPath, signInPath } = await import("../features/auth/paths.ts");
@@ -119,6 +120,23 @@ test("private preview identities come from valid, revocable D1 sessions, never r
   const next = await signIn(post("/api/auth/sign-in", sample[1]));
   runtime.cookie = next.headers.get("set-cookie").match(/^__Host-spotter_session=([a-f0-9]{64});/)[1];
   assert.equal((await state()).status, 200);
+
+  // Signing out the other devices keeps this login and never touches another account.
+  const sessions = () => sqlite.prepare("SELECT account_id AS id, COUNT(*) AS n FROM spotter_access_sessions GROUP BY account_id ORDER BY account_id").all().map(({ id, n }) => [id, n]);
+  const current = runtime.cookie;
+  runtime.cookie = undefined;
+  for (const user of [sample[1], sample[1], sample[0]]) assert.equal((await signIn(post("/api/auth/sign-in", user))).status, 200);
+  assert.deepEqual(sessions(), [["one", 1], ["two", 3]]);
+  const others = (expectedOwner, from) => signOutOthers(post("/api/auth/sign-out-others", { expectedOwner }, from));
+  assert.equal((await others(sample[1].id)).status, 401);
+  runtime.cookie = current;
+  assert.equal((await others(sample[0].id)).status, 403);
+  assert.equal((await others(sample[1].id, "https://cross-origin.invalid")).status, 403);
+  assert.deepEqual(sessions(), [["one", 1], ["two", 3]]);
+  assert.equal((await others(sample[1].id)).status, 200);
+  assert.deepEqual(sessions(), [["one", 1], ["two", 1]]);
+  assert.equal((await state()).status, 200);
+  sqlite.exec("DELETE FROM spotter_access_sessions WHERE account_id = 'one'");
 
   // The session slides forward at most once a day while it is used. The cookie outlives it, so only D1 ends a login.
   assert.match(next.headers.get("set-cookie"), /; Max-Age=34560000;/);

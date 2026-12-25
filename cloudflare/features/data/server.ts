@@ -78,7 +78,11 @@ function chunks<T>(rows: T[]) {
   return packets;
 }
 
-export async function importBackup(owner: string, file: Backup) {
+/**
+ * Adds what is missing and never replaces a record. `revivePlans` also brings back plans the owner deleted, for a restore
+ * the owner asked for. Deleted drafts stay deleted, because an old copy on another device must not return.
+ */
+export async function importBackup(owner: string, file: Backup, { revivePlans = false } = {}) {
   const db = database();
   const now = new Date().toISOString();
   const workouts = new Map(file.training.flatMap((row) => row.kind === "log" ? [[row.id, row.data] as const] : []));
@@ -94,7 +98,10 @@ export async function importBackup(owner: string, file: Backup) {
     ...chunks(file.training.map((item) => item.kind === "plan" ? { ...item, data: { ...item.data, shared: false } } : item)).map((chunk) => db.prepare(
       "INSERT INTO entries (owner, id, kind, payload, updated) " +
       "SELECT ?, json_extract(value,'$.id'), json_extract(value,'$.kind'), json_extract(value,'$.data'), ? FROM json_each(?) WHERE 1 " +
-      "ON CONFLICT(owner,id) DO NOTHING"
+      "ON CONFLICT(owner,id) DO " + (revivePlans
+        ? "UPDATE SET kind = excluded.kind, payload = excluded.payload, updated = excluded.updated " +
+          "WHERE entries.kind = 'deleted-plan' AND excluded.kind = 'plan'"
+        : "NOTHING")
     ).bind(owner, now, chunk)),
     ...chunks(library).map((chunk) => db.prepare(
       "INSERT INTO personal_library (owner, id, kind, day, payload, updated) " +

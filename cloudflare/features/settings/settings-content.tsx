@@ -4,6 +4,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { CalendarDays, ClipboardList, Download, HeartPulse, LifeBuoy, LogOut, Package, RefreshCw, ShieldCheck, UserRound, Users, Watch } from "lucide-react";
 import { DeleteAccount } from "@/features/auth/delete-account";
 import { signInPath, signOutEndpoint } from "@/features/auth/paths";
+import { SignOutOthers } from "./sign-out-others";
 import { OAuthControls } from "@/features/auth/oauth-controls";
 import { AISharingSettings } from "@/features/ai-coach/sharing-consent";
 import type { CoachConfig } from "@/features/ai-coach/model";
@@ -46,6 +47,7 @@ export function SettingsContent({ page, open, owner, name, onNicknameSaved, clou
         </a>
       </SettingsRows>
       <SettingsRows>
+        {owner && <SignOutOthers key={owner} owner={owner} />}
         {owner ? <form method="post" action={signOutEndpoint}>
           <button type="submit" className="settings-row">
             <span className="settings-icon" data-tone="slate"><LogOut size={18} aria-hidden="true" /></span>

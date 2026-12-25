@@ -54,6 +54,34 @@ export function scopeBackup(file: Backup, scope: DataScope): Backup {
     library, heart: scope === "training" ? file.heart : [] };
 }
 
+/**
+ * Splits a file into requests of at most `limit` bytes. A check-in travels with its heart rate, because the server skips
+ * heart rate whose check-in is not in the same request.
+ */
+export function splitBackup(file: Backup, limit = 2_000_000): Backup[] {
+  const encoder = new TextEncoder();
+  const parts: Backup[] = [];
+  let used = limit;
+  const add = (rows: Partial<Pick<Backup, "training" | "library" | "heart">>) => {
+    const size = encoder.encode(JSON.stringify(rows)).byteLength;
+    if (used + size > limit) { parts.push(emptyBackup()); used = 200; }
+    const part = parts[parts.length - 1];
+    part.training.push(...rows.training ?? []);
+    part.library.push(...rows.library ?? []);
+    part.heart.push(...rows.heart ?? []);
+    used += size;
+  };
+  const heart = new Map(file.heart.map((row) => [row.id, row]));
+  for (const row of file.training) {
+    const pulse = row.kind === "log" ? heart.get(row.id) : undefined;
+    if (pulse) heart.delete(row.id);
+    add({ training: [row], ...(pulse && { heart: [pulse] }) });
+  }
+  for (const row of file.library) add({ library: [row] });
+  for (const row of heart.values()) add({ heart: [row] });
+  return parts;
+}
+
 export const emptyBackup = (): Backup => ({ format: backingFormat, version: 1, training: [], library: [], heart: [] });
 
 export function libraryKey(item: LibraryItem) {

@@ -34,7 +34,7 @@ import type { PlanAssistantMode } from "@/features/ai-coach/mode-tabs";
 import { readActivitySummary } from "@/features/ai-coach/activity-summary";
 import { CoachSheet, type CoachSheetSize } from "@/features/ai-coach/coach-sheet";
 import { ImportView } from "@/features/import/import-view";
-import { accountDeletedPath, appSessionRecoveryPath, signInPath } from "@/features/auth/paths";
+import { accountDeletedPath, appSessionRecoveryPath, signInPath, takeReturnPath } from "@/features/auth/paths";
 import { clearDeletedAccountBrowserData, workoutClocksKey, workoutDraftsKey } from "@/features/auth/account-browser-data";
 import type { OAuthNotice } from "@/features/auth/oauth-ui";
 import type { WhoopStatus } from "@/features/heart/whoop";
@@ -173,6 +173,15 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
     url.searchParams.delete("auth");
     window.history.replaceState(window.history.state, "", url);
   }, [authNotice]);
+  useEffect(() => {
+    // Apple and Google sign-in end here. Continue to the page that asked for the sign-in, such as a friend invite.
+    const url = new URL(window.location.href);
+    if (!viewer || url.searchParams.get("auth") !== "signed-in") return;
+    const path = takeReturnPath();
+    if (path !== "/") { window.location.replace(path); return; }
+    url.searchParams.delete("auth");
+    window.history.replaceState(window.history.state, "", url);
+  }, [viewer]);
   const { display, changeDisplay } = useDisplayPreferences();
   const contactRemarks = useContactRemarks(viewer?.id);
   useAccountWorkoutPreferences(viewer?.id);
@@ -1078,7 +1087,7 @@ export default function Dashboard({ viewer, requiresSignIn, initialDate, initial
               disabled={!viewer || library.loading || Boolean(library.error)} save={saveProteinProducts}
               personalFoods={viewer ? proteinFoods.rows.filter((item) => item.kind === "food") : []}
               onUseAgent={() => openPlanAssistant("ai")} />}
-            data={<DataView enabled={Boolean(viewer)} saved={() => { void refresh(); void library.load(); }} importPlans={() => openSetting("planImport")} />}
+            data={<DataView owner={viewer?.id} saved={() => { void refresh(); void library.load(); }} importPlans={() => openSetting("planImport")} />}
             agent={<div className="feature-stack"><SettingsRows>
               <SettingsLink label="打开站内 AI 教练" detail="问答定制或自由对话" icon={Sparkles} onClick={() => openPlanAssistant("coach")} />
               <SettingsLink label="用自己的 AI" detail="提示词、Agent 连接和草稿" onClick={() => openPlanAssistant("ai")} />

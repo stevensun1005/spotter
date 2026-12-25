@@ -12,9 +12,15 @@ export function clearDeletedAccountBrowserData(owner: string, browser: Pick<Wind
     const local = browser.localStorage;
     const accountKeys = [workoutDraftsKey(owner), `spotter:nutrition-cache:${owner}`,
       `spotter:workout-reminder:${owner}`, `spotter:workout-reminder-delivered:${owner}`,
-      `spotter:anthropic-sharing:v1:${owner}`];
+      `spotter:anthropic-sharing:v1:${owner}`, `spotter:nutrition-preferences:${owner}`,
+      `spotter:account-workout:${encodeURIComponent(owner)}`];
     for (const key of accountKeys) local.removeItem(key);
     clearKeysWithPrefix(local, `spotter-checkin:${encodeURIComponent(owner)}:`);
+    // The gym list on screen belongs to the last account that used this browser. Remove it together with that marker,
+    // otherwise the next account to sign in would adopt it.
+    if (local.getItem("spotter:account-workout-owner") === JSON.stringify(owner)) {
+      for (const key of ["spotter:equipment", "spotter:account-workout-owner"]) local.removeItem(key);
+    }
   } catch { /* Browser storage may be unavailable. */ }
   try {
     clearKeysWithPrefix(browser.sessionStorage, `${workoutClocksKey(owner)}:clock:`);

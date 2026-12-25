@@ -3,9 +3,12 @@
 import { useState } from "react";
 import { Download, FileJson, FileSpreadsheet, Upload } from "lucide-react";
 import { asDate } from "@/shared/dates";
-import { backupLimit, backupSchema, dataScopes, scopeNames, type Backup, type DataScope } from "./model";
+import { backupSchema, dataScopes, scopeNames, splitBackup, type Backup, type DataScope } from "./model";
 
-export function DataView({ enabled, saved, importPlans }: { enabled: boolean; saved: () => void; importPlans: () => void }) {
+const fileLimit = 50_000_000;
+
+export function DataView({ owner, saved, importPlans }: { owner?: string; saved: () => void; importPlans: () => void }) {
+  const enabled = Boolean(owner);
   const [scope, setScope] = useState<DataScope>("all");
   const [file, setFile] = useState<Backup>();
   const [selection, setSelection] = useState(0);
@@ -17,7 +20,8 @@ export function DataView({ enabled, saved, importPlans }: { enabled: boolean; sa
   const canExport = enabled && (!includeDates || !dates.from || !dates.to || dates.from <= dates.to);
 
   function download(kind: DataScope, format: "json" | "csv", label: string) {
-    const query = new URLSearchParams({ scope: kind, format });
+    // A page left open must not hand over the records of whoever signed in since.
+    const query = new URLSearchParams({ scope: kind, format, ...(owner && { expectedOwner: owner }) });
     if (includeDates && dates.from) query.set("from", dates.from);
     if (includeDates && dates.to) query.set("to", dates.to);
     const Icon = format === "csv" ? FileSpreadsheet : Download;
@@ -32,7 +36,7 @@ export function DataView({ enabled, saved, importPlans }: { enabled: boolean; sa
     const revision = selection + 1;
     setSelection(revision); setFile(undefined); setMessage(""); setError("");
     if (!upload) return;
-    if (upload.size > backupLimit) { setError("文件超过 8 MB，请按类别或时间范围分开导入。"); return; }
+    if (upload.size > fileLimit) { setError("文件超过 50 MB，请按类别或时间范围分开导出后再恢复。"); return; }
     setBusy(true);
     try {
       const parsed = backupSchema.safeParse(JSON.parse((await upload.text()).replace(/^\uFEFF/, "")));
@@ -45,14 +49,31 @@ export function DataView({ enabled, saved, importPlans }: { enabled: boolean; sa
   async function restore() {
     if (!file || busy) return;
     setBusy(true); setError(""); setMessage("");
+    const parts = splitBackup(file);
+    let added = 0;
+    let skipped = 0;
+    let done = 0;
     try {
-      const response = await fetch("/api/data", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(file) });
-      const result = await response.json() as { added: number; skipped: number; error?: string };
-      if (!response.ok) throw new Error(result.error ?? "导入失败，请重试。");
-      setMessage("已导入 " + result.added + " 条，跳过 " + result.skipped + " 条已存在或未匹配的记录。");
-      setFile(undefined); setSelection((value) => value + 1); saved();
-    } catch (reason) { setError(reason instanceof Error ? reason.message : "导入失败，请重试。"); }
-    finally { setBusy(false); }
+      for (const part of parts) {
+        if (parts.length > 1) setMessage("正在恢复第 " + (done + 1) + " / " + parts.length + " 部分…");
+        const response = await fetch("/api/data?" + new URLSearchParams({ expectedOwner: owner ?? "" }), {
+          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(part) });
+        const result = await response.json() as { added: number; skipped: number; error?: string };
+        if (!response.ok) throw new Error(result.error ?? "导入失败，请重试。");
+        added += result.added;
+        skipped += result.skipped;
+        done++;
+      }
+      setMessage("已导入 " + added + " 条，跳过 " + skipped + " 条已存在或未匹配的记录。");
+      setFile(undefined); setSelection((value) => value + 1);
+    } catch (reason) {
+      setMessage("");
+      const text = reason instanceof Error && reason.name === "Error" ? reason.message : "导入中断，请检查网络。";
+      setError(done ? text + " 已导入 " + added + " 条，再点一次「确认恢复备份」会接着处理，不会重复。" : text);
+    } finally {
+      setBusy(false);
+      if (done) saved();
+    }
   }
 
   return <div className="feature-stack">
@@ -68,6 +89,7 @@ export function DataView({ enabled, saved, importPlans }: { enabled: boolean; sa
       <div className="exercise-toolbar">{download(scope, "json", "导出 " + scopeNames[scope] + " JSON")}</div>
       {!enabled && <p className="muted">登录后可以下载或恢复个人备份。</p>}
       <p className="muted">文件可能包含私人笔记、身体数据和心率。你可以先选类别，再下载要使用的数据。</p>
+      <p className="muted">备份不包含训练周期、编排偏好、手表训练摘要和自己上传的动作动图。周期可以在「训练周期」里打开后逐个导出，文件会带上编排偏好；已排入日历的训练包含在备份里。</p>
     </section>
     <section className="card padded feature-stack">
       <div className="section-head"><h2>导出表格</h2></div>
@@ -81,7 +103,7 @@ export function DataView({ enabled, saved, importPlans }: { enabled: boolean; sa
       <div className="section-head"><h2>恢复备份</h2></div>
       <label className="file-button">选择训练搭子备份 JSON<input key={selection} aria-label="选择训练搭子备份 JSON" type="file" accept=".json,application/json" disabled={!enabled || busy} onChange={(e) => void preview(e.target.files?.[0])} /></label>
       {file && <div className="feature-stack">
-        <p>训练 {file.training.length} 条 · 个人资料与记录 {file.library.length} 条 · 心率 {file.heart.length} 条。新增计划默认私密，已有记录保留。</p>
+        <p>训练 {file.training.length} 条 · 个人资料与记录 {file.library.length} 条 · 心率 {file.heart.length} 条。新增计划默认私密，已有记录保留，备份之后删除过的计划会恢复。</p>
         <div className="exercise-toolbar"><button className="button outline" disabled={busy} onClick={() => { setFile(undefined); setSelection((value) => value + 1); }}>取消</button>
           <button className="button primary" disabled={busy} onClick={() => void restore()}><Upload size={17} /> 确认恢复备份</button></div>
       </div>}

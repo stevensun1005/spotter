@@ -56,6 +56,7 @@ export function DeleteAccount({ owner, onDeleted }: { owner: string; onDeleted: 
     {open && <Dialog title="永久删除账号？" onClose={close} className="account-deletion-dialog">
       <div className="dialog-body feature-stack">
         <p>你在 App 和 Cloudflare 网页上共用的训练搭子账号会被永久删除。训练计划、打卡、饮食、身体和已同步的健康数据会一并删除。</p>
+        <p>想留一份记录，请先在「设置 → 数据与备份」导出。训练周期不在备份里，需要在「训练周期」逐个导出。</p>
         <p>所有设备都会退出登录，绑定的登录方式和共享关系会解除。此操作无法撤销。</p>
         {error && <p className="inline-error" role="alert">{error}</p>}
         {busy && <p className="muted" role="status">正在删除账号…</p>}
