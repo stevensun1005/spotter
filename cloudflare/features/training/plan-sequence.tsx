@@ -9,7 +9,7 @@ export function PlanSequence({ plan, onExercise }: { plan: Plan; onExercise?: (c
   const { data } = useCatalogue();
   const rest = defaultRest(plan, useWorkoutPreferences().defaultRest);
   return <div className="plan-sequence">
-    <p className="muted sequence-rest">同轮换动作休息 {rest} 秒 · 换站至少 {Math.max(60, rest)} 秒</p>
+    <p className="muted sequence-rest">同轮换动作最多休息 {rest} 秒 · 换站至少 {Math.max(60, rest)} 秒</p>
     {trainingBlocks(plan.exercises).map((block) => (
       <section className="sequence-block" key={block.moves[0]}>
         <div className="sequence-heading">

@@ -3,9 +3,10 @@
 import { useState } from "react";
 import { ExercisePicker } from "@/features/exercises/exercise-picker";
 import { fromCatalogue, useCatalogue, type ExerciseChoice } from "@/features/exercises/open-gym";
+import { parsePlanMove } from "@/features/exercises/move-name";
 import { exerciseTempo, tempoMaxLength, tempoNotationHint } from "@/features/exercises/tempo";
 import { Plus, Trash2 } from "lucide-react";
-import { defaultRest } from "@/features/training/sequence";
+import { defaultRest, groupLabel } from "@/features/training/sequence";
 import { useWorkoutPreferences } from "@/features/settings/workout-prefs";
 import { newMoveValues } from "./new-plan";
 import { categories, countOrTime, prescribedWeight, type Move, type Plan } from "./model";
@@ -35,6 +36,12 @@ export function PlanFields({ value, change, template = false, templates, allowSh
     }
     return changed;
   }));
+  // A1 in the name or in the original order also makes a group, so it goes when a group is typed or cleared.
+  const regroup = (item: Move, block: string): Partial<Move> => {
+    if (phaseOf(item) === "warmup") return { block: block || undefined };
+    const { name, cue } = parsePlanMove(item.name, { preserveQualifiers: true });
+    return { block: block || undefined, sourceSlot: undefined, name, cue: item.cue ?? cue };
+  };
   const share = !template && allowSharing && <label className="toggle-label"><input type="checkbox" checked={value.shared}
     onChange={(event) => edit("shared", event.target.checked)} /> 与搭子共享计划</label>;
 
@@ -98,7 +105,7 @@ export function PlanFields({ value, change, template = false, templates, allowSh
       <label>默认休息（秒）<input type="number" min={0} max={600} value={value.defaultRestSeconds ?? ""} placeholder={String(defaultRest(value, prefs.defaultRest))} onChange={(e) => edit("defaultRestSeconds", e.target.value === "" ? undefined : Number(e.target.value))} /></label>
     </>}
     {(!linked || ownExercises) && <>
-      <p className="muted">相邻动作填写相同组别和器械站时，会按轮循环。换动作使用默认休息，组间或轮间时长可单独指定。</p>
+      <p className="muted">相邻动作填写相同组别和器械站时，会按轮循环。换动作最多休息默认时长，动作写了更短的按更短的。组间或轮间时长可单独指定。</p>
       {([["warmup", "热身动作"], ["work", "正式动作"]] as const).map(([phase, title]) => <section key={phase} className="feature-stack" aria-label={title}>
         <div className="field-title"><strong>{title}</strong><button type="button" className="button subtle small"
           disabled={value.exercises.length >= 30} onClick={() => setPicker(phase)}><Plus size={16} />{phase === "warmup" ? "添加热身" : "添加动作"}</button></div>
@@ -108,7 +115,8 @@ export function PlanFields({ value, change, template = false, templates, allowSh
           <button type="button" className="icon-button" aria-label={"移除动作 " + (index + 1)} onClick={() => edit("exercises", value.exercises.filter((_, i) => i !== index))}><Trash2 size={17} /></button>
         </div>
         <div className="field-grid">
-          <label>组别<input maxLength={4} pattern="[A-Z](?:-[2-9]|-[12][0-9]|-30)?" placeholder="如 A 或 A-2；留空为独立动作" value={item.block ?? ""} onChange={(e) => editMove(index, { block: e.target.value.toUpperCase() || undefined })} /></label>
+          <label>组别<input maxLength={4} pattern="[A-Z](?:-[2-9]|-[12][0-9]|-30)?" placeholder="如 A 或 A-2；留空为独立动作" value={groupLabel(item) ?? ""}
+            onChange={(e) => editMove(index, regroup(item, e.target.value.toUpperCase()))} /></label>
           <label>器械站<input maxLength={60} placeholder="如 哑铃＋可调凳" value={item.station ?? ""} onChange={(e) => editMove(index, { station: e.target.value || undefined })} /></label>
         </div>
         <div className="field-title">

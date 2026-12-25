@@ -18,15 +18,23 @@ export function isWarmupMove(move: Pick<Move, "name" | "block" | "sourceSlot">) 
   return move.block?.split("-")[0] === "W" || /^(?:W\d*|[A-Z]-warmup)$/.test(slot);
 }
 
-// Contiguous group IDs define circuits. An ungrouped move is always its own block.
+/** The group of a move. A plan without groups can still number its supersets, as in A1 卧推 and A2 划船. */
+export function groupLabel(move: Pick<Move, "name" | "block" | "sourceSlot">) {
+  if (move.block || isWarmupMove(move)) return move.block;
+  const slot = move.sourceSlot ?? parsePlanMove(move.name).sourceSlot;
+  return slot && /^[A-Z]\d+$/.test(slot) ? slot[0] : undefined;
+}
+
+// Contiguous group IDs define circuits. An ungrouped move is always its own block, and a warm-up comes before the round it prepares.
 export function trainingBlocks(exercises: Move[]): TrainingBlock[] {
   const blocks: TrainingBlock[] = [];
   const counters = new Map<string, number>();
   exercises.forEach((move, index) => {
-    const label = move.block;
+    const label = groupLabel(move);
     const phase = label?.split("-")[0];
     const last = blocks.at(-1);
-    const continuing = label && last?.label === label && last.station === move.station;
+    const continuing = label && last?.label === label && last.station === move.station &&
+      isWarmupMove(exercises[index - 1]) === isWarmupMove(move);
     const block: TrainingBlock = continuing ? last : { label, station: move.station, moves: [], slots: [], rounds: 0 };
     if (!continuing) blocks.push(block);
     const number = phase ? (counters.get(phase) ?? 0) + 1 : 0;
@@ -65,7 +73,10 @@ export function restFor(plan: Plan, from: SetPosition, to: SetPosition): { secon
   const block = blocks.find((item) => item.moves.includes(from.move))!;
   const next = blocks.find((item) => item.moves.includes(to.move))!;
   const fallback = defaultRest(plan);
-  if (block === next && from.row === to.row && from.move !== to.move) return { seconds: fallback, kind: "换动作" };
+  // A1 to A2 rests the default time at most. The rest of the last movement of a round counts for the round.
+  if (block === next && from.row === to.row && from.move !== to.move) {
+    return { seconds: Math.min(plan.exercises[from.move].restSeconds ?? fallback, fallback), kind: "换动作" };
+  }
   if (block !== next && block.station && next.station && block.station !== next.station) {
     return { seconds: Math.max(60, fallback, plan.exercises[from.move].restSeconds ?? 0), kind: "换站" };
   }
@@ -83,11 +94,11 @@ export function restAfterSet(plan: Plan, from: SetPosition, to: SetPosition, pre
   const pause = restFor({ ...plan, defaultRestSeconds: override ?? defaultRest(plan, preferences.defaultRest) }, from, to);
   if (override !== undefined || plan.defaultRestSeconds !== undefined || pause.kind === "换站") return pause;
   const { warmupRest, transitionRest } = preferences;
-  const prescribed = plan.exercises[from.move].restSeconds !== undefined;
+  const own = plan.exercises[from.move].restSeconds;
+  const prescribed = own !== undefined;
   if (warmup && warmupRest !== null && !prescribed) return { ...pause, seconds: warmupRest };
-  // The rest of a superset counts for its rounds, so it says nothing about the step from A1 to A2.
   const nextMove = pause.kind === "换动作" || pause.kind === "组间休息" && from.move !== to.move && !prescribed;
-  return nextMove && transitionRest !== null ? { kind: "换动作", seconds: transitionRest } : pause;
+  return nextMove && transitionRest !== null ? { kind: "换动作", seconds: Math.min(own ?? transitionRest, transitionRest) } : pause;
 }
 
 export function blockTitle(block: TrainingBlock) {

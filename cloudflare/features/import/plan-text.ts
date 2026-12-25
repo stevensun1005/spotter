@@ -12,13 +12,14 @@ const setUnit = "(?:组(?!间|休|歇)|sets?\\b(?!\\s*rest))";
 const countUnit = "次|reps?\\b";
 // 每侧10次 is ten repetitions, done on both sides.
 const side = "(?:(?:左右)?(?:每侧|每边|每腿|每手|单侧|单边|各))";
-// 卧推4×8 has no space, so the name ends at its last letter or bracket. A1卧推 keeps its number.
-const gap = "\\s*(?:[：:|]\\s*|\\s+|(?<=[\\p{L}）)」】]))";
+// 卧推4×8 has no space, so the name ends at its last letter or bracket. A1卧推 keeps its number. 深蹲 60kg，4×8 has a comma.
+const gap = "\\s*(?:[：:|，,]\\s*|\\s+|(?<=[\\p{L}）)」】]))";
 // 哑铃卧推 3×10 · 深蹲 4组 每组8次 · Overhead Press 3 sets of 10 · 平板支撑 3×1分钟 · 深蹲 | 4 | 8. A number with a weight unit is never the repetitions.
-const setsFirst = new RegExp("^(.+?)" + gap + "(\\d{1,2})\\s*(?:(?:组|sets?\\b)\\s*[，,、|]?\\s*(?:" + by + "|每组|of\\b)?\\s*|" + by + "\\s*|\\|\\s*)(?:" + side + "\\s*)?" +
-  "(\\d{1,3})(?![\\d.]|\\s*(?:kg|lb|公斤|千克|磅))(?:" + range + "(\\d{1,3}))?\\s*(" + minuteUnit + "|" + secondUnit + "|" + countUnit + ")?(.*)$", "iu");
+const notWeight = "(?!\\d|\\.\\d|\\s*(?:kg|lb|公斤|千克|磅))";
+const setsFirst = new RegExp("^(.+?)" + gap + "(\\d{1,2})\\s*(?:(?:组|sets?\\b)\\s*[，,、|/]?\\s*(?:" + by + "|每组|of\\b)?\\s*|" + by + "\\s*|\\|\\s*)(?:" + side + "\\s*)?" +
+  "(\\d{1,3})" + notWeight + "(?:" + range + "(\\d{1,3})" + notWeight + ")?\\s*(" + minuteUnit + "|" + secondUnit + "|" + countUnit + ")?(.*)$", "iu");
 // 卧推 每组8次 4组 · 卧推 8次×4组 · 平板支撑 60秒 3组. The units are required, because 8×4 alone means eight sets.
-const repsFirst = new RegExp("^(.+?)" + gap + "(?:每组\\s*)?(?:" + side + "\\s*)?(\\d{1,3})(?:" + range + "(\\d{1,3}))?\\s*(" + minuteUnit + "|" + secondUnit + "|" + countUnit + ")(?:\\s*(\\d{1,2})\\s*秒)?" +
+const repsFirst = new RegExp("^(.+?)" + gap + "(?:每组\\s*)?(?:" + side + "\\s*)?(\\d{1,3})(?:" + range + "(\\d{1,3}))?\\s*(" + minuteUnit + "|" + secondUnit + "|" + countUnit + ")" +
   "\\s*(?:" + by + "|[，,、])?\\s*(?:共|做)?\\s*(\\d{1,2})\\s*" + setUnit + "(.*)$", "iu");
 // 卧推 12×4组 names its sets, so the other number is the repetitions.
 const setsNamed = new RegExp("^(.+?)" + gap + "(\\d{1,3})(?:" + range + "(\\d{1,3}))?\\s*" + by + "\\s*(\\d{1,2})\\s*" + setUnit + "(.*)$", "iu");
@@ -27,7 +28,10 @@ const weightFirst = new RegExp("^(.+?)\\s*[：:|]?\\s*" + weightText + "\\s*" + 
 const trailingWeight = new RegExp("^(.*?[^\\s，,：:@|])[\\s，,：:@|]*" + weightText + "$", "i");
 // 100kg 深蹲. Without the space, as in 20kg壶铃摆荡, the weight belongs to the name.
 const leadingWeight = new RegExp("^" + weightText + "\\s+(.+)$", "i");
-const restTime = new RegExp("(?:休息|间歇|\\brest)[^\\d\\n]{0,6}(\\d{1,3}(?:\\.\\d)?)(?:" + range + "\\d{1,3}(?:\\.\\d)?)?\\s*(" + minuteUnit + "|" + secondUnit + ")(?:\\s*(\\d{1,2})\\s*(?:秒|s\\b))?|\\d{1,3}\\s*(?:" + minuteUnit + "|" + secondUnit + ")\\s*(?:休息|间歇|rest)", "i");
+// 卧推（60kg）4×8, 哑铃卧推（每手20kg）4×10. In 卧推（上斜，60kg） the other words belong to the name.
+const bracketWeight = new RegExp("^(.*?\\S)\\s*[（(]([^（）()\\d]*)" + weightText + "([^（）()\\d]*)[）)]$", "i");
+const aboutWeight = /^(?:(?:每|单)[手只侧边个](?:重量|负重|配重)?|[/／]?[手只侧边个]|负重|重量|配重|each(?: hand| side)?|per hand)?$/i;
+const restTime = new RegExp("(?:休息|间歇|\\brest)[^\\d\\n]{0,6}(\\d{1,3}(?:\\.\\d)?)(?:" + range + "\\d{1,3}(?:\\.\\d)?)?\\s*(" + minuteUnit + "|" + secondUnit + ")(?:\\s*\\d{1,2}\\s*(?:秒|s\\b))?|\\d{1,3}\\s*(?:" + minuteUnit + "|" + secondUnit + ")\\s*(?:休息|间歇|rest)", "i");
 const looksLikeSets = /\d\s*(?:组|sets?\b|次|reps?\b|[×xX*]\s*(?:\d|力竭|max\b|amrap\b)|kg|公斤|千克|lbs?\b|磅)/i;
 
 // @8 or RPE 7.5 is the effort. @60kg is a weight, @6RM and @75-80% are loads, @2RIR counts what is left, and @3-1-1 is a tempo.
@@ -58,8 +62,8 @@ function readSets(line: string) {
   if (!swapped || /(?:休息|间歇|rest)\s*[：:]?\s*$/i.test(swapped[1])) return;
   // 胸背训练 60分钟 共18组 describes the whole training.
   if (isMinutes(swapped[4]) && Number(swapped[2]) >= 10 && (/共\s*\d+\s*组/.test(line) || /(?:训练|日|day)\s*$/i.test(swapped[1]))) return;
-  const [, name, low, high, unit, extra, sets, rest] = swapped;
-  return { name, sets, low, high, unit, extra, rest };
+  const [, name, low, high, unit, sets, rest] = swapped;
+  return { name, sets, low, high, unit, rest };
 }
 
 // 每个动作3组12次 and 热身2组15次 describe the training without naming a movement.
@@ -71,13 +75,27 @@ const notAMove = /^(?:(?:每个|每项|所有|全部|其他|其它|其余|以上
 const wholeAmount = /共\s*\d+\s*组|\d+\s*组动作/g;
 const warmUp = /^(?:热身|拉伸|有氧|跑步|慢跑|快走|爬坡|单车|椭圆机|划船机|warm|cool|stretch|cardio|treadmill|run)\D{0,12}\d/i;
 
+const asSeconds = (minutes: number, more = 0) => Math.round(minutes * 60) + more + "秒";
+const minutesAndSeconds = new RegExp("(\\d{1,2})\\s*(?:分钟?|min(?:ute)?s?)\\s*(\\d{1,2})\\s*(?:" + secondUnit + ")", "gi");
+const partMinutes = new RegExp("(?<![\\d.]|\\d" + range + ")(\\d{1,2}\\.\\d)\\s*(?:" + minuteUnit + ")", "gi");
+
+/** Writes 1分30秒 and 1.5分钟 as seconds, and the tempo 30X1 as 3-0-X-1, which would otherwise be 30 sets. */
+const plainLine = (line: string) => line
+  .replace(minutesAndSeconds, (_, minute, second) => asSeconds(Number(minute), Number(second)))
+  .replace(partMinutes, (_, minute) => asSeconds(Number(minute)))
+  .replace(/((?:tempo|节奏|节拍)\s*[:：=]?\s*)(\d)(\d)x(\d)(?!\d)/gi, "$1$2-$3-X-$4");
+
 /** `partly` says that the line holds more than the movement that was read. */
-function readMove(line: string): { move: Move; partly: boolean } | undefined {
+function readMove(written: string): { move: Move; partly: boolean } | undefined {
+  const line = plainLine(written);
   const found = readSets(line);
   if (!found) return;
   const { sets, low, high, unit } = found;
-  // A1. and B2) order the movements of a superset.
-  let name = found.name.replace(/[|：:，,\s–—-]+$/, "").replace(/^[A-Ha-h]\d[.)、：:]\s*/, "");
+  // A1. and B2) order the movements of a superset, like A1 without the mark.
+  let name = found.name.replace(/[|：:，,\s–—-]+$/, "").replace(/^([A-Ha-h]\d)[.)）、：:]\s*/, (_, slot) => slot.toUpperCase() + " ");
+  // 深蹲 节奏 3010 5×5
+  const paced = tempoFromCue(name);
+  if (paced) name = name.replace(/[\s，,、]*(?:tempo|节奏|节拍)\s*[:：=]?[\s\dx/／–-]*$/i, "");
   if (notAMove.test(name.trim()) || notAName.test(name)) return;
   // A second movement on the line keeps its own weight and rest.
   const second = readSets(found.rest.replace(/^[\s，,、;；+＋]+/, ""));
@@ -88,17 +106,21 @@ function readMove(line: string): { move: Move; partly: boolean } | undefined {
   if (trailing) { name = trailing[1]; weight = [trailing[2], trailing[3]]; }
   const leading = weight ? undefined : leadingWeight.exec(name);
   if (leading) { name = leading[3]; weight = [leading[1], leading[2]]; }
-  // 1分30秒 is one duration.
-  const extra = isMinutes(unit) ? Number(found.extra ?? /^\s*(\d{1,2})\s*秒/.exec(rest)?.[1] ?? 0) : 0;
-  const seconds = isMinutes(unit) ? Number(low) * 60 + extra : isSeconds(unit) ? Number(low) : 0;
+  const inside = weight ? undefined : bracketWeight.exec(name);
+  if (inside) {
+    const note = (inside[2] + inside[5]).replace(/^[\s，,、：:]+|[\s，,、：:]+$/g, "");
+    name = inside[1] + (aboutWeight.test(note) ? "" : "（" + note + "）");
+    weight = [inside[3], inside[4]];
+  }
+  const seconds = isMinutes(unit) ? Number(low) * 60 : isSeconds(unit) ? Number(low) : 0;
   const pause = restTime.exec(rest);
-  const restSeconds = pause?.[1] ? Math.round(Number(pause[1]) * (isMinutes(pause[2]) ? 60 : 1)) + (isMinutes(pause[2]) ? Number(pause[3] ?? 0) : 0) : undefined;
+  const restSeconds = pause?.[1] ? Math.round(Number(pause[1]) * (isMinutes(pause[2]) ? 60 : 1)) : undefined;
   const cue = sideCue(partly ? line.slice(0, line.length - found.rest.length) + rest : line, name);
   const targetRpe = Number(effort.exec(rest)?.[1] ?? 0);
   const checked = planMoveSchema.safeParse({
     ...moveBlank(), name, sets: Number(sets), reps: seconds ? 0 : Number(low),
     ...(high && !seconds ? { repsMax: Number(high) } : {}),
-    seconds, tempo: tempoFromCue(rest),
+    seconds, tempo: tempoFromCue(rest) ?? paced,
     ...(cue ? { cue } : {}),
     ...(targetRpe >= 1 ? { targetRpe } : {}),
     ...(restSeconds !== undefined && restSeconds <= 600 ? { restSeconds } : {}),
@@ -111,6 +133,7 @@ function readMove(line: string): { move: Move; partly: boolean } | undefined {
 function sideCue(line: string, name: string) {
   const notes: string[] = [];
   if (new RegExp(weightText + "\\s*(?:[/／]\\s*(?:每?只?手|side|hand)|每[只手]|一只|单手|each\\b|per hand\\b)|(?:每手|单手|每只)\\s*" + weightText, "i").test(line)) notes.push("每手重量");
+  else if (/每侧(?:重量|配重|负重)/.test(line)) notes.push("每侧重量");
   const reps = new RegExp("(" + side + ")\\s*\\d{1,3}(?:" + range + "\\d{1,3})?\\s*(?!\\s*(?:\\d|kg|lb|公斤|千克|磅))", "u").exec(line);
   if (/\d\s*(?:次|reps?)?\s*(?:[/／]\s*(?:单?侧|每侧|边|腿)|(?:per|each) (?:side|leg)\b)/i.test(line)) notes.push("每侧分别做");
   else if (reps && !notes.length) notes.push(reps[1].replace("左右", "") === "各" ? "左右各做" : reps[1] + "分别做");

@@ -1,4 +1,5 @@
 import { dateSchema, shortDate } from "@/shared/dates";
+import { parsePlanMove } from "@/features/exercises/move-name";
 import type { Plan } from "@/features/plans/model";
 import { useWorkoutPreferences } from "@/features/settings/workout-prefs";
 import { blockTitle, defaultRest, isWarmupMove, restFor, trainingBlocks } from "@/features/training/sequence";
@@ -33,7 +34,7 @@ function PlannedSession({ plan: draft, edit }: { plan: Plan; edit?: () => void }
           <ul>{block.moves.map((i, n) => {
             const move = plan.exercises[i];
             const repetitions = move.seconds ? move.seconds + " 秒" : move.reps + (move.repsMax ? "–" + move.repsMax : "") + " 次";
-            return <li key={i}>{block.label && block.slots[n] + " · "}{move.name || "待填写动作"} · {move.sets} 组 × {repetitions}</li>;
+            return <li key={i}>{block.label && block.slots[n] + " · "}{parsePlanMove(move.name, { preserveQualifiers: true }).name || "待填写动作"} · {move.sets} 组 × {repetitions}</li>;
           })}</ul>
           {[betweenMoves, betweenRounds, transition && { ...transition, kind: "到下一组动作 · " + transition.kind }]
             .map((rest, i) => rest && <div className="muted" key={i}><small>{rest.kind} {rest.seconds} 秒</small></div>)}

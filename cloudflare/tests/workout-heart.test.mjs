@@ -412,6 +412,26 @@ test("workout circuits alternate by round, skip missing sets, and finish before 
   assert.deepEqual(training.sessionSchema.parse(adjusted), adjusted);
 });
 
+test("numbered names alternate as a superset, and a warm-up is finished first", async () => {
+  const { groupLabel, nextSet, restFor } = await import("../features/training/sequence.ts");
+  const move = (name, more = {}) => ({ name, sets: 2, weight: 20, unit: "kg", reps: 10, seconds: 0, ...more });
+  const order = (exercises) => {
+    const plan = { exercises };
+    const rows = exercises.map(({ sets }) => Array.from({ length: sets }, () => ({ done: false })));
+    const names = [];
+    for (let at = nextSet(plan, rows); at; at = nextSet(plan, rows, at)) { rows[at.move][at.row].done = true; names.push(exercises[at.move].name.split(" ")[0] + "-" + (at.row + 1)); }
+    return names.join(" ");
+  };
+  assert.equal(order([move("A1 哑铃卧推"), move("A2 坐姿划船"), move("B1 弯举")]), "A1-1 A2-1 A1-2 A2-2 B1-1 B1-2");
+  assert.equal(order([move("W1 开合跳"), move("W2 弹力带拉开")]), "W1-1 W1-2 W2-1 W2-2");
+  assert.equal(order([move("空杆", { block: "A", sourceSlot: "A-warmup" }), move("卧推", { block: "A", sourceSlot: "A1" }), move("划船", { block: "A", sourceSlot: "A2" })]),
+    "空杆-1 空杆-2 卧推-1 划船-1 卧推-2 划船-2");
+  assert.deepEqual([move("卧推"), move("A1 卧推"), move("卧推", { block: "B-2" }), move("W1 开合跳")].map(groupLabel), [undefined, "A", "B-2", undefined]);
+  // Between the movements of a round the default is the longest rest, and a movement may ask for less.
+  const between = (restSeconds) => restFor({ defaultRestSeconds: 60, exercises: [move("A1 卧推", { restSeconds }), move("A2 划船", { restSeconds: 90 })] }, { move: 0, row: 0 }, { move: 1, row: 0 }).seconds;
+  assert.deepEqual([0, 10, 90, undefined].map(between), [0, 10, 60, 60]);
+});
+
 test("clean exercise labels and regrouped plans preserve previously completed sets", async () => {
   const { refreshDraftPlan } = await import("../features/training/refresh-plan.ts");
   const { parsePlanMove } = await import("../features/exercises/move-name.ts");

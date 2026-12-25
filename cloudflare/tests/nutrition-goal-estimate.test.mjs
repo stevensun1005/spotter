@@ -370,6 +370,14 @@ test("body fat and age are read as of the day asked for", () => {
   assert.equal(readBodyFat(rows, "2027-03-01"), undefined);
   assert.equal(readBodyFat([], through), undefined);
   assert.equal(readBodyInputs(rows, through).weightKg, 79.5);
+  // Readings of one day that arrived together from Apple Health are told apart by when they were taken.
+  const morning = { kind: "nutrition", id: "m", date: through, updated: "2026-11-28T09:00:00.000Z", appleHealth: { measuredAt: through + "T12:00:00.000Z" } };
+  const evening = { ...morning, id: "e", appleHealth: { measuredAt: through + "T23:00:00.000Z" } };
+  for (const order of [[morning, evening], [evening, morning]]) {
+    const readings = order.flatMap((row) => { const late = row === evening; return [{ ...row, entry: { type: "weight", kg: late ? 72.6 : 71.2 } }, { ...row, entry: { type: "measurement", metric: "fat", value: late ? 19.5 : 18 } }]; });
+    assert.equal(readBodyInputs(readings, through).weightKg, 72.6);
+    assert.equal(readBodyFat(readings, through).percent, 19.5);
+  }
   assert.equal(ageOn({ age: 30, ageAsOf: "2024-12-01" }, through), 31);
   assert.equal(ageOn({ age: 30, ageAsOf: "2024-11-27" }, through), 32);
   assert.equal(ageOn({ age: 30 }, through), 30);

@@ -115,6 +115,9 @@ test("questions about training, food and the body are left for the coach", () =>
     "体重不降怎么改饮食",
     "肩膀不舒服怎么换动作",
     "怎么把训练改成四分化",
+    "停练两周后怎么重新开始训练",
+    "胸背训练计划怎么轮换",
+    "哪里有低卡早餐",
   ]) {
     assert.equal(topicOf(question), undefined, question);
   }

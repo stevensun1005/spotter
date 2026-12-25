@@ -6,7 +6,7 @@ import { Trash2 } from "lucide-react";
 import { ClientError, errorText } from "@/shared/client";
 import { useLibrary } from "@/features/library/use-library";
 import { circumferenceMeasurements, compositionMeasurements, measurements, type BodyMetric } from "./measurements";
-import { readBodyInputs, type AnatomyVariant } from "./profile";
+import { readBodyInputs, takenAt, type AnatomyVariant } from "./profile";
 import { bodyNumber, BodyProfileForm } from "./profile-form";
 
 const rowsPerPage = 30;
@@ -41,10 +41,10 @@ export function BodyView({ enabled, today, revision, onProfileSaved }: {
   const showValue = (amount: number) => [bodyNumber.format(amount), details.unit].filter(Boolean).join(" ");
   const rows = body.rows.flatMap((row) => {
     if (row.kind !== "nutrition") return [];
-    if (row.entry.type === "weight" && metric === "weight") return [{ date: row.date, id: row.id, value: row.entry.kg, updated: row.updated }];
-    if (row.entry.type === "measurement" && row.entry.metric === metric) return [{ date: row.date, id: row.id, value: row.entry.value, updated: row.updated }];
+    if (row.entry.type === "weight" && metric === "weight") return [{ date: row.date, id: row.id, value: row.entry.kg, updated: row.updated, taken: takenAt(row) }];
+    if (row.entry.type === "measurement" && row.entry.metric === metric) return [{ date: row.date, id: row.id, value: row.entry.value, updated: row.updated, taken: takenAt(row) }];
     return [];
-  }).sort((a, b) => a.date.localeCompare(b.date) || a.updated.localeCompare(b.updated));
+  }).sort((a, b) => a.date.localeCompare(b.date) || a.taken.localeCompare(b.taken));
   const latest = rows.at(-1);
   // The date of a corrected reading must not carry over to the next new one.
   function stopEditing() {
@@ -121,7 +121,7 @@ export function BodyView({ enabled, today, revision, onProfileSaved }: {
             <button type="button" className="button outline small" disabled={busy} onClick={() => void remove(row)}>确认删除</button>
             <button type="button" className="button subtle small" disabled={busy} onClick={() => setRemoving("")}>取消</button>
           </div> : <div className="nutrition-row-actions">
-          <button type="button" className="button outline small" disabled={busy} onClick={() => { setRemoving(""); setId(row.id); setEditedRevision(row.updated); setDate(row.date); setValue(String(row.value)); setStatus("正在编辑 " + row.date + " 的记录"); }}>编辑</button>
+          <button type="button" className="button outline small" disabled={busy} onClick={() => { setRemoving(""); setId(row.id); setEditedRevision(row.updated); setDate(row.date); setValue(String(Math.round(row.value * 100) / 100)); setStatus("正在编辑 " + row.date + " 的记录"); }}>编辑</button>
             <button type="button" className="icon-button" aria-label={"删除 " + row.date + " 的" + details.name} disabled={busy} onClick={() => setRemoving(row.id)}><Trash2 size={16} aria-hidden="true" /></button>
           </div>}
         </div>)}

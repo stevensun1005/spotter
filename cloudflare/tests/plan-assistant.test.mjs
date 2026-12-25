@@ -112,6 +112,34 @@ test("text and JSON inputs preserve the same prescription fields used by agent d
   assert.equal(video.shared, false);
 });
 
+test("pasted lines keep the weight, the rest and the tempo in the ways people write them", () => {
+  const read = (line) => {
+    const [{ exercises: [item] }] = parseImport(line, today);
+    return [item.name, item.sets, item.seconds ? item.seconds + "s" : item.reps, item.weight, item.repsMax, item.restSeconds, item.tempo, item.cue].filter((value) => value !== undefined);
+  };
+  for (const [line, ...expected] of [
+    // A weight after a dash is not the upper end of the repetitions.
+    ["卧推 4×8 - 60kg", "卧推", 4, 8, 60], ["Squat – 5 x 5 – 100kg", "Squat", 5, 5, 100], ["Bench Press 4x8-10. Rest 90 sec", "Bench Press", 4, 8, 0, 10, 90],
+    // 30X1 is a tempo, not 30 sets.
+    ["深蹲 5×5 100kg 休息90秒 节奏 30X1", "深蹲", 5, 5, 100, 90, "3-0-X-1"], ["深蹲 节奏30X1 5×5", "深蹲", 5, 5, 0, "3-0-X-1"],
+    ["划船 3×10 rest 1min30s", "划船", 3, 10, 0, 90], ["划船 3×10 休息1-1.5分钟", "划船", 3, 10, 0, 60], ["平板支撑 3×1.5分钟", "平板支撑", 3, "90s", 0],
+    ["卧推（60kg）4×8", "卧推", 4, 8, 60], ["哑铃卧推（每手20kg）4×10", "哑铃卧推", 4, 10, 20, "每手重量"], ["卧推（上斜，60kg）4×8", "卧推（上斜）", 4, 8, 60],
+    ["深蹲 100公斤，5组×5次", "深蹲", 5, 5, 100], ["深蹲，4×8，60kg，休息90秒", "深蹲", 4, 8, 60, 90], ["卧推 4组/15次", "卧推", 4, 15, 0],
+    ["杠铃深蹲 4×10 每侧重量20kg", "杠铃深蹲", 4, 10, 20, "每侧重量"], ["b2）飞鸟 3×12", "B2 飞鸟", 3, 12, 0],
+  ]) assert.deepEqual(read(line), expected, line);
+  for (const line of ["冲刺30秒，慢跑90秒，8组", "热身，2组15次", "每个动作，3组12次", "胸肌，每周2次，16组"]) assert.deepEqual(unreadImportLines(line), [line]);
+});
+
+test("a JSON plan may leave optional fields empty and number its supersets", () => {
+  const move = { name: "卧推", sets: 3, reps: 8, seconds: 0, weight: 60, unit: "kg" };
+  const plan = { title: "推日", date: today, minutes: 40, category: "力量训练", video: "", exercises: [move] };
+  const [read] = parseImport(JSON.stringify({ ...plan, templateId: null, exercises: [{ ...move, repsMax: null, restSeconds: null, cue: "", tempo: " ", fixedLoad: false, block: "a1" }] }), today);
+  assert.equal(read.shared, false);
+  assert.deepEqual(JSON.parse(JSON.stringify(read.exercises)), [{ ...move, sourceSlot: "A1", block: "A" }]);
+  // An empty name or a missing number is still a mistake.
+  for (const broken of [{ ...move, sets: null }, { ...move, reps: "" }]) assert.throws(() => parseImport(JSON.stringify({ ...plan, exercises: [broken] }), today), /不符合格式/);
+});
+
 test("pasted lines keep weights, minutes and rest, and unread lines are reported", () => {
   const move = (line) => {
     const [{ exercises: [item] }] = parseImport(line, today);
@@ -202,6 +230,6 @@ test("pasted lines keep weights, minutes and rest, and unread lines are reported
   // Cardio with its minutes is listed, and is neither the length nor the name of the training.
   const mixed = "热身 10分钟\n**划船** — 4×8\nA1. 卧推 4×8\n跑步机 20分钟\n预计时长：60分钟";
   const [day] = parseImport(mixed, today);
-  assert.deepEqual([day.title, day.minutes, ...day.exercises.map(({ name }) => name)], ["导入的力量训练", 60, "划船", "卧推"]);
+  assert.deepEqual([day.title, day.minutes, ...day.exercises.map(({ name }) => name)], ["导入的力量训练", 60, "划船", "A1 卧推"]);
   assert.deepEqual(unreadImportLines(mixed), ["热身 10分钟", "跑步机 20分钟"]);
 });

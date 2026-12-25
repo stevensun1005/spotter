@@ -124,8 +124,10 @@ test("only details of the shake continue an unfinished record", () => {
 });
 
 test("a message about a whole meal is told apart from one about the shake alone", () => {
-  for (const text of ["早餐吃了两个鸡蛋，喝了一杯蛋白粉", "喝了一杯蛋白粉，还吃了一根香蕉", "午饭是鸡胸饭，喝了一杯蛋白粉", "晚餐：牛排，喝了蛋白粉"])
+  for (const text of ["早餐吃了两个鸡蛋，喝了一杯蛋白粉", "喝了一杯蛋白粉，还吃了一根香蕉", "午饭是鸡胸饭，喝了一杯蛋白粉", "晚餐：牛排，喝了蛋白粉",
+    "喝了一杯蛋白粉和两个鸡蛋", "喝了一杯蛋白粉加一根香蕉", "喝了一杯 Whey，还有3片吐司"])
     assert.equal(reportsOtherFood(text), true, text);
   for (const text of ["喝了一杯蛋白粉", "吃完晚饭喝了一杯蛋白粉", "刚吃了饭，喝了一杯蛋白粉", "吃过早餐后喝了一杯蛋白粉", "没吃早餐，喝了一杯蛋白粉",
-    "没吃过东西，喝了一杯蛋白粉", "早餐吃过了，记一杯蛋白粉", "晚饭有点晚，喝了一杯蛋白粉", "早餐喝了一杯蛋白粉", "练后喝了两杯蛋白粉"]) assert.equal(reportsOtherFood(text), false, text);
+    "没吃过东西，喝了一杯蛋白粉", "早餐吃过了，记一杯蛋白粉", "晚饭有点晚，喝了一杯蛋白粉", "早餐喝了一杯蛋白粉", "练后喝了两杯蛋白粉",
+    "喝了一杯蛋白粉和牛奶", "喝了一杯蛋白粉，两个小时后再练", "喝了一杯蛋白粉，30克粉"]) assert.equal(reportsOtherFood(text), false, text);
 });

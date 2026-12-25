@@ -1,4 +1,5 @@
 import type { Move } from "@/features/plans/model";
+import { parsePlanMove } from "@/features/exercises/move-name";
 import type { SetLine } from "./model";
 
 const kgPerLb = 0.45359237;
@@ -20,7 +21,9 @@ type Load = Pick<Move, "name" | "cue">;
 export function isPerSideLoad(move: Load) {
   const text = move.name + " " + (move.cue ?? "");
   if (/总重|合计|总次数|(?:只做|仅做?)[左右]/.test(text)) return false;
-  return /每手|单手|每侧(?:重量|配重|负重)/.test(text) || /单臂|双(?:绳索|滑轮).*推胸|\b(?:single|one)[ -]arm\b/i.test(move.name);
+  return /每手|单手|每侧(?:重量|配重|负重)/.test(text) ||
+    // A1 哑铃推举 · 单臂扶稳 holds its cue in the name.
+    /单臂|双(?:绳索|滑轮).*推胸|\b(?:single|one)[ -]arm\b/i.test(parsePlanMove(move.name, { preserveQualifiers: true }).name);
 }
 
 export function setVolumeKg(line: SetLine, move: Load & Pick<Move, "unit">) {

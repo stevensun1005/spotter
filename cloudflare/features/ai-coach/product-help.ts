@@ -2,13 +2,13 @@ import productHelp from "@/shared/product-help.json" with { type: "json" };
 import { asksForTrainingPlan, asksToLogMeal, reportsEatenMeal } from "./chat-intent";
 
 // What someone does with a screen or a record. 改善, 看待, 开始 and 加重 are about training itself.
-const interfaceVerb = "打开(?!胸|髋|肩|背)|找|看(?!待|出|法|作|成|起来)|查|改(?!善|进|变)|修改|更改|更换|编辑|注销|重新|换|设|开(?!始|胸|肩|髋|背)|关(?!节|注)|进(?!步)|点|新建|创建|建(?!议)|添加|加(?!重|强|速|量|大|进)|" +
+const interfaceVerb = "打开(?!胸|髋|肩|背)|找|看(?!待|出|法|作|成|起来)|查|改(?!善|进|变)|修改|更改|更换|编辑|注销|重新(?=看|打开|登录|连接|绑|导入|授权)|换|设|开(?!始|胸|肩|髋|背)|关(?!节|注)|进(?!步)|点|新建|创建|建(?!议)|添加|加(?!重|强|速|量|大|进)|" +
   "删|移除|记(?!住)|写(?!出|[^,，。;?!]{0,8}计划)|填(?!满|补)|输入|收藏|排序|调整动作|(?:开始|结束|暂停|继续)(?:今天的?|自由)?训练|导|倒入|粘贴|下载|上传|拍|扫|管理|操作|切换|绑|解绑|解除|连(?!续)|断开|登录|退出|保存|存|复制|分享|约(?!束)|邀请|接收|通过|举报|拉黑|隐藏|撤销|取消|恢复|备份|授权|同步|顺延|移动|请假|打卡|用(?=ai|模板)|买(?=会员)";
 // 训练计划在哪 and 在哪里改昵称 look for an entry. 区别在哪, 哪里不合理 and 练哪里 do not.
 const location = new RegExp("(?<!(?:(?<!好友的)区别|不同|差别|差异|问题|原因|毛病|优势|好处|坏处|意义|关键|重点|好|错|差|(?<![享打])卡|出|放|吃|住|痛|疼|酸|伤|弱|强|到)在?|练)哪(?:里|儿)?(?![个一种些天组])" +
   `\\s*(?:可以|才能|能够|能)?\\s*(?:(?:${interfaceVerb})|[啊呀呢吗嘛]?\\s*(?:[?!.,，;]|$))` +
   // 哪里有官方模板 asks for a page. 哪里有问题 does not.
-  "|哪(?:里|儿)有(?!问题|不|毛病|错|差|进步|缺|漏|待|改进|可以|需要|点|些|没|疼|痛|伤|感觉|卖)" +
+  "|哪(?:里|儿)有(?!问题|不|毛病|错|差|进步|缺|漏|待|改进|可以|需要|点|些|没|疼|痛|伤|感觉|卖|低|高|改善)" +
   "|使用引导|新手引导|怎么点|哪[个一]页|(?:入口|教程|路径)(?:在|是|呢|[?.!]|$)|\\b(?:where|walk me through|step by step)\\b", "u");
 // 怎么样 asks for an opinion.
 const how = /怎么(?!样|办|回事)|如何|怎样(?!\s*(?:[?!.]|$))|教我|\b(?:how|show me how)\b/u;
@@ -26,7 +26,7 @@ const reshapesTraining = (text: string) => reshape.test(text) && !appChange.test
 const appName = /(?:训练搭子|这个\s*(?:软件|应用|app)|应用里|软件里|app\s*[里内上]|网页版|苹果手表版)|\b(?:spotter|(?:this|the) app|in app|the website)\b/u;
 const uiAction = /(?:使用|打开|进入|切换|找到|查看|查询|添加|导入|导出|连接|绑定|同步|授权|设置|修改|更改|分享|关闭|开启|删除|提醒|记录|记餐|记下|记(?:早餐|午餐|晚餐|饮食|体重|饭|水|训练)|取消|停用|管理|发给|编辑|新增|保存|退出|注销账号|手动填写营养目标|打卡|打气|拍照|查找|找(?:动作|搭子|好友|计划|入口)|看(?!待|出|法|作|成|起来)|加(?:好友|搭子|计划|食物|器械|备注)|(?:开|关)(?:通知|推送)|(?:改|换)(?:昵称|头像|名字|用户名|tag|日期|训练日期|备注)|复制\s*(?:提示词|prompt|连接令牌)|改(?:个人)?模板|上传(?:动作\s*)?gif|移除(?:动作\s*gif|演示动图|备注)|(?:好友|搭子)备注|开始计时|动作倒计时|拉黑|举报)|\b(?:use|open|find|see|view|check|add|import|export|connect|link|sync|allow|change|edit|share|enable|disable|delete|log|record|save)\b/u;
 const shortNavigation = /(?:怎么|如何|怎样)(?:找|点|加|删|改|设|开|关|用|进|记|看)(?:[啊呀吗呢])?[。.!?]*$/u;
-const workoutExerciseAction = /动作齿轮|动作排序|替换动作|轮换|调整(?:组间|某个动作)休息/u;
+const workoutExerciseAction = /动作齿轮|动作排序|替换动作|(?:a1|计划b|组合|超级组|动作).{0,10}轮换|轮换.{0,4}(?:a1|组合|超级组|动作)|调整(?:组间|某个动作)休息/u;
 const coachingQuestion = /(?:如何|怎样|怎么)(?:给自己|为自己|科学地|合理地)?(?:安排|编排|制定|训练|练|增肌|增加|降低|减少|控制|减脂|减肥|改善|提高|选择|计算|评估)|\bhow (?:to |(?:can|do|should) (?:i|we) )?(?:train|build muscle|lose weight|improve|calculate)\b/u;
 const genericOverview = /^(?:(?:这个)?(?:app|应用|软件|训练搭子|spotter))?(?:怎么用|怎么使用|如何使用|怎样使用)(?:这个(?:app|应用|软件)|训练搭子|spotter)?$/u;
 const appCapabilities = /(?:有什么|有哪些|包含哪些|可以做什么|能做什么|支持什么)(?:功能)?|\bwhat (?:can|does) (?:this|the) app (?:do|support)\b/u;

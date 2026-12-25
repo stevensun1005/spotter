@@ -27,9 +27,9 @@ export function isSavedProteinCommand(message: string) {
     (drank.test(note) || logs.test(note)) && powderName.test(note);
 }
 
-/** 早餐吃了两个鸡蛋，喝了一杯蛋白粉 is a whole meal. The saved shake alone would leave the eggs out. */
+/** 早餐吃了两个鸡蛋，喝了一杯蛋白粉 and 喝了一杯蛋白粉和两个鸡蛋 are whole meals. The saved shake alone would leave the eggs out. */
 export function reportsOtherFood(message: string) {
-  return /(?<![没不好])吃(?:了|过|的是)\s*(?!(?:早|午|中|晚)?(?:餐|饭)|饱|药|完|了|点?东西|蛋白粉)[^\s,，。;；]|(?:餐|饭|夜宵|宵夜)(?:是|有|[:：])\s*(?!蛋白粉|点)[^\s,，。;；]/u.test(message.normalize("NFKC"));
+  return /(?:蛋白粉|乳清|whey)\s*(?:和|跟|加|、|,|还有|以及|外加)+\s*(?:还?吃了)?[一二两三四五六七八九十半几\d.]+\s*(?:个(?!半?小时|多?月|人|动作)|根|片|碗|块|只|颗|盘|串|条)|(?<![没不好])吃(?:了|过|的是)\s*(?!(?:早|午|中|晚)?(?:餐|饭)|饱|药|完|了|点?东西|蛋白粉)[^\s,，。;；]|(?:餐|饭|夜宵|宵夜)(?:是|有|[:：])\s*(?!蛋白粉|点)[^\s,，。;；]/iu.test(message.normalize("NFKC"));
 }
 
 /**

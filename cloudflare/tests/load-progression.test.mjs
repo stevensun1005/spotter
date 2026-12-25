@@ -154,8 +154,8 @@ test("a per-side weight counts both sides for 每手 in the name or cue and for 
   const { setVolumeKg } = await import("../features/training/volume.ts");
   const volume = (name, cue) => setVolumeKg(completed(20, 10), { name, cue, unit: "kg" });
   for (const [name, cue] of [["单臂哑铃划船", ""], ["单手哑铃划船", "慢放"], ["哑铃卧推（每手）", undefined], ["A1 哑铃卧推（每手）", "慢放"],
-    ["哑铃卧推", "每手 20 公斤"], ["Single-arm row", undefined]]) assert.equal(volume(name, cue), 400, name + " / " + cue);
-  for (const [name, cue] of [["杠铃卧推", ""], ["哑铃深蹲", "单臂扶稳架子"], ["单臂哑铃划船", "总重"], ["哑铃推举（只做左侧）", "单臂"]]) assert.equal(volume(name, cue), 200, name + " / " + cue);
+    ["哑铃卧推", "每手 20 公斤"], ["Single-arm row", undefined], ["A1 哑铃推举（单臂）", undefined]]) assert.equal(volume(name, cue), 400, name + " / " + cue);
+  for (const [name, cue] of [["杠铃卧推", ""], ["哑铃深蹲", "单臂扶稳架子"], ["A1 哑铃深蹲 · 单臂扶稳", undefined], ["单臂哑铃划船", "总重"], ["哑铃推举（只做左侧）", "单臂"]]) assert.equal(volume(name, cue), 200, name + " / " + cue);
 });
 
 test("on an assisted pull-up the weight is help, so it is repeated but never raised or lowered as a load", () => {
