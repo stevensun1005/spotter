@@ -23,6 +23,9 @@ test("everyday exercise names have the main muscles of the library exercise they
   for (const [name, id] of Object.entries(same)) {
     assert.deepEqual(main(commonMoveMuscles(name)), main(library.find((item) => item.id === id).muscles), name);
   }
+  // 推举 with a leg or hip in front of it is not a shoulder press.
+  assert.deepEqual(main(commonMoveMuscles("腿部推举")), main(commonMoveMuscles("腿举")));
+  assert.deepEqual(main(commonMoveMuscles("臀部推举")), main(commonMoveMuscles("臀推")));
   assert.deepEqual(main(commonMoveMuscles("深蹲接推举")), ["adductors", "front-delts", "gluteal", "quadriceps"]);
   // Preparation and unknown names stay out of the distribution.
   for (const name of ["腘绳肌拉伸", "肩部绕环", "深蹲热身", "快走", "老张的机器"]) assert.deepEqual(commonMoveMuscles(name), {}, name);

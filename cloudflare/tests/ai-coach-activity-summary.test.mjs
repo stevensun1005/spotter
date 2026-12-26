@@ -141,4 +141,10 @@ test("draft changes and lengths are read in everyday words", () => {
   assert.deepEqual(["帮我制定一个月的训练计划", "五周训练计划", "十二周训练计划", "两周的计划", "停练了三个月，帮我排个计划", "一周练四天的计划"].map((text) => days(text)), [28, 28, 28, 14, 7, 7]);
   const week = { date: "2026-12-25", draftDays: 7 };
   assert.deepEqual(["安排10天", "改成10天", "改成4天", "延长到14天", "10天前拉伤了，轻一点"].map((text) => days(text, week)), [10, 10, 7, 14, 7]);
+  // The time until or since something else is not the length of the plan.
+  assert.deepEqual(["还有八周比赛，帮我安排明天训练", "停练一个月后的恢复计划", "十周后比赛，帮我安排下周训练"].map((text) => days(text)), [1, 7, 7]);
+  assert.deepEqual(["我10天后要出差", "还有20天比赛", "我受伤12天了"].map((text) => days(text, week)), [7, 7, 7]);
+  // A meal or a setting is not the draft.
+  for (const text of ["牛奶换成豆浆", "早餐里的麦片去掉", "昵称改成小林", "单位改成lb"]) assert.equal(asksToReviseDraft(text), false, text);
+  assert.equal(asksToReviseDraft("鸡蛋去掉", true), false);
 });

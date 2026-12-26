@@ -125,4 +125,7 @@ test("plans are asked for in everyday words", () => {
     assert.equal(asksForTrainingPlan(message), true, message);
   }
   for (const message of ["帮我做减肥饮食计划", "减肥计划怎么样", "今天练背和二头了", "卧推怎么练", "分析一下我的减肥计划"]) assert.equal(asksForTrainingPlan(message), false, message);
+  // A menu is not a workout, and calling a workout off is not asking for one.
+  for (const message of ["帮我安排减肥餐", "给我制定减肥菜单计划", "我想取消明天练腿的安排"]) assert.equal(asksForTrainingPlan(message), false, message);
+  assert.equal(asksForTrainingPlan("帮我安排餐后有氧训练"), true);
 });

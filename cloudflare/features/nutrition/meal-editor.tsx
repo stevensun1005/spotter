@@ -85,7 +85,7 @@ export function MealEditor({ owner, meal: openedMeal, initial, initialFood, init
   const typed = (name: string, amount: string, values: Partial<Values>) => JSON.stringify([name.trim(), amount, values]);
   const [opened, setOpened] = useState(() => typed(name, amount, values));
   const { leave, question } = useUnsaved({ busy, close, text: "填写的食物还没有保存，关闭会放弃。",
-    changed: () => (mode === "manual" || mode === "personal") && (reviewingPhoto || typed(name, amount, values) !== opened) });
+    changed: () => meal !== openedMeal || (mode === "manual" || mode === "personal") && (reviewingPhoto || typed(name, amount, values) !== opened) });
 
   useEffect(() => { coachHeading.current?.focus({ preventScroll: true }); }, []);
 

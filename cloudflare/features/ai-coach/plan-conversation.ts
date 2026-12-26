@@ -4,10 +4,15 @@ import { spokenNumber } from "@/shared/spoken";
 
 export type DraftWindow = { date: string; draftDays: number };
 
-export function asksToReviseDraft(message: string) {
+// 牛奶换成豆浆 and 昵称改成小林 are about something else than the draft.
+const otherSubject = /[早午晚中][餐饭]|加餐|夜宵|宵夜|饮食|奶|豆浆|咖啡|麦片|米饭|蛋白粉|昵称|头像|名字|单位|提醒|体重|目标/u;
+
+/** `mealSince`: a meal was logged after the draft, so 鸡蛋去掉 without 把 may be about that meal. */
+export function asksToReviseDraft(message: string, mealSince = false) {
   const text = message.normalize("NFKC").trim().toLowerCase();
   if (/^(?:先不|暂时不|不|别|不用|为什么|怎么|如何|怎样|what|why|how)/u.test(text)) return false;
-  return /^(?:请|能不能|可以|麻烦|帮我|给我|我想|我希望|想|把|将|这(?:次|个|份|套)(?:训练|计划|动作)?[，, ]?)*\s*(?:把.+?(?:换(?:成|为)|改(?:成|为|到)|替换|去掉|删掉|移到|挪到|放到)|(?!我|今天|昨天)[^,，。;；?？!！了]{1,10}?(?:挪到|移到|去掉|删掉|换成|改成)|(?:换成|改成|改一下|改到|调整|替换|取消|去掉|删掉|去除|加上|新增|增加|减掉|减少|缩短|延长|移到|挪到|简单一点|轻松一点|短一点|再(?:少|多|轻|短|长)一点)|change\b|swap\b|replace\b|remove\b|add\b|adjust\b|make it\b|move\b)/u.test(text);
+  if (!mealSince && !otherSubject.test(text) && /^(?!我|今天|昨天)[^,，。;；?？!！了]{1,10}?(?:挪到|移到|去掉|删掉|换成|改成)/u.test(text)) return true;
+  return /^(?:请|能不能|可以|麻烦|帮我|给我|我想|我希望|想|把|将|这(?:次|个|份|套)(?:训练|计划|动作)?[，, ]?)*\s*(?:把.+?(?:换(?:成|为)|改(?:成|为|到)|替换|去掉|删掉|移到|挪到|放到)|(?:换成|改成|改一下|改到|调整|替换|取消|去掉|删掉|去除|加上|新增|增加|减掉|减少|缩短|延长|移到|挪到|简单一点|轻松一点|短一点|再(?:少|多|轻|短|长)一点)|change\b|swap\b|replace\b|remove\b|add\b|adjust\b|make it\b|move\b)/u.test(text);
 }
 
 const numeral = "[\\d一二两三四五六七八九十]{1,3}";
@@ -18,10 +23,11 @@ const frequency = new RegExp(`每(?:个|一)?${week}[^,，。;；\\n]{0,8}?${ran
   `(?<=[一两1-4]\\s*个?${week}[^,，。;；\\n]{0,6}?)${range}\\s*(?:天|次|节|堂)|${range}\\s*天\\s*(?:每|一)${week}|` +
   `练\\s*${numeral}\\s*天?\\s*[,，]?\\s*(?:休|歇)(?:息)?\\s*${numeral}\\s*天?|(?:每隔?|隔)\\s*${numeral}\\s*天|每?隔(?:一)?天|` +
   "\\bevery\\s+\\d{1,2}\\s*days?\\b|\\b\\d{1,2}(?:\\s*(?:-|to|or)\\s*\\d{1,2})?[\\s-]*(?:days?|times|x|sessions?|workouts?)\\s*(?:a|per|each|every|\\/)\\s*week\\b", "gu");
-// 第3天 names a session, and 休息了10天 or 两周没练 is time that has gone by.
+// 第3天 names a session, 休息了10天 or 两周没练 is time that has gone by, and 还有八周比赛 or 10天后出差 is the time until something else.
 const notLength = new RegExp(`第\\s*${numeral}\\s*(?:天|${week}|个${week}|次|节|堂|组)|\\b(?:day|week)\\s*\\d{1,2}\\b|` +
   `(?:了|过去|最近|近|没练|没动|没去|没训练)\\s*(?:快|大概|大约|将近|差不多|整整)?\\s*${numeral}\\s*(?:天|个?${week})(?:了|多)?|` +
-  `${numeral}\\s*(?:天|个?${week})(?:以?前|没|不练|未)`, "gu");
+  `(?:还有|还剩|距离?[^,，。;；\\n]{0,8}?|受伤|停练|已经)\\s*(?:了|快|大概|大约)?\\s*${numeral}\\s*(?:天|个?${week}|个月)(?:了|多)?|` +
+  `${numeral}\\s*(?:天|个?${week})(?:以?前|没|不练|未)|${numeral}\\s*(?:天|个?${week}|个月)(?:之|以)?后`, "gu");
 const starting = /(?:今天|明天|后天|\d\s*[日号]?|\d{4}-\d{2}-\d{2})\s*(?:开始|起(?!床))|(?:starting|from|beginning)\s+(?:on\s+)?(?:today|tomorrow|20\d{2})/u;
 
 /** 1月5日, 1月5日到11日 and 28号, when the day is in the coming weeks. */

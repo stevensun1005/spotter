@@ -881,11 +881,12 @@ export function AiCoachPanel({ active, compact, onExpand, owner, today, selected
       return;
     }
     const freshPlan = asksForTrainingPlan(question);
+    const mealSinceDraft = Boolean(latestDraft && lastMealTurn && turns.indexOf(lastMealTurn) > turns.indexOf(latestDraft));
     const mealRequest = textMealEnabled && !freshPlan &&
       (asksToLogMeal(question) || reportsEatenMeal(question) || addsReportedMeal || Boolean(supplement && savedMeal) ||
         pendingMeal && (cancelsMealLogging(question) || continuesMealLogging(question)));
     const target = mealRequest ? undefined : revisionTarget ? turns.find((turn) => turn.id === revisionTarget)
-      : !freshPlan && (asksToReviseDraft(question) || pending && latestModelTurn?.kind === "revision") ? latestDraft : undefined;
+      : !freshPlan && (asksToReviseDraft(question, mealSinceDraft) || pending && latestModelTurn?.kind === "revision") ? latestDraft : undefined;
     const priorDraft = target?.response?.draft;
     const draftWindow = !mealRequest && (freshPlan || pending || priorDraft)
       ? draftWindowFor(question, localDate, target?.window ?? pending, priorDraft?.plans) : undefined;

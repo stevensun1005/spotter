@@ -39,8 +39,8 @@ const restTime = new RegExp(restWord + "[^\\d\\n]{0,6}(\\d{1,3}(?:\\.\\d)?)(?:" 
 // 休息 90 without a unit is seconds. A small number could be minutes.
 const plainRest = new RegExp(restWord + "\\s*[：:]?\\s*([3-9]\\d|[1-5]\\d\\d)(?![\\d.]|\\s*(?:天|日|kg|lb|公斤|千克|磅|" + by + "))", "i");
 // 每周+2.5kg, 热身20kg and 最大120kg are not the weight of the working sets.
-const otherWeight = /(?:每[周次月天]|逐[周次]|下[周次]|递增|热身|体重|最大|极限|目标|上次|\bPR\b|warm[ -]?up)[^\d，,；;]{0,8}$/i;
-const otherLoad = /(?:热身|最大|极限|目标|上次|\bPR)\s*[：:]?\s*$/i;
+const otherWeight = /(?:每[周月天]|每次(?=\s*(?:加|增|[+＋]))|逐[周次]|下[周次]|递增|热身|体重(?!\s*[+＋加])|最大|极限|上次|\bPR\b|warm[ -]?up)[^\d，,；;]{0,8}$/i;
+const otherLoad = /(?:热身|最大|极限|上次|\bPR)\s*[：:]?\s*$/i;
 const looksLikeSets = /\d\s*(?:组|sets?\b|次|reps?\b|[×xX*]\s*(?:\d|力竭|max\b|amrap\b)|kg|公斤|千克|lbs?\b|磅)/i;
 
 // @8 or RPE 7.5 is the effort. @60kg is a weight, @6RM and @75-80% are loads, @2RIR counts what is left, and @3-1-1 is a tempo.
@@ -146,6 +146,8 @@ function readMove(written: string): { move: Move; partly: boolean } | undefined 
   }
   // 引体向上 +10kg and 引体向上 自重+10kg add the weight to the body.
   if (weight) name = name.replace(/\s*(?:自重|体重|(?<=\s)负重)?\s*[+＋]\s*$/, "") || name;
+  // 卧推 目标60kg 4×8 plans 60 kg.
+  if (weight) name = name.replace(/\s+目标(?:重量)?\s*[：:]?\s*$/, "") || name;
   // 每只20kg and 每侧20kg are about the weight, and sideCue keeps them.
   if (weight) name = name.replace(/\s*(?:每只手|单只手?|每[手只]|(?<=\s)(?:每侧|每边|单侧|单边))\s*$/, "") || name;
   // 深蹲 RPE8 4×8 names the effort before the sets.

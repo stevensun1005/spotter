@@ -45,14 +45,14 @@ const rules: [RegExp, Muscles][] = [
   [/硬拉.*(?:罗马尼亚|直腿|单腿)|(?:罗马尼亚|直腿|单腿).*硬拉|\brdl\b|(?:romanian|stiff|straight)[ -]?(?:leg )?(?:legged )?deadlift/, hinge],
   [/硬拉|deadlift/, deadlift],
   [/早安|体前屈挺|good ?morning/, work("hamstring", "gluteal lower-back")],
-  [/臀推|臀冲|挺髋|hip thrust/, thrust],
+  [/臀推|臀冲|挺髋|[臀髋]部推举|hip thrust/, thrust],
   [/臀桥|glute bridge/, work("gluteal", "hamstring abs lower-back")],
   [/后踢腿|臀部后踢|驴踢|髋伸展|(?:glute|donkey) kick ?back/, work("gluteal", "hamstring lower-back abs")],
   [/山羊挺身|背屈伸|挺身|背部伸展|back extension|hyperextension/, work("lower-back", "gluteal hamstring")],
 
   [/分腿蹲|保加利亚|split squat|bulgarian/, splitSquat],
   [/箭步|弓步|登阶|上台阶|踏步上|\blunges?\b|step[ -]?ups?\b/, lunge],
-  [/腿举|倒蹬|腿推|蹬腿机|leg press/, work("quadriceps gluteal adductors", "hamstring")],
+  [/腿举|倒蹬|腿推|腿部?推举|蹬腿机|leg press/, work("quadriceps gluteal adductors", "hamstring")],
   [/靠墙(?:静)?蹲|wall sit/, work("quadriceps", "gluteal")],
   [/(?:深|全|前|颈后|高脚杯|酒杯|哈克|箱式|相扑|后)蹲|\bsquats?\b/, squat],
 
