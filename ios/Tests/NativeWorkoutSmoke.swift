@@ -99,6 +99,11 @@ struct NativeWorkoutSmoke {
         let restored = try JSONDecoder().decode(NativeWorkoutEntry.self, from: encoded)
         expect(restored == entry && restored.id == id, "Recovery reuses the same check-in ID")
         expect(restored.workoutWindow?.from == started && restored.workoutWindow?.to == started + 180_000, "History keeps the exact time window")
+        let noon = { (year: Int, month: Int, day: Int) in
+            Calendar(identifier: .gregorian).date(from: DateComponents(year: year, month: month, day: day, hour: 12)) ?? .distantPast
+        }
+        expect(NativeWorkoutSession.day(noon(2026, 1, 5)) == "2026-01-05" && NativeWorkoutSession.day(noon(2026, 12, 25)) == "2026-12-25" &&
+               NativeWorkoutSession.day(noon(987, 3, 9)) == "0987-03-09", "Day keys keep their fixed width")
         // 练完忘了结束：三小时内不打扰，之后能查到最后一次操作的时间，停表后仍能按那时结束。
         let lastSet = Date(timeIntervalSince1970: Double(started) / 1_000).addingTimeInterval(3_600)
         let lastSetAt = started + 3_600_000

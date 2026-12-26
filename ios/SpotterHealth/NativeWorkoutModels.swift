@@ -1173,7 +1173,10 @@ struct NativeWorkoutSession: Equatable, Sendable {
     static var nowMilliseconds: Int64 { Int64((Date().timeIntervalSince1970 * 1000).rounded()) }
     static func day(_ date: Date = Date()) -> String {
         let parts = Calendar(identifier: .gregorian).dateComponents([.year, .month, .day], from: date)
-        return String(format: "%04d-%02d-%02d", parts.year ?? 2000, parts.month ?? 1, parts.day ?? 1)
+        // 首页一次刷新会算上百个日期，直接拼数字比 String(format:) 快几倍。
+        let value = String((parts.year ?? 2000) * 10_000 + (parts.month ?? 1) * 100 + (parts.day ?? 1))
+        let digits = String(repeating: "0", count: max(0, 8 - value.count)) + value
+        return "\(digits.dropLast(4))-\(digits.suffix(4).prefix(2))-\(digits.suffix(2))"
     }
     static func start(plan: NativePlan, planId: String, now: Int64 = nowMilliseconds) -> NativeWorkoutSession {
         let rows = plan.exercises.map { move in
