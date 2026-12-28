@@ -195,3 +195,7 @@
 2026-12-05 Cloudflare 发布记录。`spotter-free` 主 Worker 102 对应 GitHub `main` 的 `5bedb9e8191a1bb1759d6ee00f775bc0c8f81a57`，版本 `454c7957-1f32-44e8-85fc-0a064721ec92` 自多伦多时间 14:40 接收 100% 流量。生产绑定、D1 和 TestFlight 社交 Worker 核对一致。线上公开接口返回 200，AI 教练、照片记餐和历史导入对匿名访问均返回预期 401。
 
 2026-12-05 TestFlight 发布记录。1.0.1 Build 73 从 GitHub `main` 提交 `52f389573ed4fa9eea05bdd88736b2861cce8a05` 归档，使用 Cloudflare 102。通过 417 项仓库测试、类型检查、网页构建、原生冒烟、模拟器打包及签名归档校验。模拟器核对 App 可启动，记餐用例采用合成记录验证。归档包含 Apple Watch、两个小组件、灵动岛、生产推送及 5,685 段离线演示。Apple 于多伦多时间 14:45 收到构建。App Store Connect 已保存测试说明，「训练搭子内测」和「训练搭子公开外测」均显示 Build 73 为 `Testing`。
+
+2026-12-28 Cloudflare 发布记录。`spotter-free` 主 Worker 103 和 TestFlight 社交 Worker `spotter-beta-api` 从 GitHub `main` 提交 `5bc677818769212efcbc938b8a71dfb6ddbc6947` 构建，版本 `d70f0e0b-0d5f-4f9d-be31-782bf233dc83` 和 `7b609fcd-402b-4567-ac99-98f957ceaac7` 自多伦多时间 17:54 各接收 100% 流量。部署前先在 `spotter-free` D1 执行 `0027_social_safety.sql` 和 `0028_entry_indexes.sql`，执行前核对过现有记录都是有效 JSON，执行后两张表和六个索引都在，记录数不变。原有绑定和密钥沿用。类型检查、578 项仓库测试、网页构建和两套 Wrangler dry run 通过。线上首页和登录页返回 200，训练、饮食、教练、通知及两套好友和黑名单接口对匿名访问返回 401。没有用已登录账号在线上试拉黑和举报。
+
+2026-12-28 TestFlight 发布记录。1.0.1 Build 74 从提交 `8c8c656b` 归档，在 `main` 的 `5bc67781` 之上只改构建号和 Cloudflare 103 指针。源码检查、模拟器打包、两项原生冒烟和签名归档校验通过，模拟器可启动到登录页。归档核对四个包的构建号、生产 APNs、HealthKit、应用组、灵动岛、Apple Watch、两个小组件及 5,685 段离线演示。Apple 于多伦多时间 18:01 收到构建并开始处理，按可用于内测和外测的方式上传。写这条记录时尚未核对处理结果，也没有加入任何测试组，没有提交外测或正式 App Store。系统推送、Apple 健康写入和手表开练没有在真机上试过。
