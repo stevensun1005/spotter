@@ -202,7 +202,7 @@ struct NativePermissionSetup: View {
                 .foregroundStyle(SpotterPalette.ink)
             Text(permission == .health
                  ? "读取你选择的健康项目，在训练搭子查看步数、训练心率和身体变化。"
-                 : "开启后可接收训练和休息提醒。已开通好友推送的账号也可接收好友打卡与搭子提醒。")
+                 : "允许后，还要到「设置 → 训练提醒」和「设置 → 计时提醒」打开需要的提醒，才会收到训练和休息提醒。已开通好友推送的账号也可接收好友打卡与搭子提醒。")
                 .font(.subheadline)
                 .foregroundStyle(SpotterPalette.muted)
             switch permission {

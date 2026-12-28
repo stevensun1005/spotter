@@ -4,8 +4,14 @@
 <dict>
     <key>CADisableMinimumFrameDurationOnPhone</key>
     <true/>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>zh-Hans</string>
     <key>CFBundleDisplayName</key>
     <string>训练搭子</string>
+    <key>CFBundleLocalizations</key>
+    <array>
+        <string>zh-Hans</string>
+    </array>
     <key>CFBundleURLTypes</key>
     <array>
         <dict>

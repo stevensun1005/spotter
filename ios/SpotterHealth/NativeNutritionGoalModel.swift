@@ -25,6 +25,14 @@ struct NativeNutritionCarbCycle: Decodable {
     var basis: Basis? = nil
     var auto: Automatic? = nil
 
+    /// 保存时写回服务器的内容。
+    var record: [String: Any] {
+        var value: [String: Any] = ["days": days, "grams": grams]
+        if let basis { value["basis"] = basis.rawValue }
+        if let auto { value["auto"] = ["overrides": auto.overrides] }
+        return value
+    }
+
     static func grams(from target: Double) -> [String: Double] {
         Dictionary(uniqueKeysWithValues: Day.allCases.map { day in
             (day.rawValue, min(maximumGrams, (target * day.share).rounded()))

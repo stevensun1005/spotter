@@ -366,7 +366,7 @@ struct NativeSpotterStats: View {
     var body: some View {
         let request = page == .overview ? statisticsRequest : nil
         return VStack(spacing: 6) {
-            SpotterSegments("统计页面", options: Page.allCases, value: $page, title: \.rawValue)
+            SpotterSegments("统计页面", options: Page.allCases, value: $page, usesUIKitControl: true, title: \.rawValue)
                 .padding(.horizontal, 14)
             if page == .overview {
                 ScrollView {
@@ -484,6 +484,9 @@ struct NativeSpotterStats: View {
             rangePicker
             if let request {
                 if let historyKey { SecondaryHistoryStatus(cache: historyCache, request: historyKey, store: store) }
+                if !request.selection.audience.sharedFrom.isEmpty {
+                    SecondaryNotice(message: "你或搭子开启了「仅显示最近 3 天」，这里只统计 \(request.selection.audience.sharedFrom) 起的训练。")
+                }
                 if period == .week, request.selection.audience.subject == store.owner { weekProgress }
                 if let statistics, statistics.request.selection.audience == request.selection.audience {
                     statisticsCards(statistics, updating: statistics.request.selection != request.selection)
@@ -506,15 +509,16 @@ struct NativeSpotterStats: View {
                 .font(.caption).foregroundStyle(SpotterPalette.muted)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
-        LazyVGrid(columns: [GridItem(.flexible(), spacing: 7), GridItem(.flexible(), spacing: 7)], spacing: 7) {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 7), count: textSize.isAccessibilitySize ? 1 : 2), spacing: 7) {
             ForEach(SecondaryMetric.allCases, id: \.self) { tile($0, current: current, former: former) }
         }
         comparisonCard(statistics)
         trendCard(statistics)
         SecondaryActivityCalendar(entries: statistics.logs, end: selection.current.upperBound)
-        SecondaryMusclePanel(entries: current.entries, subjectFigure: store.anatomyVariant(for: selection.audience.subject))
+        SecondaryMusclePanel(entries: current.entries, subjectFigure: store.anatomyVariant(for: selection.audience.subject),
+                             personalMuscles: store.personalMuscles(for: selection.audience.subject))
             .id(selection.audience.subject)
-        SecondaryPerformance(entries: current.entries, compared: former?.entries, metric: $performanceMetric) { selectedWorkout = $0 }
+        SecondaryPerformance(request: statistics.request, entries: current.entries, compared: former?.entries, metric: $performanceMetric) { selectedWorkout = $0 }
     }
 
     private var periodChoice: Binding<Period> {
@@ -693,18 +697,20 @@ struct NativeSpotterStats: View {
         let difference = former.map { value - $0.totals.value(for: key) } ?? 0
         return VStack(alignment: .leading, spacing: 5) {
             HStack {
-                Text(key == .sessions ? "训练次数 / 天数" : key.rawValue).font(.caption.weight(.semibold)).lineLimit(1)
+                Text(key == .sessions ? "训练次数 / 天数" : key.rawValue).font(.caption.weight(.semibold))
+                    .lineLimit(textSize.isAccessibilitySize ? nil : 1).minimumScaleFactor(0.75)
                 Spacer(minLength: 2)
                 SecondaryTile(icon: key.icon, color: lead ? accent.fill : SpotterPalette.wash, size: 25, onBrightFill: lead)
             }
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Text(statNumber(value)).font(.title2.weight(.heavy)).monospacedDigit().minimumScaleFactor(0.65).lineLimit(1)
                     .foregroundStyle(lead ? Color.white : SpotterPalette.ink)
-                Text(key.unit + (key == .sessions ? " · \(current.daily.count) 天" : "")).font(.caption.weight(.medium)).lineLimit(1)
+                Text(key.unit + (key == .sessions ? " · \(current.daily.count) 天" : "")).font(.caption.weight(.medium))
+                    .lineLimit(textSize.isAccessibilitySize ? nil : 1).minimumScaleFactor(0.75)
             }
             if let former {
                 Text(former.entries.isEmpty ? "对比期暂无记录" : "较对比期 \(difference > 0 ? "+" : "")\(statNumber(difference)) \(key.unit)")
-                    .font(.caption2).lineLimit(1)
+                    .font(.caption2).lineLimit(textSize.isAccessibilitySize ? nil : 1).minimumScaleFactor(0.75)
             }
         }
         .foregroundStyle(lead ? Color.white.opacity(0.82) : SpotterPalette.muted)
@@ -824,14 +830,14 @@ struct NativeSpotterStats: View {
     }
 }
 
-func statNumber(_ value: Double) -> String { value.formatted(.number.precision(.fractionLength(0...1))) }
+func statNumber(_ value: Double) -> String { value.formatted(.number.precision(.fractionLength(0...1)).rounded(rule: .toNearestOrAwayFromZero)) }
 
 @ViewBuilder
 private func stepButton(_ name: String, symbol: String, compact: Bool = false, action: @escaping () -> Void) -> some View {
     if compact {
         Button(action: action) {
             Image(systemName: symbol).font(.footnote.weight(.semibold))
-                .frame(width: 34, height: 30)
+                .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }.buttonStyle(.spotterPress).accessibilityLabel(name)
     } else {
@@ -900,7 +906,7 @@ private struct SecondaryDateRangeSheet: View {
 
                     if !valid {
                         Label("日期范围最长 10 年", systemImage: "exclamationmark.circle")
-                            .font(.footnote).foregroundStyle(.red)
+                            .font(.footnote).foregroundStyle(SpotterPalette.danger)
                     }
                 }.secondaryPage()
             }
@@ -960,9 +966,13 @@ private struct SecondaryActivityCalendar: View {
         let daily = Dictionary(grouping: entries.filter { $0.day >= from && $0.day <= to }, by: \.day)
         let start = SecondaryDate.shift(first, 1 - SecondaryDate.calendar.component(.weekday, from: first))
         let weeks = (SecondaryDate.days(start, through: end) + 6) / 7
+        let recorded = daily.keys.sorted()
+        let spoken: String
+        if let day = selected, day >= from, day <= to { spoken = day + "，" + description(daily[day, default: []]) }
+        else { spoken = "过去一年 \(recorded.count) 天有训练" }
         return VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 6) {
-                Text("训练活跃日历").font(.headline)
+                Text("训练活跃日历").font(.headline).accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 4)
                 Text("过去一年 \(daily.values.reduce(0) { $0 + $1.count }) 次打卡").font(.caption).foregroundStyle(SpotterPalette.muted)
             }
@@ -1007,7 +1017,22 @@ private struct SecondaryActivityCalendar: View {
                 if let selected, selected >= from, selected <= to {
                     Text("\(selected) · \(description(daily[selected, default: []]))").font(.caption).foregroundStyle(SpotterPalette.muted)
                 }
-            }.padding(9).secondaryCard(radius: 10)
+            }
+            // 旁白不用逐个经过一年里的每一天，上下轻扫在有训练的日子之间切换。
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("训练活跃日历")
+            .accessibilityValue(spoken)
+            .accessibilityAdjustableAction { direction in
+                guard !recorded.isEmpty else { return }
+                let last = recorded.count - 1
+                let current = selected.flatMap { recorded.firstIndex(of: $0) }
+                switch direction {
+                case .increment: selected = recorded[min(last, (current ?? last - 1) + 1)]
+                case .decrement: selected = recorded[max(0, (current ?? last + 1) - 1)]
+                @unknown default: break
+                }
+            }
+            .padding(9).secondaryCard(radius: 10)
         }.padding(12).secondaryCard()
     }
 
@@ -1040,6 +1065,7 @@ private struct SecondaryActivityCalendar: View {
 }
 
 private struct SecondaryPerformance: View {
+    let request: SecondaryStatistics.Request
     let entries: [NativeWorkoutEntry]
     let compared: [NativeWorkoutEntry]?
     @Binding var metric: Metric
@@ -1057,9 +1083,34 @@ private struct SecondaryPerformance: View {
         let entry: NativeWorkoutEntry
     }
 
+    private struct Key: Equatable {
+        let request: SecondaryStatistics.Request
+        let metric: Metric
+        let formula: String
+    }
+    private final class Ranking {
+        var key: Key?
+        var current: [Result] = []
+        var prior: [String: Result]?
+    }
+    @State private var saved = Ranking()
+
+    /// 一年几百次训练算一遍要几十毫秒。统计、指标和 1RM 公式都没变时用上次算好的。
+    private func ranking() -> Ranking {
+        let key = Key(request: request, metric: metric, formula: oneRepMax)
+        if saved.key != key {
+            let linked = linkedIDs
+            saved.prior = compared.map { results($0, linked: linked) }
+            saved.current = results(entries, linked: linked).values.sorted { $0.value > $1.value }
+            saved.key = key
+        }
+        return saved
+    }
+
     var body: some View {
-        let prior = compared.map(results)
-        let current = results(entries).values.sorted { $0.value > $1.value }
+        let lifts = ranking()
+        let prior = lifts.prior
+        let current = lifts.current
         let gain = mostImproved(current, compared: prior)
         return VStack(alignment: .leading, spacing: 10) {
             Text("动作表现").font(.headline)
@@ -1119,16 +1170,31 @@ private struct SecondaryPerformance: View {
         return best
     }
 
-    private func results(_ records: [NativeWorkoutEntry]) -> [String: Result] {
+    /// 同一个动作有的记录带动作库编号，有的只有名称（例如粘贴的计划）。名称只对应一个编号时算同一个动作，与训练历史一致。
+    private var linkedIDs: [String: String] {
+        var ids = [String: Set<String>]()
+        for entry in entries + (compared ?? []) {
+            for move in entry.session?.plan.exercises ?? [] where !move["catalogueId"].string.isEmpty {
+                ids[NativeExerciseLabel(move, preservingNameQualifiers: true).name.lowercased(), default: []].insert(move["catalogueId"].string)
+            }
+        }
+        return ids.compactMapValues { $0.count == 1 ? $0.first : nil }
+    }
+
+    private func results(_ records: [NativeWorkoutEntry], linked: [String: String]) -> [String: Result] {
         var result = [String: Result]()
         for entry in records {
             guard let session = entry.session else { continue }
-            for (index, move) in session.plan.exercises.enumerated() where !move["warmup"].bool && session.rows.indices.contains(index) {
-                let title = move["name"].string
+            for (index, move) in session.plan.exercises.enumerated() where session.rows.indices.contains(index) {
+                // 去掉「A1」这类编号再比较，同一个动作不会分成两张卡片。热身动作不计入。
+                // 「（宽握）」这类说明保留，和训练历史一样分开比较。
+                let label = NativeExerciseLabel(move, preservingNameQualifiers: true)
+                guard !label.warmup, !NativeExerciseHistory.recordsAssistance(move) else { continue }
+                let title = label.name
                 let identifier = move["catalogueId"].string
-                let key = identifier.isEmpty ? title.lowercased() : identifier
+                let key = identifier.isEmpty ? linked[title.lowercased()] ?? title.lowercased() : identifier
                 let factor = move["unit"].string == "lb" ? 0.45359237 : 1
-                for row in session.rows[index] where row["done"].bool && row["kind"].string != "warmup" {
+                for row in session.rows[index] where row["done"].bool && row["kind"].string != "warmup" && row["seconds"].number <= 0 {
                     for side in [row, row["right"]] {
                         let weight = side["weight"].number * factor
                         let reps = side["reps"].number
@@ -1467,7 +1533,12 @@ private struct SecondaryHistory: View {
                 }
                 if let orderError { SecondaryNotice(message: orderError, warning: true) }
                 if daily.isEmpty {
-                    SecondaryNotice(message: visibleScope == .partner ? "搭子这一天还没有训练记录。" : "这一天还没有训练记录。")
+                    if visibleScope != .mine, day < store.room["partnerCheckinsFrom"].string {
+                        SecondaryNotice(message: visibleScope == .partner ? "搭子这一天的训练未公开。"
+                                        : "你这一天没有训练记录，搭子的训练未公开。")
+                    } else {
+                        SecondaryNotice(message: visibleScope == .partner ? "搭子这一天还没有训练记录。" : "这一天还没有训练记录。")
+                    }
                 }
                 ForEach(shown, id: \.key) { record in
                     HStack(spacing: 5) {

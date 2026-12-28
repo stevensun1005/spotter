@@ -123,6 +123,20 @@ struct SpotterWidgetSnapshotSmoke {
         precondition(store.read(at: date)?.nutrition?.waterML == 1_500)
         precondition(store.read(at: date)?.nutrition?.frequentMeals.isEmpty == true)
         precondition(store.remove())
+
+        // The plan after the next one takes over once the first day has passed, and older files without it still read.
+        func upcoming(_ later: SpotterWidgetSnapshot.Workout?, at updatedAt: Date = date) -> SpotterWidgetSnapshot {
+            SpotterWidgetSnapshot(updatedAt: updatedAt, day: "2026-11-22", todayCompleted: 0, weekStart: "2026-11-16",
+                                  weekCheckins: week, nextWorkout: exactWorkout, activeWorkout: nil, laterWorkout: later)
+        }
+        let following = SpotterWidgetSnapshot.Workout(title: "后一天", day: "2026-11-23", minutes: 30, planID: "later-plan")
+        precondition(store.write(upcoming(nil)) && store.read(at: date)?.workout(from: "2026-11-23") == nil)
+        precondition(store.write(upcoming(following, at: date.addingTimeInterval(60))))
+        let queued = store.read(at: date.addingTimeInterval(60))
+        precondition(queued?.workout(from: "2026-11-22") == exactWorkout && queued?.workout(from: "2026-11-23") == following)
+        precondition(queued?.workout(from: "2026-11-24") == nil)
+        precondition(!store.write(upcoming(.init(title: "早已过去", day: "2026-11-21", minutes: 30))))
+        precondition(store.remove())
         print("PASS widget snapshots: civil-day boundaries, workout routes, weekly rings, rolling year, refresh, expiry and sign-out removal")
     }
 }

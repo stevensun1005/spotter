@@ -10,6 +10,7 @@ struct NativeWorkoutShareView: View {
     let displayName: String
     let api: NativeAPI?
     var subjectFigure: NativeAnatomyVariant? = nil
+    var personalMuscles: [String: [String: Int]] = [:]
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.spotterInteractionMotion) private var motion
@@ -97,8 +98,10 @@ struct NativeWorkoutShareView: View {
             artwork = await Task.detached(priority: .utility) { SecondaryAnatomy.loadArtwork() }.value
         }
         .task(id: displayedLogs) {
-            let entries = displayedLogs
-            let values = await Task.detached(priority: .utility) { SecondaryMusclePanel.posterIntensity(entries) }.value
+            let entries = displayedLogs, muscles = personalMuscles
+            let values = await Task.detached(priority: .utility) {
+                SecondaryMusclePanel.posterIntensity(entries, personalMuscles: muscles)
+            }.value
             guard !Task.isCancelled else { return }
             shading = MuscleShading(entries: entries, values: values)
         }
@@ -155,7 +158,7 @@ struct NativeWorkoutShareView: View {
                 .accessibilityAddTraits(includeHeart ? .isSelected : [])
                 .disabled(api == nil)
                 if !textSize.isAccessibilitySize { Spacer(minLength: 5) }
-                if artwork?.isEmpty == false {
+                if artwork?.isEmpty == false, !(displayedLogs.count == 1 && displayedLogs[0].session?.cardioActivity != nil) {
                     SpotterMenuPicker("肌群图体型", selection: Binding(get: { figure }, set: { selectedFigure = $0 }),
                                       options: NativeAnatomyVariant.allCases.map { ($0, $0.title) }) {
                         Label(figure.title, systemImage: "figure.stand")
@@ -211,12 +214,20 @@ struct NativeWorkoutShareView: View {
 
     private func loadHeart(ids: [String]) async {
         guard let api, !ids.isEmpty else { heart = nil; return }
+        let entries = Dictionary(displayedLogs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let account = owner
         let results = await withTaskGroup(of: (String, ShareHeart?, Bool).self) { group in
             for id in ids where UUID(uuidString: id) != nil {
                 group.addTask {
                     do {
                         let value = try await api.spotterRead("/api/health?id=" + id, as: ShareHeartResponse.self)
-                        return (id, value.data, false)
+                        var data = value.data
+                        // 与训练详情一致：有手表摘要时用手表的平均心率。
+                        if data != nil, let entry = entries[id],
+                           let measured = (try? await NativeWorkoutHealthSync.shared.load(api: api, owner: account, entry: entry))?.averageHeartRate {
+                            data?.average = Int(measured.rounded(.toNearestOrEven))
+                        }
+                        return (id, data, false)
                     } catch { return (id, nil, true) }
                 }
             }
@@ -261,7 +272,7 @@ private struct ShareHeartResponse: Decodable, Sendable { let data: ShareHeart? }
 private struct ShareHeart: Decodable, Sendable {
     let from: Int
     let to: Int
-    let average: Int?
+    var average: Int?
     let minimum: Int?
     let maximum: Int?
     let samples: [HeartPoint]
@@ -415,20 +426,24 @@ private struct WorkoutSharePoster: View {
                 Spacer(minLength: 0)
             }
             Divider().overlay(theme.line)
-            if artwork.isEmpty {
-                HStack { measure("分钟 · 时长", String(summary.minutes)); measure("组 · 已完成", String(summary.sets)); volume }
+            if artwork.isEmpty || summary.isCardio {
+                HStack { measures }
             } else {
                 HStack(spacing: 6) {
                     SecondaryAnatomy.poster(artwork, figure: figure, intensity: intensity, tile: theme.tile)
                         .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(theme.line).allowsHitTesting(false))
-                    VStack(spacing: 8) { measure("分钟 · 时长", String(summary.minutes)); measure("组 · 已完成", String(summary.sets)); volume }
+                    VStack(spacing: 8) { measures }
                         .frame(width: 77)
                 }
             }
         }
     }
 
-    private var volume: some View { measure("kg · 容量", NativeWorkoutShareSummary.number(summary.volume), emphasized: true) }
+    private var measures: some View {
+        ForEach(Array(summary.tiles.enumerated()), id: \.offset) { index, tile in
+            measure(tile.label, tile.value, emphasized: index == 2)
+        }
+    }
 
     private func measure(_ label: String, _ value: String, emphasized: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 2) {

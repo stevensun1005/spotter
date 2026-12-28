@@ -18,7 +18,6 @@ private enum NativeEditorPanel: String, Identifiable {
     var id: String { rawValue }
     var detents: Set<PresentationDetent> {
         switch self {
-        case .watch: return [.height(224), .large]
         case .demonstration, .exerciseSettings: return [.large]
         default: return [.medium, .large]
         }
@@ -49,12 +48,33 @@ struct NativeActiveWorkoutView: View {
         case empty
         /// 还有没做完的组，数字是剩余组数。
         case unfinished(Int)
+        /// 刚开始就结束的有氧。打卡保存后不能删除，先问一次。
+        case brief
+        /// 组都记过，但很久没有操作，多半是忘了结束。带着最后一次操作的时间和剩余组数。
+        case idle(Int64, remaining: Int)
+        /// 有氧或跟练的计时走了很久，数字是分钟。
+        case long(Int)
 
         var title: String {
             switch self {
             case .empty: return "这次还没有可打卡的内容"
             case .unfinished: return "结束这次训练？"
+            case .brief: return "这次有氧不到 1 分钟"
+            case .idle(let last, _): return "这次训练停在\(Self.moment(last))"
+            case .long(let minutes): return "计时已经走了 \(minutes / 60) 小时 \(minutes % 60) 分钟"
             }
+        }
+
+        static func clock(_ milliseconds: Int64) -> String {
+            Date(timeIntervalSince1970: Double(milliseconds) / 1_000).formatted(date: .omitted, time: .shortened)
+        }
+
+        static func moment(_ milliseconds: Int64) -> String {
+            let date = Date(timeIntervalSince1970: Double(milliseconds) / 1_000)
+            let calendar = Calendar.current
+            let day = calendar.isDateInToday(date) ? "今天" : calendar.isDateInYesterday(date) ? "昨天"
+                : "\(calendar.component(.month, from: date)) 月 \(calendar.component(.day, from: date)) 日"
+            return day + " " + clock(milliseconds)
         }
     }
 
@@ -87,14 +107,25 @@ struct NativeActiveWorkoutView: View {
     @State private var hasIndexedExerciseHistory = false
     @State private var lookedUpOlderHistory = false
     @State private var dismissAfterPanel = false
+    /// 打开「完成训练」前计时在走。没保存就返回训练时接着计时，否则组间休息会停在原处。
+    @State private var resumeAfterPanel = false
+    /// 选了按最后一次操作的时间结束时，保存用这个时间。
+    @State private var finishAt: Int64?
     @State private var changedIdleTimer = false
     @State private var lastRestRemaining: Int?
     @State private var undoneSet: NativeWorkoutSession.SetPosition?
     @State private var setToReveal: NativeWorkoutSession.SetPosition?
     @State private var setFeedback = UIImpactFeedbackGenerator(style: .light)
+    @AccessibilityFocusState private var readsKeypad: Bool
 
     private var needsIdleTimer: Bool {
         keepAwake && phase == .active && store.active?.session?.isRunning == true
+    }
+
+    /// 悬浮星星盖在弹窗右下角。留出它的位置，卡片右侧的「连接」才点得到。专注训练里星星更高。
+    private var watchPanelHeight: CGFloat {
+        guard let session = store.active?.session, workoutPresentation.usesFocusedLayout(for: session) else { return 288 }
+        return 348
     }
 
     private var earlierExerciseHistoryCutoff: String? {
@@ -130,7 +161,15 @@ struct NativeActiveWorkoutView: View {
         }
         .onAppear { updateIdleTimer(needsIdleTimer) }
         .onChange(of: needsIdleTimer) { enabled in updateIdleTimer(enabled) }
-        .onDisappear { updateIdleTimer(false) }
+        // 数字键盘打开时收起右下角的星星，不然它盖住「向下填」。
+        .onChange(of: edit != nil) { open in NotificationCenter.default.post(name: .spotterWorkoutKeypad, object: open) }
+        .onChange(of: store.errorMessage) { message in
+            if let message { spotterAnnounce(message) }
+        }
+        .onDisappear {
+            updateIdleTimer(false)
+            NotificationCenter.default.post(name: .spotterWorkoutKeypad, object: false)
+        }
         .alert(workoutPrompt?.kind.title ?? "", isPresented: Binding(
             get: { workoutPrompt != nil },
             set: { if !$0 { workoutPrompt = nil } }
@@ -145,6 +184,21 @@ struct NativeActiveWorkoutView: View {
             case .unfinished:
                 Button("结束并保存") { saveCheckin(prompt.draft) }
                 Button("继续训练", role: .cancel) {}
+            case .brief:
+                Button("保存打卡") { saveCheckin(prompt.draft) }
+                Button("删除本次训练", role: .destructive) {
+                    store.pauseClock()
+                    guard store.active?.key == prompt.draft.key, store.discardDraft(prompt.draft) else { return }
+                    dismiss()
+                }
+                Button("继续训练", role: .cancel) {}
+            case .idle(let last, _):
+                Button("按 \(WorkoutPrompt.clock(last)) 结束并保存") { saveCheckin(prompt.draft, at: last) }
+                Button("按现在的时间结束") { saveCheckin(prompt.draft) }
+                Button("继续训练", role: .cancel) {}
+            case .long:
+                Button("按计时保存") { saveCheckin(prompt.draft) }
+                Button("返回修改时长", role: .cancel) {}
             }
         } message: { prompt in
             switch prompt.kind {
@@ -152,6 +206,14 @@ struct NativeActiveWorkoutView: View {
                 Text("计时已暂停。可以返回补记完成组、跟练或有氧时长，也可以删除这次试练。已排的训练计划会保留。")
             case .unfinished(let remaining):
                 Text("还有 \(remaining) 组没做完。结束后会保存打卡，这次训练不能再接着练。")
+            case .brief:
+                Text("保存后会成为一条打卡记录，之后不能删除。点错了可以直接删除本次训练。")
+            case .idle(_, let remaining):
+                Text("之后一直没有新的记录，计时也停在那时。" + (remaining > 0 ? "还有 \(remaining) 组没做完。" : "") + "结束后会保存打卡，这次训练不能再接着练。")
+            case .long:
+                Text(store.active?.session?.cardioActivity == nil
+                     ? "如果是忘了结束，请先返回，在「训练设置」里填写「实际时长」。"
+                     : "如果是忘了结束，请先返回填写「实际时长」。")
             }
         }
         .alert("删除动作？", isPresented: Binding(
@@ -189,23 +251,23 @@ struct NativeActiveWorkoutView: View {
                 case .exerciseSettings:
                     if let request = exerciseSettingsRequest { exerciseSettingsPanel(request) }
                 case .finish:
-                    NativeWorkoutFinishPanel(store: store) { record in
+                    NativeWorkoutFinishPanel(store: store, finishAt: finishAt) { record in
                         completed(record)
                         dismissAfterPanel = true
                         panel = nil
                     }
                 }
             }
-            .presentationDetents(item.detents)
+            .presentationDetents(item == .watch ? [.height(watchPanelHeight), .large] : item.detents)
             .presentationDragIndicator(.visible)
-            .interactiveDismissDisabled(item == .finish && store.isBusy)
         }
     }
 
     private func exerciseSettingsMenu(_ index: Int, move: NativeJSON, session: NativeWorkoutSession, canReorder: Bool) -> some View {
         let title = NativeExerciseLabel(move, preservingNameQualifiers: true).name
         return NativeWorkoutExerciseMenu(title: title, index: index, canReplace: session.canReplaceExercise(at: index),
-                                         canReorder: canReorder, canDelete: session.canRemoveExercise(at: index)) { action in
+                                         canReorder: canReorder, canDelete: session.canRemoveExercise(at: index),
+                                         canRemoveSet: session.canRemoveLastSet(move: index)) { action in
             guard let active = store.active else { return }
             let target = ExerciseTarget(workoutID: active.id, index: index, move: move)
             guard target.matches(active) else { return }
@@ -216,12 +278,14 @@ struct NativeActiveWorkoutView: View {
                 panel = .demonstration
             case .delete:
                 deletingExercise = target
+            case .removeSet:
+                edit = nil
+                withAnimation(motion) { store.mutate { $0.removeLastSet(move: index) } }
             case .rest, .reorder, .replace:
                 exerciseSettingsRequest = .init(action: action, target: target)
                 panel = .exerciseSettings
             }
         }
-        .disabled(store.isBusy)
     }
 
     @ViewBuilder private func exerciseSettingsPanel(_ request: ExerciseSettingsRequest) -> some View {
@@ -257,7 +321,7 @@ struct NativeActiveWorkoutView: View {
                     updateExerciseSelection(result)
                     return nil
                 }, didAdd: {})
-            case .detail, .delete:
+            case .detail, .delete, .removeSet:
                 EmptyView()
             }
         } else {
@@ -286,7 +350,12 @@ struct NativeActiveWorkoutView: View {
     }
 
     private func finishPanelDismissal() {
-        guard dismissAfterPanel else { return }
+        let resumes = resumeAfterPanel
+        resumeAfterPanel = false
+        guard dismissAfterPanel else {
+            if resumes, store.active?.session?.isRunning == false { store.toggleClock() }
+            return
+        }
         dismissAfterPanel = false
         dismiss()
     }
@@ -319,7 +388,7 @@ struct NativeActiveWorkoutView: View {
                             VStack(alignment: .leading, spacing: 12) {
                                 Link(destination: video) { Label("打开跟练视频", systemImage: "play.circle") }
                                 Toggle("已完成跟练", isOn: Binding(get: { session.raw["finishedVideo"].bool }, set: { value in store.mutate { $0.raw["finishedVideo"] = .bool(value) } }))
-                            }.font(.system(size: 14)).padding(13).spotterCard()
+                            }.spotterText(14).padding(13).spotterCard()
                         }
                         if focused {
                             focusedWorkout(session, position: position, next: nextPosition, resting: focusedRest)
@@ -332,10 +401,10 @@ struct NativeActiveWorkoutView: View {
                             }
                         }
                         if session.plan.exercises.isEmpty && session.raw["cardio"] == .null {
-                            VStack(spacing: 12) { tile("dumbbell", size: 44); Text("添加动作，开始记录训练").font(.system(size: 15, weight: .semibold)); Button("添加动作") { panel = .add }.buttonStyle(SpotterNativeButtonStyle(primary: true)) }
+                            VStack(spacing: 12) { tile("dumbbell", size: 44); Text("添加动作，开始记录训练").spotterText(15, .semibold); Button("添加动作") { panel = .add }.buttonStyle(SpotterNativeButtonStyle(primary: true)) }
                                 .frame(maxWidth: .infinity).padding(30).spotterCard()
                         }
-                        if let error = store.errorMessage { Text(error).font(.system(size: 13)).foregroundStyle(.red) }
+                        if let error = store.errorMessage { Text(error).spotterText(13).foregroundStyle(SpotterPalette.danger) }
                     }.padding(14)
                 }
                 .task(id: entry.key) {
@@ -410,13 +479,12 @@ struct NativeActiveWorkoutView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 focusedHeaderIcon(session.isRunning ? "暂停计时" : "继续计时", symbol: session.isRunning ? "pause.fill" : "play.fill") { store.toggleClock() }
-                    .disabled(store.isBusy)
                     .accessibilityIdentifier("workout-clock-toggle")
                 focusedHeaderIcon("撤销上一组", symbol: "arrow.uturn.backward", action: undoLatestSet)
-                    .disabled(store.undoableSet == nil || store.isBusy || edit != nil)
+                    .disabled(store.undoableSet == nil || edit != nil)
                     .accessibilityIdentifier("workout-undo-set")
                 Button { finish(entry) } label: {
-                    Text(store.isBusy ? "正在保存" : "结束训练")
+                    Text("结束训练")
                         .font(.caption.weight(.bold)).lineLimit(1)
                         .padding(.horizontal, 9).frame(minHeight: 44)
                         .foregroundStyle(accent.tint)
@@ -424,7 +492,7 @@ struct NativeActiveWorkoutView: View {
                         .contentShape(Capsule())
                 }
                 .buttonStyle(.spotterPress)
-                .disabled(store.isBusy || edit != nil)
+                .disabled(edit != nil)
                 .accessibilityIdentifier("workout-finish")
             }
             HStack(spacing: 10) {
@@ -437,7 +505,7 @@ struct NativeActiveWorkoutView: View {
                     .fixedSize()
                     .accessibilityIdentifier("workout-sets-progress")
                 if volume > 0 {
-                    let total = volume.formatted(.number.precision(.fractionLength(0...1)))
+                    let total = volume.formatted(.number.precision(.fractionLength(0...1)).rounded(rule: .toNearestOrAwayFromZero))
                     Text("\(total) kg")
                         .font(.caption2).monospacedDigit().foregroundStyle(SpotterPalette.muted)
                         .fixedSize().accessibilityLabel("训练容量 \(total) 千克")
@@ -445,6 +513,7 @@ struct NativeActiveWorkoutView: View {
             }
         }
         .padding(.horizontal, 14).padding(.top, 6).padding(.bottom, 4)
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
 
     private func focusedHeaderIcon(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
@@ -469,7 +538,7 @@ struct NativeActiveWorkoutView: View {
     private func workoutTitleBinding(_ session: NativeWorkoutSession) -> Binding<String> {
         Binding(get: { session.plan.title == "自由训练" ? "" : session.plan.title }, set: { value in
             let title = value.trimmingCharacters(in: .whitespaces)
-            store.mutate { $0.raw["plan"]["title"] = .string(title.isEmpty ? "自由训练" : String(value.prefix(100))) }
+            store.mutate { $0.raw["plan"]["title"] = .string(title.isEmpty ? "自由训练" : value.limited(toUTF16: 100)) }
         })
     }
 
@@ -485,7 +554,6 @@ struct NativeActiveWorkoutView: View {
                             .contentShape(Rectangle())
                     }
                         .buttonStyle(.spotterPress)
-                        .disabled(store.isBusy)
                         .accessibilityLabel(session.isRunning ? "暂停计时" : "继续计时")
                         .accessibilityIdentifier("workout-clock-toggle")
                 }
@@ -499,19 +567,19 @@ struct NativeActiveWorkoutView: View {
                 }
                 .buttonStyle(.spotterPress)
                 .opacity(store.undoableSet == nil ? 0.4 : 1)
-                .disabled(store.undoableSet == nil || store.isBusy || edit != nil)
+                .disabled(store.undoableSet == nil || edit != nil)
                 .accessibilityLabel("撤销上一组")
                 .accessibilityIdentifier("workout-undo-set")
-                Button(store.isBusy ? "正在保存" : "结束训练") { finish(entry) }
-                    .font(.system(size: 14, weight: .bold)).buttonStyle(SpotterNativeButtonStyle(primary: true))
+                Button("结束训练") { finish(entry) }
+                    .spotterText(14, .bold, limit: 1.15).buttonStyle(SpotterNativeButtonStyle(primary: true))
                     .fixedSize(horizontal: true, vertical: false)
-                    .disabled(store.isBusy || edit != nil)
+                    .disabled(edit != nil)
                     .accessibilityIdentifier("workout-finish")
             }
             HStack(alignment: .center, spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 5) {
-                        Text(session.plan.category).font(.system(size: 11)).foregroundStyle(SpotterPalette.muted)
+                        Text(session.plan.category).spotterText(11).foregroundStyle(SpotterPalette.muted)
                         syncIndicator
                         if #available(iOS 17.0, *) {
                             NativeWatchWorkoutBPM(context: watchContext(entry, session: session))
@@ -521,10 +589,10 @@ struct NativeActiveWorkoutView: View {
                         HStack(spacing: 5) {
                             Image(systemName: "pencil.line").font(.system(size: 15)).foregroundStyle(SpotterPalette.muted)
                             TextField("输入训练标题", text: workoutTitleBinding(session))
-                                .font(.system(size: 16, weight: .bold))
+                                .spotterText(16, .bold)
                         }.padding(.horizontal, 9).padding(.vertical, 7).background(SpotterPalette.card.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
                     } else {
-                        Text(entry.title).font(.system(size: 18, weight: .bold))
+                        Text(entry.title).spotterText(18, .bold)
                     }
                 }
                 Spacer(minLength: 0)
@@ -533,9 +601,9 @@ struct NativeActiveWorkoutView: View {
                         .accessibilityHidden(true)
                 } else {
                     VStack(alignment: .trailing, spacing: 3) {
-                        Text("\(session.completedSets)/\(session.totalSets) 组").font(.system(size: 14, weight: .bold))
+                        Text("\(session.completedSets)/\(session.totalSets) 组").spotterText(14, .bold)
                             .accessibilityIdentifier("workout-sets-progress")
-                        Text("\(session.volumeKg.formatted(.number.precision(.fractionLength(0...1)))) kg 容量").font(.system(size: 11)).foregroundStyle(SpotterPalette.muted)
+                        Text("\(session.volumeKg.formatted(.number.precision(.fractionLength(0...1)).rounded(rule: .toNearestOrAwayFromZero))) kg 容量").spotterText(11).foregroundStyle(SpotterPalette.muted)
                     }
                 }
             }
@@ -552,9 +620,12 @@ struct NativeActiveWorkoutView: View {
         return Button { panel = .sync } label: {
             Image(systemName: status.icon)
                 .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(store.syncProblem != nil || status == .localSaveFailed ? .red : SpotterPalette.muted)
+                .foregroundStyle(store.syncProblem != nil || status == .localSaveFailed ? SpotterPalette.danger : SpotterPalette.muted)
                 .frame(minWidth: 30, minHeight: 26)
+                // 图标旁只有文字，向外扩大点按区，不改变顶栏高度。
+                .padding(9)
                 .contentShape(Rectangle())
+                .padding(-9)
         }
         .buttonStyle(.spotterPress)
         .accessibilityLabel(status.title)
@@ -578,8 +649,8 @@ struct NativeActiveWorkoutView: View {
     @ViewBuilder private func focusedWorkout(_ session: NativeWorkoutSession, position: NativeWorkoutSession.SetPosition?,
                                              next: NativeWorkoutSession.SetPosition?, resting: Bool) -> some View {
         if resting {
-            NativeFocusedWorkoutRestView(session: session, next: showNext ? next : nil, isBusy: store.isBusy,
-                                         onAdjust: { change in store.mutate { $0.adjustRest(by: change) } },
+            NativeFocusedWorkoutRestView(session: session, next: showNext ? next : nil,
+                                         onAdjust: adjustRest,
                                          onTick: observeRestTime)
                 .onDisappear { lastRestRemaining = nil }
         } else if let position {
@@ -592,12 +663,14 @@ struct NativeActiveWorkoutView: View {
             NativeFocusedWorkoutSetView(session: session, position: position,
                                         next: showNext ? followingSet(in: session, after: position) : nil,
                                         previous: previousLine, previousUnit: previous?.unit, showTempo: showTempo,
-                                        showEffort: showEffort, isBusy: store.isBusy,
+                                        showEffort: showEffort,
                                         onSelect: { selected in edit = nil; focusedSet = selected },
                                         onEdit: { key, right, value in
                                             activate(.init(move: position.move, row: position.row, key: key, right: right), value: value)
                                         },
                                         onAdjust: { key, right, step in
+                                            // 数字键盘还开着旧数字，再按「向下填」会把它写回去。
+                                            edit = nil
                                             guard let line = store.active?.session?.line(at: position) else { return }
                                             let value = (right ? line["right"] : line)[key].number + step
                                             if right { store.setRightNumber(move: position.move, row: position.row, key: key, value: value) }
@@ -643,7 +716,6 @@ struct NativeActiveWorkoutView: View {
                 .contentShape(shape)
         }
         .buttonStyle(.spotterPress)
-        .disabled(store.isBusy)
         .padding(.horizontal, 14)
         .padding(.top, 5)
     }
@@ -688,10 +760,16 @@ struct NativeActiveWorkoutView: View {
 
     private func observeRestTime(_ remaining: Int) {
         if (lastRestRemaining ?? 0) > 0, remaining == 0, phase == .active {
+            spotterAnnounce("休息结束，可以开始下一组")
             if restSound { AudioServicesPlaySystemSound(1057) }
             if restHaptics { UINotificationFeedbackGenerator().notificationOccurred(.success) }
         }
         lastRestRemaining = remaining
+    }
+
+    private func adjustRest(by seconds: Int) {
+        store.mutate { $0.adjustRest(by: seconds) }
+        if let left = store.active?.session?.restStatus()?.remainingSeconds, left > 0 { spotterAnnounce("休息剩余 \(left) 秒") }
     }
 
     private func restSummary(_ rest: NativeWorkoutSession.RestStatus) -> some View {
@@ -711,11 +789,11 @@ struct NativeActiveWorkoutView: View {
 
     private func restControls(_ rest: NativeWorkoutSession.RestStatus) -> some View {
         HStack(spacing: 4) {
-            restButton("−15 秒") { store.mutate { $0.adjustRest(by: -15) } }
+            restButton("−15 秒") { adjustRest(by: -15) }
                 .disabled(rest.remainingSeconds == 0)
                 .accessibilityLabel("减少休息 15 秒")
                 .accessibilityIdentifier("workout-rest-less")
-            restButton("+15 秒") { store.mutate { $0.adjustRest(by: 15) } }
+            restButton("+15 秒") { adjustRest(by: 15) }
                 .disabled(rest.remainingSeconds >= NativeWorkoutSession.maximumRestSeconds)
                 .accessibilityLabel("增加休息 15 秒")
                 .accessibilityIdentifier("workout-rest-more")
@@ -723,7 +801,6 @@ struct NativeActiveWorkoutView: View {
                 .accessibilityLabel(rest.remainingSeconds > 0 ? "跳过休息" : "关闭休息计时")
                 .accessibilityIdentifier("workout-rest-skip")
         }
-        .disabled(store.isBusy)
     }
 
     private func restButton(_ title: String, action: @escaping () -> Void) -> some View {
@@ -742,11 +819,11 @@ struct NativeActiveWorkoutView: View {
             HStack(spacing: 4) {
                 Button { withAnimation(motion) { openedMove = openedMove == index ? -1 : index; edit = nil } } label: {
                     HStack(spacing: 9) {
-                        Text(move["sourceSlot"].string.isEmpty ? "\(index + 1)" : move["sourceSlot"].string).font(.system(size: 13, weight: .bold)).frame(width: 34, height: 30).background(SpotterPalette.wash, in: RoundedRectangle(cornerRadius: 8))
-                        Text(move["name"].string).font(.system(size: 16, weight: .bold)).multilineTextAlignment(.leading)
+                        Text(move["sourceSlot"].string.isEmpty ? "\(index + 1)" : move["sourceSlot"].string).spotterText(13, .bold).lineLimit(1).minimumScaleFactor(0.7).frame(width: 34, height: 30).background(SpotterPalette.wash, in: RoundedRectangle(cornerRadius: 8))
+                        Text(move["name"].string).spotterText(16, .bold).multilineTextAlignment(.leading)
                         Spacer(minLength: 0)
                         Text("\(rows.filter { $0["done"].bool }.count)/\(rows.count) 组")
-                            .font(.system(size: 12)).foregroundStyle(SpotterPalette.muted)
+                            .spotterText(12).foregroundStyle(SpotterPalette.muted)
                             .monospacedDigit().fixedSize()
                         Image(systemName: "chevron.down").font(.system(size: 12)).foregroundStyle(SpotterPalette.muted)
                             .rotationEffect(.degrees(openedMove == index ? 180 : 0))
@@ -765,9 +842,9 @@ struct NativeActiveWorkoutView: View {
                         $0.warmup == warmup
                 }
                 let reference = previous.map { NativeExerciseHistory.previousRows(for: rows, from: $0, move: move) }
-                let suggestion = session.plan.category == "力量训练" ? exerciseHistory.increase(for: move) : nil
+                let suggestion = session.plan.adaptsLoads ? exerciseHistory.increase(for: move) : nil
                 VStack(alignment: .leading, spacing: 8) {
-                    if !move["cue"].string.isEmpty { Text(move["cue"].string).font(.system(size: 13)).foregroundStyle(SpotterPalette.muted) }
+                    if !move["cue"].string.isEmpty { Text(move["cue"].string).spotterText(13).foregroundStyle(SpotterPalette.muted) }
                     if let previous, let reference, zip(rows, reference).contains(where: { row, source in
                         source.map { NativeExerciseHistory.copied(row, from: $0, record: previous, move: move) != row } ?? false
                     }) {
@@ -779,7 +856,7 @@ struct NativeActiveWorkoutView: View {
                                previous: reference?[row], previousUnit: previous?.unit, isNext: row == nextRow)
                             .id(NativeWorkoutSession.SetPosition(move: index, row: row))
                     }
-                    Button { withAnimation(motion) { store.mutate { $0.addSet(move: index) } } } label: { Label("增加一组", systemImage: "plus").font(.system(size: 13, weight: .semibold)).frame(maxWidth: .infinity) }
+                    Button { withAnimation(motion) { store.mutate { $0.addSet(move: index) } } } label: { Label("增加一组", systemImage: "plus").spotterText(13, .semibold).frame(maxWidth: .infinity) }
                         .buttonStyle(SpotterNativeButtonStyle(primary: false)).disabled((session.rows.indices.contains(index) ? session.rows[index].count : 30) >= 30)
                 }.transition(.offset(y: -5).combined(with: .opacity))
             }
@@ -788,7 +865,7 @@ struct NativeActiveWorkoutView: View {
 
     private func exerciseSummary(_ index: Int, move: NativeJSON, category: String) -> some View {
         let summary = HStack(spacing: 6) {
-            Text(prescription(move)).font(.system(size: 13)).foregroundStyle(SpotterPalette.muted)
+            Text(prescription(move)).spotterText(13).foregroundStyle(SpotterPalette.muted)
             if showTempo, let tempo = NativeExerciseTempo.display(move, category: category) {
                 Text(tempo.prescribed ? tempo.value : "建议 \(tempo.value)")
                     .font(.system(size: 11, weight: .semibold, design: .monospaced))
@@ -842,7 +919,6 @@ struct NativeActiveWorkoutView: View {
             Label("沿用上次", systemImage: "arrow.uturn.backward")
                 .font(.caption.weight(.semibold))
         }
-        .disabled(store.isBusy)
         .accessibilityIdentifier("workout-reuse-exercise")
         .accessibilityHint("填入对应的未完成组，可以继续编辑")
     }
@@ -866,7 +942,6 @@ struct NativeActiveWorkoutView: View {
                 }
                 .buttonStyle(.spotterControl)
                 .font(.caption.weight(.semibold))
-                .disabled(store.isBusy)
                 .accessibilityIdentifier("workout-adopt-exercise-load")
             }
             .padding(9).background(SpotterPalette.wash, in: RoundedRectangle(cornerRadius: 10))
@@ -887,10 +962,10 @@ struct NativeActiveWorkoutView: View {
 
     private func setRow(_ moveIndex: Int, row: Int, move: NativeJSON, line: NativeJSON, session: NativeWorkoutSession,
                         previous: NativeJSON?, previousUnit: String?, isNext: Bool) -> some View {
-        HStack(alignment: .top, spacing: 7) {
+        HStack(alignment: .top, spacing: 4) {
             VStack(spacing: 3) {
-                Text("\(row + 1)").font(.system(size: 16, weight: .bold))
-                if !line["kind"].string.isEmpty { Text(line["kind"].string == "warmup" ? "热身" : "递减").font(.system(size: 9)).foregroundStyle(SpotterPalette.muted) }
+                Text("\(row + 1)").spotterText(16, .bold).lineLimit(1).minimumScaleFactor(0.6)
+                if !line["kind"].string.isEmpty { Text(line["kind"].string == "warmup" ? "热身" : "递减").spotterText(9).lineLimit(1).minimumScaleFactor(0.7).foregroundStyle(SpotterPalette.muted) }
             }.frame(width: 24, height: 50)
             VStack(spacing: 5) {
                 HStack(spacing: 5) {
@@ -904,7 +979,7 @@ struct NativeActiveWorkoutView: View {
                         setNumber(NativeSetTarget(move: moveIndex, row: row, key: "reps", right: true), label: "右 次数", value: line["right"]["reps"].number, done: line["done"].bool)
                     }
                 }
-                if showEffort && line["rpe"] != .null { Text("RPE \(line["rpe"].number.formatted())").font(.system(size: 11, weight: .semibold)).padding(.horizontal, 7).padding(.vertical, 4).background(SpotterPalette.wash, in: RoundedRectangle(cornerRadius: 7)).frame(maxWidth: .infinity, alignment: .leading) }
+                if showEffort && line["rpe"] != .null { Text("RPE \(line["rpe"].number.formatted())").spotterText(11, .semibold).padding(.horizontal, 7).padding(.vertical, 4).background(SpotterPalette.wash, in: RoundedRectangle(cornerRadius: 7)).frame(maxWidth: .infinity, alignment: .leading) }
                 if let previous, let previousUnit {
                     Text("上次 " + NativeExerciseHistory.amount(previous, unit: previousUnit, showEffort: showEffort))
                         .font(.caption2)
@@ -914,7 +989,7 @@ struct NativeActiveWorkoutView: View {
                 timedSetControl(session, position: .init(move: moveIndex, row: row))
             }
             Button { toggleDone(move: moveIndex, row: row) } label: {
-                Image(systemName: line["done"].bool ? "checkmark.circle.fill" : "circle").font(.system(size: 24, weight: .medium)).frame(width: 38, height: 50)
+                Image(systemName: line["done"].bool ? "checkmark.circle.fill" : "circle").font(.system(size: 24, weight: .medium)).frame(width: 44, height: 50).contentShape(Rectangle())
                     .foregroundStyle(line["done"].bool ? SpotterPalette.accent : SpotterPalette.muted.opacity(0.55))
                     .scaleEffect(line["done"].bool ? 1.08 : 1)
             }
@@ -956,12 +1031,14 @@ struct NativeActiveWorkoutView: View {
                         .accessibilityValue("剩余 \(remaining) 秒")
                         .accessibilityAddTraits(.updatesFrequently)
                         .accessibilityIdentifier("workout-set-timer-countdown-\(id)")
+                        .onChange(of: remaining) { left in
+                            if left == 0 { spotterAnnounce("计时结束，可以完成这一组") }
+                        }
                     }
                     Spacer(minLength: 0)
                     Button { store.cancelSetCountdown(at: position) } label: { Image(systemName: "xmark") }
                         .buttonStyle(.spotterControl)
                         .accessibilityLabel("取消计时")
-                        .disabled(store.isBusy)
                 }
                 .padding(.leading, 10)
                 .background(accent.selection, in: RoundedRectangle(cornerRadius: 12))
@@ -973,7 +1050,7 @@ struct NativeActiveWorkoutView: View {
                     Label("开始计时", systemImage: "play.fill").frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.spotterControl)
-                .disabled(store.isBusy || running != nil)
+                .disabled(running != nil)
                 .accessibilityHint(running == nil ? "按本组秒数倒计时" : "已有一组正在计时")
                 .accessibilityIdentifier("workout-set-timer-start-\(id)")
             }
@@ -1014,11 +1091,12 @@ struct NativeActiveWorkoutView: View {
 
     private func setNumber(_ target: NativeSetTarget, label: String, value: Double, done: Bool) -> some View {
         Button { activate(target, value: value) } label: {
-            VStack(spacing: 1) { Text(label).font(.system(size: 10, weight: .semibold)).foregroundStyle(SpotterPalette.muted); Text(value.formatted(.number.precision(.fractionLength(0...2)))).font(.system(size: 19, weight: .bold)).monospacedDigit() }
+            VStack(spacing: 1) { Text(label).spotterText(10, .semibold).foregroundStyle(SpotterPalette.muted); Text(value.formatted(.number.precision(.fractionLength(0...2)))).spotterText(19, .bold).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6) }
                 .frame(maxWidth: .infinity, minHeight: 50)
                 .background(edit == target ? accent.selection : done ? SpotterPalette.wash.opacity(0.4) : SpotterPalette.card, in: RoundedRectangle(cornerRadius: 10))
                 .overlay(RoundedRectangle(cornerRadius: 10).stroke(edit == target ? accent.tint : SpotterPalette.line, lineWidth: edit == target ? 2 : 1))
         }.buttonStyle(.spotterPress).accessibilityLabel("第\(target.row + 1)组\(label) \(value.formatted())")
+            .accessibilityAddTraits(edit == target ? .isSelected : [])
     }
 
     private func actionBar(_ session: NativeWorkoutSession) -> some View {
@@ -1029,7 +1107,7 @@ struct NativeActiveWorkoutView: View {
                 Button { panel = .add } label: {
                     VStack(spacing: 4) {
                         Image(systemName: "plus").font(.system(size: 20, weight: .semibold))
-                        Text("加动作").font(.system(size: 10, weight: .bold)).lineLimit(1)
+                        Text("加动作").spotterText(10, .bold).lineLimit(1)
                     }
                     .frame(maxWidth: .infinity, minHeight: 50)
                 }
@@ -1042,7 +1120,6 @@ struct NativeActiveWorkoutView: View {
                     .accessibilityIdentifier("workout-watch")
             }
             footerAction("退出", symbol: "rectangle.portrait.and.arrow.right", action: exitWorkout)
-                .disabled(store.isBusy)
                 .accessibilityHint("暂停计时并返回")
                 .accessibilityIdentifier("workout-exit")
         }
@@ -1065,13 +1142,26 @@ struct NativeActiveWorkoutView: View {
         Button(action: action) {
             VStack(spacing: 4) {
                 Image(systemName: symbol).font(.system(size: 19))
-                Text(title).font(.system(size: 10, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.75)
+                Text(title).spotterText(10, .semibold).lineLimit(1).minimumScaleFactor(0.75)
             }
             .frame(maxWidth: .infinity, minHeight: 50)
         }
         .buttonStyle(SpotterChoiceStyle(selected: false, horizontalPadding: 1))
     }
-    private func activate(_ target: NativeSetTarget, value: Double) { edit = target; editText = value.formatted(.number.grouping(.never).precision(.fractionLength(0...2))); pristine = true; openedMove = target.move }
+    private func activate(_ target: NativeSetTarget, value: Double) {
+        edit = target
+        // 还没填的 RPE 显示为空，输入后才写进记录。小数点固定用「.」，与键盘一致。
+        editText = target.key == "rpe" && value == 0 ? ""
+            : value.formatted(.number.grouping(.never).precision(.fractionLength(0...2)).locale(Locale(identifier: "en_US_POSIX")))
+        pristine = true
+        openedMove = target.move
+        // 旁白的焦点跟到键盘上方的读数，不然键盘在屏幕另一头，听不出已经打开。
+        guard UIAccessibility.isVoiceOverRunning else { return }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(350))
+            readsKeypad = true
+        }
+    }
     private func nextSet(_ session: NativeWorkoutSession) -> NativeSetTarget? {
         let reopened = undoneSet.flatMap { position in
             session.plan.exercises.indices.contains(position.move) && session.line(at: position)?["done"].bool == false
@@ -1082,61 +1172,107 @@ struct NativeActiveWorkoutView: View {
     }
     private func finish(_ entry: NativeWorkoutEntry) {
         guard store.active?.key == entry.key, let session = store.active?.session else { return }
-        // 还有没做完的组时先确认。这时不暂停计时，点错了可以原样接着练。全部做完时照旧一下结束。
         let remaining = session.totalSets - session.completedSets
+        // 昨晚做完、今早才点结束：先问按哪个时间保存，免得记成今天，还多出一整夜的时长。
+        if let last = store.idleSince {
+            store.settleIdleClock()
+            prompt(.idle(last, remaining: max(0, remaining)), for: entry)
+            return
+        }
+        // 还有没做完的组时先确认。这时不暂停计时，点错了可以原样接着练。全部做完时照旧一下结束。
         if remaining > 0, session.hasCheckinContent() {
             prompt(.unfinished(remaining), for: entry)
+            return
+        }
+        if session.cardioActivity != nil, session.raw["cardio"]["durationSeconds"].number < 1,
+           session.elapsedMilliseconds() < 60_000, session.hasCheckinContent() {
+            prompt(.brief, for: entry)
+            return
+        }
+        // 有氧和跟练没有逐组记录，只能看计时。走了四小时以上、又没手填时长，先确认一次。
+        let elapsed = session.elapsedMilliseconds()
+        let typed = session.cardioActivity == nil ? session.raw["minutes"].number : session.raw["cardio"]["durationSeconds"].number
+        if session.completedSets == 0, session.hasCheckinContent(), typed <= 0, elapsed >= 4 * 3_600_000 {
+            prompt(.long(elapsed / 60_000), for: entry)
             return
         }
         saveCheckin(entry)
     }
 
-    private func saveCheckin(_ entry: NativeWorkoutEntry) {
+    private func saveCheckin(_ entry: NativeWorkoutEntry, at end: Int64? = nil) {
+        finishAt = end
+        let wasRunning = store.active?.session?.isRunning == true
         store.pauseClock()
         guard store.active?.key == entry.key, let session = store.active?.session, !session.isRunning else { return }
         if !session.hasCheckinContent() {
             prompt(.empty, for: entry)
             return
         }
-        if (store.tracksWorkoutProtein && !store.proteinProducts.isEmpty) || store.active?.data["proteinShake"].bool == true { panel = .finish }
-        else {
+        if (store.tracksWorkoutProtein && !store.proteinProducts.isEmpty) || store.active?.data["proteinShake"].bool == true {
+            resumeAfterPanel = wasRunning
+            panel = .finish
+        } else {
             Task {
-                if let record = await store.finish() { completed(record); dismiss() }
+                if let record = await store.finish(at: end) { completed(record); dismiss() }
             }
         }
     }
 
     private func keypad(_ target: NativeSetTarget, session: NativeWorkoutSession) -> some View {
-        VStack(spacing: 6) {
+        let line = session.line(at: .init(move: target.move, row: target.row)) ?? .null
+        let moves = session.plan.exercises
+        let move = moves.indices.contains(target.move) ? moves[target.move] : .null
+        let split = line["right"] != .null
+        let timed = move["seconds"].number > 0 || line["seconds"].number > 0
+        let kind = line["kind"].string
+        let field = target.key == "weight" ? "重量" : target.key == "reps" ? "次数" : target.key == "rpe" ? "RPE" : "秒数"
+        let side = split && target.key != "rpe" ? (target.right ? "右侧" : "左侧") : ""
+        let leftLabels = [move["unit"].string == "kg" ? "用 lb" : "用 kg", "热身组", "递减组", split ? "仅留左侧" : "记录左右"]
+        let leftSelected = [false, kind == "warmup", kind == "drop", split]
+        return VStack(spacing: 6) {
             HStack {
-                Text("第 \(target.row + 1) 组 · \(target.key == "weight" ? "重量" : target.key == "reps" ? "次数" : target.key == "rpe" ? "RPE" : "秒数")").font(.system(size: 12)).foregroundStyle(SpotterPalette.muted)
-                Text(editText.isEmpty ? "0" : editText).font(.system(size: 17, weight: .bold)).monospacedDigit()
+                HStack {
+                    Text("第 \(target.row + 1) 组 · \(side)\(field)").spotterText(12).foregroundStyle(SpotterPalette.muted)
+                    Text(editText.isEmpty ? (target.key == "rpe" ? "未填" : "0") : editText).spotterText(17, .bold).monospacedDigit()
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.updatesFrequently)
+                .accessibilityFocused($readsKeypad)
                 Spacer()
-                Button("完成") { edit = nil }.font(.system(size: 14, weight: .bold)).padding(7)
+                Button("完成") { edit = nil }.spotterText(14, .bold).padding(7)
             }
             ForEach(0..<4) { row in
                 HStack(spacing: 5) {
-                    padAction(["用 \(session.plan.exercises[target.move]["unit"].string == "kg" ? "lb" : "kg")", "热身组", "递减组", "记录左右"][row]) { leftAction(row, target: target) }
+                    padAction(leftLabels[row], selected: leftSelected[row]) { leftAction(row, target: target) }
+                        .disabled(row == 3 && timed && !split)
                     ForEach(0..<3) { column in
                         let value = [["1", "2", "3"], ["4", "5", "6"], ["7", "8", "9"], [".", "0", "⌫"]][row][column]
                         Button { press(value, target: target) } label: { Text(value).font(.system(size: 23, weight: .semibold)).frame(maxWidth: .infinity, minHeight: 44).background(SpotterPalette.card, in: RoundedRectangle(cornerRadius: 9)) }.buttonStyle(.spotterPress)
+                            .accessibilityLabel(value == "⌫" ? "退格" : value == "." ? "小数点" : value)
                     }
                     padAction(["加一组", "向上填", "向下填", "RPE"][row]) { rightAction(row, target: target) }
                 }
             }
         }.padding(10).background(SpotterPalette.wash).overlay(alignment: .top) { Rectangle().fill(SpotterPalette.line).frame(height: 1) }
     }
-    private func padAction(_ label: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) { Text(label).font(.system(size: 11, weight: .semibold)).frame(maxWidth: .infinity, minHeight: 44).background(SpotterPalette.background, in: RoundedRectangle(cornerRadius: 9)) }.buttonStyle(.spotterPress)
+    private func padAction(_ label: String, selected: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(label).spotterText(11, .semibold)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .background(selected ? accent.selection : SpotterPalette.background, in: RoundedRectangle(cornerRadius: 9))
+        }
+        .buttonStyle(.spotterPress)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
     private func press(_ digit: String, target: NativeSetTarget) {
-        var text = pristine ? "" : editText
-        if digit == "⌫" { text = String((pristine ? editText : text).dropLast()) }
-        else if digit == "." { if text.contains(".") || ["reps", "seconds"].contains(target.key) { return }; text = text.isEmpty ? "0." : text + "." }
-        else { text += digit }
-        guard text.count <= 8 else { return }
+        let accepted = NativeSetNumberText.pressing(digit, text: editText, pristine: pristine, field: target.key)
+        // 每按一下都读出现在的数字。没接受的数字读原来的，漏按和多按都听得出来。
+        let shown = accepted ?? editText
+        spotterAnnounce(shown.isEmpty ? (target.key == "rpe" ? "未填" : "0") : shown)
+        guard let text = accepted else { return }
         editText = text; pristine = false
-        guard let value = Double(text), value <= (target.key == "weight" ? 2000 : target.key == "reps" ? 999 : target.key == "rpe" ? 10 : 18000) else { return }
+        if target.key == "rpe" && text.isEmpty { store.clearEffort(move: target.move, row: target.row); return }
+        guard let value = text.isEmpty ? 0 : NativeSetNumberText.number(in: text) else { return }
         if target.right { store.setRightNumber(move: target.move, row: target.row, key: target.key, value: value) }
         else { store.setNumber(move: target.move, row: target.row, key: target.key, value: value) }
     }
@@ -1149,13 +1285,13 @@ struct NativeActiveWorkoutView: View {
     private func rightAction(_ index: Int, target: NativeSetTarget) {
         if index == 0 { store.mutate { $0.addSet(move: target.move) } }
         else if index == 3 {
-            let value = store.active?.session?.rows[target.move][target.row]["rpe"].number ?? 8
-            activate(NativeSetTarget(move: target.move, row: target.row, key: "rpe"), value: value == 0 ? 8 : value)
-        } else if let value = Double(editText) {
-            let maximum = target.key == "weight" ? 2000.0 : target.key == "reps" ? 999.0 : target.key == "rpe" ? 10.0 : 18000.0
-            guard value.isFinite, value >= 0, value <= maximum,
+            let value = store.active?.session?.line(at: .init(move: target.move, row: target.row))?["rpe"].number ?? 0
+            activate(NativeSetTarget(move: target.move, row: target.row, key: "rpe"), value: value)
+        } else if let value = editText.isEmpty && target.key != "rpe" ? 0 : NativeSetNumberText.number(in: editText) {
+            guard value.isFinite, value >= 0, value <= NativeSetNumberText.maximum(for: target.key),
                   target.key != "rpe" || (value >= 1 && (value * 2).rounded() == value * 2) else { return }
             store.mutate { session in
+                guard session.line(at: .init(move: target.move, row: target.row)) != nil else { return }
                 let indices = index == 1 ? Array(0..<target.row) : Array((target.row + 1)..<session.rows[target.move].count)
                 for row in indices {
                     if target.right { var right = session.rows[target.move][row]["right"]; guard case .object = right else { continue }; right[target.key] = .number(value); session.setLine(move: target.move, row: row, key: "right", value: right) }
@@ -1176,8 +1312,8 @@ private struct NativeWorkoutNotePanel: View {
     @Environment(\.dismiss) private var dismiss
     var body: some View {
         VStack(spacing: 18) {
-            TextEditor(text: Binding(get: { store.active?.data["note"].string ?? "" }, set: { value in store.mutate { $0.raw["note"] = .string(String(value.prefix(1500))) } }))
-                .font(.system(size: 16)).frame(minHeight: 130).padding(8).spotterCard()
+            TextEditor(text: Binding(get: { store.active?.data["note"].string ?? "" }, set: { value in store.mutate { $0.raw["note"] = .string(value.limited(toUTF16: 1500)) } }))
+                .spotterText(16).frame(minHeight: 130).padding(8).spotterCard()
             Button("完成") { dismiss() }.buttonStyle(SpotterNativeButtonStyle(primary: true)).frame(maxWidth: .infinity, alignment: .trailing)
             Spacer()
         }.padding(18).background(SpotterPalette.background).navigationTitle("训练心得").navigationBarTitleDisplayMode(.inline)
@@ -1187,26 +1323,43 @@ private struct NativeWorkoutNotePanel: View {
 private struct NativeWorkoutSettingsPanel: View {
     @ObservedObject var store: NativeWorkoutStore
     @Environment(\.dismiss) private var dismiss
-    @State private var rest = 30.0
+    @State private var rest = 0.0
     @State private var minutes = 0.0
+    @State private var savedRest: Double?
     var body: some View {
-        Form {
-            Section {
-                HStack { Text("本次默认休息（秒）"); Spacer(); TextField("秒", value: $rest, format: .number).multilineTextAlignment(.trailing).keyboardType(.numberPad).frame(width: 70) }
-                HStack { Text("实际时长（分钟）"); Spacer(); TextField("使用计时", value: $minutes, format: .number).multilineTextAlignment(.trailing).keyboardType(.numberPad).frame(width: 70) }
+        // 有氧没有组间休息，时长在训练页的「实际时长」里填。
+        let strength = store.active?.session?.cardioActivity == nil
+        return Form {
+            if strength { Section {
+                HStack { Text("本次默认休息（秒）"); Spacer(); TextField("秒", value: $rest, format: .number).accessibilityLabel("本次默认休息，秒").multilineTextAlignment(.trailing).keyboardType(.numberPad).frame(width: 70) }
+                HStack { Text("实际时长（分钟）"); Spacer(); TextField("使用计时", value: $minutes, format: .number).accessibilityLabel("实际时长，分钟").multilineTextAlignment(.trailing).keyboardType(.numberPad).frame(width: 70) }
                 Text("时长填 0 时使用训练计时。").font(.footnote).foregroundStyle(SpotterPalette.muted)
-            }
+            } }
             NavigationLink {
                 NativeWorkoutNotePanel(store: store)
             } label: {
                 Label("训练心得", systemImage: "square.and.pencil")
             }
-            Button("保存设置") {
-                store.mutate { $0.raw["defaultRestOverride"] = .number(max(0, min(600, rest.rounded()))); $0.raw["minutes"] = .number(max(0, min(720, minutes.rounded()))) }
+            if strength { Button("保存设置") {
+                let seconds = max(0, min(600, rest.rounded()))
+                store.mutate {
+                    // 没改休息时长就不写本次设置，继续跟随计划或「训练偏好」。
+                    if seconds != savedRest { $0.raw["defaultRestOverride"] = .number(seconds) }
+                    $0.raw["minutes"] = .number(max(0, min(720, minutes.rounded())))
+                }
                 dismiss()
-            }
+            } }
         }.scrollContentBackground(.hidden).background(SpotterPalette.background).navigationTitle("训练设置").navigationBarTitleDisplayMode(.inline)
-            .onAppear { let raw = store.active?.data ?? .null; rest = raw["defaultRestOverride"] != .null ? raw["defaultRestOverride"].number : raw["plan"]["defaultRestSeconds"] != .null ? raw["plan"]["defaultRestSeconds"].number : 30; minutes = raw["minutes"].number }
+            .onAppear {
+                // 从「训练心得」返回时也会触发，已填的内容保留。
+                guard savedRest == nil else { return }
+                let raw = store.active?.data ?? .null
+                let current = raw["defaultRestOverride"] != .null ? raw["defaultRestOverride"].number
+                    : raw["plan"]["defaultRestSeconds"] != .null ? raw["plan"]["defaultRestSeconds"].number
+                    : Double(NativePreferenceKey.restSeconds)
+                rest = current; savedRest = current
+                minutes = raw["minutes"].number
+            }
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } } }
     }
 }
@@ -1285,19 +1438,6 @@ private struct NativeWorkoutAddPanel: View {
                     }
                 }
             }
-            if let selection {
-                let move = NativeCataloguePlanMove.planMove(selection)
-                Section(selection.name) {
-                    if let previous = previous(for: move) {
-                        Button { add(move, previous: previous) } label: {
-                            row("沿用上次记录", detail: previous.amount, action: "添加")
-                        }.buttonStyle(.spotterPress)
-                    }
-                    Button { add(move) } label: {
-                        row("使用默认组数", detail: prescription(move), action: "添加")
-                    }.buttonStyle(.spotterPress)
-                }
-            }
             if !matches.isEmpty {
                 Section(query.isEmpty ? "推荐动作" : "搜索结果") {
                     ForEach(matches) { entry in
@@ -1307,8 +1447,9 @@ private struct NativeWorkoutAddPanel: View {
                         } label: {
                             let prior = pick == nil ? previous(for: NativeCataloguePlanMove.planMove(entry)) : nil
                             row(entry.name, detail: prior.map { "上次 \($0.amount)" } ?? index?.label(entry.equipment) ?? "",
-                                action: pick?.action ?? "选择")
+                                action: pick?.action ?? (selection?.id == entry.id ? "已选" : "选择"))
                         }.buttonStyle(.spotterPress)
+                        if pick == nil, selection?.id == entry.id { choices(for: entry) }
                     }
                 }
             } else if catalogueFailed {
@@ -1319,10 +1460,10 @@ private struct NativeWorkoutAddPanel: View {
             if !query.isEmpty {
                 Section {
                     Button {
-                        add(NativePreferenceKey.newMove(name: String(query.prefix(100))))
+                        add(NativePreferenceKey.newMove(name: query.limited(toUTF16: 100)))
                     } label: {
                         Label("\(pick?.action ?? "添加")手输动作「\(query)」", systemImage: "plus")
-                    }.buttonStyle(.spotterPress)
+                    }.buttonStyle(.spotterTextPress)
                 }
             }
         }
@@ -1339,6 +1480,19 @@ private struct NativeWorkoutAddPanel: View {
         }
         .task(id: searchKey + (index == nil ? "" : "#")) { await search() }
         .onChange(of: name) { _ in selection = nil; pickError = nil }
+    }
+
+    /// 选中后的添加方式紧跟在这个动作下面，滚动过列表也能看到。
+    @ViewBuilder private func choices(for entry: NativeCatalogEntry) -> some View {
+        let move = NativeCataloguePlanMove.planMove(entry)
+        if let previous = previous(for: move) {
+            Button { add(move, previous: previous) } label: {
+                row("沿用上次记录", detail: previous.amount, action: "添加").padding(.leading, 14)
+            }.buttonStyle(.spotterPress)
+        }
+        Button { add(move) } label: {
+            row("使用默认组数", detail: prescription(move), action: "添加").padding(.leading, 14)
+        }.buttonStyle(.spotterPress)
     }
 
     private func row(_ title: String, detail: String, action: String) -> some View {
@@ -1410,34 +1564,52 @@ private struct NativeWorkoutAddPanel: View {
 
 private struct NativeWorkoutFinishPanel: View {
     @ObservedObject var store: NativeWorkoutStore
+    var finishAt: Int64? = nil
     var saved: (NativeWorkoutEntry) -> Void
     @Environment(\.dismiss) private var dismiss
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            Toggle("已喝蛋白粉", isOn: Binding(get: { store.active?.data["proteinShake"].bool ?? false }, set: { store.setProteinConsumed($0) })).font(.system(size: 16, weight: .semibold))
-            if let product = store.active?.data["proteinProduct"], product != .null {
-                VStack(alignment: .leading, spacing: 7) {
-                    Text(product["name"].string).font(.system(size: 16, weight: .bold))
-                    Text("1 勺 · \(product["scoopGrams"].number.formatted()) g · \(product["mixer"]["name"].string.isEmpty ? "水" : product["mixer"]["name"].string) \(product["cupMl"].number.formatted()) mL").font(.system(size: 13)).foregroundStyle(SpotterPalette.muted)
-                }.padding(14).frame(maxWidth: .infinity, alignment: .leading).spotterCard()
-            }
-            if store.proteinProducts.count > 1 {
-                Text("喝的是哪款？").font(.system(size: 14, weight: .semibold))
-                ForEach(Array(store.proteinProducts.enumerated()), id: \.offset) { _, product in
-                    Button { store.setProteinConsumed(true, productID: product["id"].string) } label: {
-                        HStack { Image(systemName: store.active?.data["proteinProduct"]["id"].string == product["id"].string ? "largecircle.fill.circle" : "circle"); Text(product["name"].string) }
-                    }.buttonStyle(.spotterPress)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                Toggle("已喝蛋白粉", isOn: Binding(get: { store.active?.data["proteinShake"].bool ?? false }, set: { store.setProteinConsumed($0) })).spotterText(16, .semibold)
+                if let product = store.active?.data["proteinProduct"], product != .null {
+                    VStack(alignment: .leading, spacing: 7) {
+                        Text(product["name"].string).spotterText(16, .bold)
+                        Text("1 勺 · \(product["scoopGrams"].number.formatted()) g · \(product["mixer"]["name"].string.isEmpty ? "水" : product["mixer"]["name"].string) \(product["cupMl"].number.formatted()) mL").spotterText(13).foregroundStyle(SpotterPalette.muted)
+                    }.padding(14).frame(maxWidth: .infinity, alignment: .leading).spotterCard()
+                }
+                if store.proteinProducts.count > 1 {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text("喝的是哪款？").spotterText(14, .semibold)
+                        ForEach(Array(store.proteinProducts.enumerated()), id: \.offset) { _, product in productRow(product) }
+                    }
+                }
+            }.padding(18).frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(alignment: .leading, spacing: 8) {
+                if let error = store.errorMessage { Text(error).spotterText(13).foregroundStyle(SpotterPalette.danger) }
+                HStack {
+                    Button("返回训练") { dismiss() }.buttonStyle(SpotterNativeButtonStyle(primary: false))
+                    Spacer()
+                    Button { Task { if let record = await store.finish(at: finishAt) { saved(record) } } } label: { Label("保存打卡", systemImage: "checkmark") }
+                        .buttonStyle(SpotterNativeButtonStyle(primary: true))
                 }
             }
-            if let error = store.errorMessage { Text(error).font(.system(size: 13)).foregroundStyle(.red) }
-            Spacer(minLength: 0)
+            .padding(.horizontal, 18).padding(.vertical, 10)
+            .frame(maxWidth: .infinity, alignment: .leading).background(SpotterPalette.background)
+        }
+        .background(SpotterPalette.background).navigationTitle("完成训练").navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func productRow(_ product: NativeJSON) -> some View {
+        let selected = store.active?.data["proteinProduct"]["id"].string == product["id"].string
+        return Button { store.setProteinConsumed(true, productID: product["id"].string) } label: {
             HStack {
-                Button("返回训练") { dismiss() }.buttonStyle(SpotterNativeButtonStyle(primary: false)).disabled(store.isBusy)
-                Spacer()
-                Button { Task { if let record = await store.finish() { saved(record) } } } label: { Label(store.isBusy ? "正在保存" : "保存打卡", systemImage: "checkmark") }
-                    .buttonStyle(SpotterNativeButtonStyle(primary: true)).disabled(store.isBusy)
+                Image(systemName: selected ? "largecircle.fill.circle" : "circle").accessibilityHidden(true)
+                Text(product["name"].string).multilineTextAlignment(.leading)
             }
-        }.padding(18).background(SpotterPalette.background).navigationTitle("完成训练").navigationBarTitleDisplayMode(.inline)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
+        }.buttonStyle(.spotterPress).accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
@@ -1449,6 +1621,16 @@ private struct NativeWorkoutCardioFields: View {
             Text(activity.title).font(.headline)
             Text("结束时自动使用本次计时。也可以手动填写实际时长。").font(.footnote).foregroundStyle(SpotterPalette.muted)
             cardioDuration
+            if activity == .incline {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("坡度").font(.caption).foregroundStyle(SpotterPalette.muted)
+                    NativeCardioInclineField(incline: store.active?.data["cardio"]["incline"] ?? .null) { incline in
+                        store.mutate { $0.raw["cardio"]["incline"] = incline }
+                    }
+                    .padding(.horizontal, 10).padding(.vertical, 3)
+                    .background(SpotterPalette.background, in: RoundedRectangle(cornerRadius: 9))
+                }
+            }
             if activity.tracksDistance {
                 HStack {
                     cardioNumber("距离 km", key: "distanceKm", maximum: 500)
@@ -1458,28 +1640,48 @@ private struct NativeWorkoutCardioFields: View {
         }.padding(14).spotterCard()
     }
 
+    private var durationSeconds: Int? {
+        guard case .number(let seconds) = store.active?.data["cardio"]["durationSeconds"] else { return nil }
+        return Int(seconds)
+    }
+
     private var cardioDuration: some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text("实际时长（秒）").font(.caption).foregroundStyle(SpotterPalette.muted)
-            TextField("使用本次计时", value: Binding(
-                get: {
-                    guard let cardio = store.active?.data["cardio"], case .number(let seconds) = cardio["durationSeconds"] else { return nil }
-                    return Int(seconds)
-                },
-                set: { (value: Int?) in
-                    store.mutate { session in
-                        var cardio = session.raw["cardio"].object
-                        if let value, value > 0 { cardio["durationSeconds"] = .number(Double(min(43_200, value))) }
-                        else { cardio.removeValue(forKey: "durationSeconds") }
-                        session.raw["cardio"] = .object(cardio)
-                    }
-                }), format: .number.grouping(.never))
-                .keyboardType(.numberPad).padding(10).background(SpotterPalette.background, in: RoundedRectangle(cornerRadius: 9))
+            Text("实际时长").font(.caption).foregroundStyle(SpotterPalette.muted)
+            HStack(spacing: 8) {
+                durationField("分钟", value: durationSeconds.map { $0 / 60 }) {
+                    setDuration(minutes: $0 ?? 0, seconds: (durationSeconds ?? 0) % 60)
+                }
+                durationField("秒", value: durationSeconds.map { $0 % 60 }) {
+                    setDuration(minutes: (durationSeconds ?? 0) / 60, seconds: $0 ?? 0)
+                }
+            }
         }
     }
+
+    private func durationField(_ unit: String, value: Int?, change: @escaping (Int?) -> Void) -> some View {
+        HStack(spacing: 6) {
+            TextField("计时", value: Binding<Int?>(get: { value }, set: change), format: .number.grouping(.never))
+                .keyboardType(.numberPad)
+                .accessibilityLabel("实际时长 \(unit)")
+            Text(unit).font(.caption).foregroundStyle(SpotterPalette.muted).accessibilityHidden(true)
+        }
+        .padding(10).background(SpotterPalette.background, in: RoundedRectangle(cornerRadius: 9))
+    }
+
+    /// 两格合成总秒数。都清空时去掉手填时长，结束时改用本次计时。
+    private func setDuration(minutes: Int, seconds: Int) {
+        let total = min(43_200, min(720, max(0, minutes)) * 60 + min(59, max(0, seconds)))
+        store.mutate { session in
+            var cardio = session.raw["cardio"].object
+            cardio["durationSeconds"] = total > 0 ? .number(Double(total)) : nil
+            session.raw["cardio"] = .object(cardio)
+        }
+    }
+
     private func cardioNumber(_ label: String, key: String, maximum: Double) -> some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text(label).font(.system(size: 12)).foregroundStyle(SpotterPalette.muted)
+            Text(label).spotterText(12).foregroundStyle(SpotterPalette.muted)
             TextField("可不填", value: Binding<Double?>(get: {
                 guard case .number(let value) = store.active?.data["cardio"][key] else { return nil }
                 return value
@@ -1490,7 +1692,44 @@ private struct NativeWorkoutCardioFields: View {
                     session.raw["cardio"] = .object(cardio)
                 }
             }), format: .number.precision(.fractionLength(0...2)))
-                .keyboardType(.decimalPad).padding(10).background(SpotterPalette.background, in: RoundedRectangle(cornerRadius: 9))
+                .keyboardType(.decimalPad).accessibilityLabel(label)
+                .padding(10).background(SpotterPalette.background, in: RoundedRectangle(cornerRadius: 9))
         }
+    }
+}
+
+/// 爬坡走的坡度读数：百分比或跑步机档位，范围与服务端一致。
+struct NativeCardioInclineField: View {
+    let incline: NativeJSON
+    let change: (NativeJSON) -> Void
+
+    private var kind: String { incline["kind"].string == "level" ? "level" : "percent" }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Picker("坡度读数", selection: Binding(get: { kind }, set: { newKind in
+                guard newKind != kind else { return }
+                change(.object(["kind": .string(newKind)]))
+            })) {
+                Text("坡度 %").tag("percent")
+                Text("跑步机档位").tag("level")
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+            TextField("可不填", value: Binding<Double?>(get: {
+                guard case .number(let value) = incline["value"] else { return nil }
+                return value
+            }, set: { value in
+                var fields: [String: NativeJSON] = ["kind": .string(kind)]
+                if let value, value.isFinite {
+                    fields["value"] = .number(kind == "percent" ? min(100, max(-100, value)) : min(1_000, max(0, value)))
+                }
+                change(.object(fields))
+            }), format: .number.grouping(.never).precision(.fractionLength(0...2)))
+                .multilineTextAlignment(.trailing)
+                .keyboardType(.decimalPad)
+                .accessibilityLabel(kind == "percent" ? "坡度百分比" : "跑步机坡度档位")
+        }
+        .frame(minHeight: 40)
     }
 }

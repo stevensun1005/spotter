@@ -149,7 +149,7 @@ struct SecondaryNotice: View {
 
     var body: some View {
         Text(message).font(.footnote)
-            .foregroundStyle(warning ? Color.red : SpotterPalette.muted)
+            .foregroundStyle(warning ? SpotterPalette.danger : SpotterPalette.muted)
             .padding(.horizontal, 12).padding(.vertical, 10)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(SpotterPalette.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: 9))

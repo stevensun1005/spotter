@@ -1,5 +1,32 @@
 import SwiftUI
 
+/// 没保存的计划或模板。只在 App 退到后台时写到本机，回到前台就删掉。
+@MainActor
+enum NativePlanDraftRecovery {
+    private static func url(_ store: NativeWorkoutStore) -> URL? {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("Spotter/plan-editor-\(store.watchBinding).json")
+    }
+
+    static func save(_ draft: NativePlanDraft, _ store: NativeWorkoutStore) {
+        guard let url = url(store) else { return }
+        var copy = draft
+        copy.recovered = true
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? JSONEncoder().encode(copy).write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
+
+    static func clear(_ store: NativeWorkoutStore) {
+        if let url = url(store) { try? FileManager.default.removeItem(at: url) }
+    }
+
+    static func take(_ store: NativeWorkoutStore) -> NativePlanDraft? {
+        guard let url = url(store), let data = try? Data(contentsOf: url) else { return nil }
+        try? FileManager.default.removeItem(at: url)
+        return try? JSONDecoder().decode(NativePlanDraft.self, from: data)
+    }
+}
+
 /// 新建 / 编辑训练计划和个人模板。版式与「开始训练」一致：顶部是标题与统计，中间是动作卡片，底部是操作栏。
 struct NativePlanEditorPanel: View {
     let store: NativeWorkoutStore?
@@ -14,10 +41,15 @@ struct NativePlanEditorPanel: View {
     @State private var exercisePreview: NativeTemplateExercisePreview?
     @State private var openedMove: Int?
     @State private var showsPicker = false
+    @StateObject private var pickerBrowsing = NativeCatalogueBrowsingState()
     @State private var showsDetails = false
     @State private var choosingRest = false
     @State private var confirmingLeave = false
     @State private var moveName = ""
+    @State private var manualMoveRequest = 0
+    /// 已保存或已放弃，收起的那一会儿不再写恢复文件。
+    @State private var finished = false
+    private static let manualMoveID = "manual-move"
     @FocusState private var focusedField: Field?
     private let original: NativeJSON
     private let saved: (String) -> Void
@@ -51,7 +83,8 @@ struct NativePlanEditorPanel: View {
     private var linked: Bool { !draft.isTemplate && !draft.plan["templateId"].string.isEmpty }
     private var moves: [NativeJSON] { draft.plan["exercises"].array }
     private var totalSets: Int { moves.reduce(0) { $0 + max(1, Int($1["sets"].number)) } }
-    private var changed: Bool { draft.plan != original }
+    private var changed: Bool { draft.recovered || draft.plan != original || !typedMoveName.isEmpty }
+    private var typedMoveName: String { moveName.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var kindName: String { draft.isTemplate ? "模板" : "计划" }
     private var title: String {
         if reviewed != nil { return "核对计划" }
@@ -75,6 +108,14 @@ struct NativePlanEditorPanel: View {
                     guard count > previous, count > 0 else { return }
                     withAnimation(motion) { scroll.scrollTo(count - 1, anchor: .bottom) }
                 }
+                .onChange(of: manualMoveRequest) { _ in
+                    // 输入框在列表末尾，没滚动到时还不存在，先滚过去再聚焦。
+                    withAnimation(motion) { scroll.scrollTo(Self.manualMoveID, anchor: .center) }
+                    Task {
+                        try? await Task.sleep(for: .milliseconds(350))
+                        focusedField = .manualMove
+                    }
+                }
             }
             .background(SpotterPalette.background)
             .clipShape(UnevenTopRoundedShape(radius: 23))
@@ -92,8 +133,12 @@ struct NativePlanEditorPanel: View {
         }
         .nativeGuideLayer(.planEditor) { dismiss() }
         .interactiveDismissDisabled(busy || changed)
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in keepForRecovery() }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
+            if let store { NativePlanDraftRecovery.clear(store) }
+        }
         .confirmationDialog("放弃这次编辑？", isPresented: $confirmingLeave, titleVisibility: .visible) {
-            Button("放弃更改", role: .destructive) { dismiss() }
+            Button("放弃更改", role: .destructive) { finished = true; dismiss() }
             Button("继续编辑", role: .cancel) {}
         } message: { Text("返回后，这次对\(kindName)的修改不会保存。") }
         .confirmationDialog("统一休息", isPresented: $choosingRest, titleVisibility: .visible) {
@@ -109,7 +154,7 @@ struct NativePlanEditorPanel: View {
         .sheet(isPresented: $showsDetails) { details }
         .fullScreenCover(isPresented: $showsPicker) {
             if let store {
-                NativePlanExercisePicker(store: store, kindName: kindName, remaining: { 30 - moves.count }) { entry in
+                NativePlanExercisePicker(store: store, browsing: pickerBrowsing, kindName: kindName, remaining: { 30 - moves.count }) { entry in
                     appendMove(NativeCataloguePlanMove.planMove(entry))
                 }
             }
@@ -122,17 +167,17 @@ struct NativePlanEditorPanel: View {
         VStack(alignment: .leading, spacing: 11) {
             HStack(spacing: 10) {
                 Button(action: leave) {
-                    Text("返回").font(.system(size: 15, weight: .bold))
+                    Text("返回").spotterText(15, .bold)
                 }
                 .buttonStyle(SpotterNativeButtonStyle(primary: false))
                 .disabled(busy)
                 .accessibilityIdentifier("plan-editor-back")
                 Spacer(minLength: 4)
-                Text(title).font(.system(size: 17, weight: .bold)).lineLimit(1)
+                Text(title).spotterText(17, .bold).lineLimit(1)
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 4)
                 Button(busy ? "保存中" : reviewed == nil ? "保存" : "完成核对") { Task { await commit() } }
-                    .font(.system(size: 15, weight: .bold))
+                    .spotterText(15, .bold)
                     .buttonStyle(SpotterNativeButtonStyle(primary: true))
                     .disabled(busy || guide?.step == .planFields)
                     .accessibilityIdentifier("plan-editor-save")
@@ -142,7 +187,7 @@ struct NativePlanEditorPanel: View {
                     Image(systemName: "pencil.line").font(.system(size: 15)).foregroundStyle(SpotterPalette.muted)
                         .accessibilityHidden(true)
                     TextField("未命名" + kindName, text: text("title", maximum: 100))
-                        .font(.system(size: 18, weight: .bold))
+                        .spotterText(18, .bold)
                         .focused($focusedField, equals: .title)
                         .submitLabel(.done)
                         .accessibilityLabel(kindName + "名称")
@@ -153,8 +198,8 @@ struct NativePlanEditorPanel: View {
                 .nativeGuideTarget(.planFields)
                 Spacer(minLength: 0)
                 VStack(alignment: .trailing, spacing: 3) {
-                    Text("\(totalSets) 组").font(.system(size: 14, weight: .bold)).monospacedDigit()
-                    Text("\(moves.count) 个动作").font(.system(size: 11)).foregroundStyle(SpotterPalette.muted)
+                    Text("\(totalSets) 组").spotterText(14, .bold).monospacedDigit()
+                    Text("\(moves.count) 个动作").spotterText(11).foregroundStyle(SpotterPalette.muted)
                 }
                 .accessibilityElement(children: .combine)
             }
@@ -176,7 +221,7 @@ struct NativePlanEditorPanel: View {
                     }
                 }
                 Spacer(minLength: 0)
-                if draft.plan["shared"].bool {
+                if !draft.isTemplate, draft.plan["shared"].bool {
                     Label("搭子可见", systemImage: "person.2").font(.caption).foregroundStyle(SpotterPalette.muted)
                 }
             }
@@ -184,8 +229,12 @@ struct NativePlanEditorPanel: View {
                 Text("动作和组数来自个人模板。修改动作仅适用于本次训练。")
                     .font(.caption).foregroundStyle(SpotterPalette.muted)
             }
+            if draft.recovered {
+                Label("已恢复上次没保存的编辑", systemImage: "clock.arrow.circlepath")
+                    .font(.caption).foregroundStyle(SpotterPalette.muted)
+            }
             if let error {
-                Text(error).font(.system(size: 13)).foregroundStyle(.red)
+                Text(error).spotterText(13).foregroundStyle(SpotterPalette.danger)
                     .accessibilityIdentifier("plan-editor-error")
             }
         }
@@ -202,7 +251,7 @@ struct NativePlanEditorPanel: View {
                     .foregroundStyle(SpotterPalette.accent)
                     .background(SpotterPalette.accent.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
                     .accessibilityHidden(true)
-                Text("添加动作，开始编排\(kindName)").font(.system(size: 15, weight: .semibold))
+                Text("添加动作，开始编排\(kindName)").spotterText(15, .semibold)
                 Button("添加动作", action: openPicker).buttonStyle(SpotterNativeButtonStyle(primary: true))
             }
             .frame(maxWidth: .infinity).padding(30).spotterCard()
@@ -225,13 +274,13 @@ struct NativePlanEditorPanel: View {
                 .disabled(moves.count >= 30)
                 .spotterPlainListRow(top: 6, bottom: 6)
         }
-        manualMoveRow.spotterPlainListRow(top: 6, bottom: 6)
+        manualMoveRow.spotterPlainListRow(top: 6, bottom: 6).id(Self.manualMoveID)
         if !linked, !draft.plan["video"].string.isEmpty {
             Button { showsDetails = true } label: {
                 HStack(spacing: 10) {
                     Image(systemName: "play.rectangle").foregroundStyle(accent.tint).accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("跟练视频").font(.system(size: 14, weight: .bold))
+                        Text("跟练视频").spotterText(14, .bold)
                         Text(draft.plan["video"].string).font(.caption).foregroundStyle(SpotterPalette.muted).lineLimit(1)
                     }
                     Spacer(minLength: 0)
@@ -273,12 +322,12 @@ struct NativePlanEditorPanel: View {
             } label: {
                 HStack(spacing: 9) {
                     Text(move["sourceSlot"].string.isEmpty ? "\(index + 1)" : move["sourceSlot"].string)
-                        .font(.system(size: 13, weight: .bold)).frame(width: 34, height: 30)
+                        .spotterText(13, .bold).lineLimit(1).minimumScaleFactor(0.7).frame(width: 34, height: 30)
                         .background(SpotterPalette.wash, in: RoundedRectangle(cornerRadius: 8))
                     VStack(alignment: .leading, spacing: 3) {
                         Text(move["name"].string.isEmpty ? "未命名动作" : move["name"].string)
-                            .font(.system(size: 16, weight: .bold)).multilineTextAlignment(.leading)
-                        Text(Self.summary(move)).font(.system(size: 12)).foregroundStyle(SpotterPalette.muted)
+                            .spotterText(16, .bold).multilineTextAlignment(.leading)
+                        Text(Self.summary(move)).spotterText(12).foregroundStyle(SpotterPalette.muted)
                     }
                     Spacer(minLength: 0)
                     Image(systemName: "chevron.down").font(.system(size: 12)).foregroundStyle(SpotterPalette.muted)
@@ -304,15 +353,15 @@ struct NativePlanEditorPanel: View {
         return VStack(alignment: .leading, spacing: 10) {
             TextField("动作名称", text: Binding(
                 get: { move["name"].string },
-                set: { setMove(index, key: "name", value: .string(String($0.prefix(100)))) }
+                set: { setMove(index, key: "name", value: .string($0.limited(toUTF16: 100))) }
             ))
-            .font(.system(size: 15, weight: .semibold))
+            .spotterText(15, .semibold)
             .focused($focusedField, equals: .moveName(index))
             .padding(.horizontal, 10).padding(.vertical, 9)
             .background(SpotterPalette.background, in: RoundedRectangle(cornerRadius: 10))
             .accessibilityLabel("动作名称")
             if !move["cue"].string.isEmpty {
-                Text(move["cue"].string).font(.system(size: 13)).foregroundStyle(SpotterPalette.muted)
+                Text(move["cue"].string).spotterText(13).foregroundStyle(SpotterPalette.muted)
             }
             Picker("记录方式", selection: Binding(get: { timed }, set: { setTimed(index, $0) })) {
                 Text("按次数").tag(false)
@@ -327,7 +376,7 @@ struct NativePlanEditorPanel: View {
             }
             TextField("节奏（例如 2-0-1）", text: Binding(
                 get: { move["tempo"].string },
-                set: { setMove(index, key: "tempo", value: $0.isEmpty ? .null : .string(String($0.prefix(80)))) }
+                set: { setMove(index, key: "tempo", value: $0.isEmpty ? .null : .string($0.limited(toUTF16: 80))) }
             ))
             .font(.subheadline)
             .keyboardType(.numbersAndPunctuation)
@@ -376,7 +425,7 @@ struct NativePlanEditorPanel: View {
                     .disabled(index >= moves.count - 1)
                     .accessibilityLabel("下移 \(name)")
                 Button(role: .destructive) { removeMove(index) } label: {
-                    Image(systemName: "trash").font(.caption.weight(.bold)).foregroundStyle(.red)
+                    Image(systemName: "trash").font(.caption.weight(.bold)).foregroundStyle(SpotterPalette.danger)
                 }
                 .accessibilityLabel("删除 \(name.isEmpty ? "动作" : name)")
             }
@@ -386,15 +435,15 @@ struct NativePlanEditorPanel: View {
 
     private func setsStepper(_ index: Int, value: Int) -> some View {
         VStack(spacing: 2) {
-            Text("组数").font(.system(size: 10, weight: .semibold)).foregroundStyle(SpotterPalette.muted)
-            HStack(spacing: 2) {
+            Text("组数").spotterText(10, .semibold).foregroundStyle(SpotterPalette.muted)
+            HStack(spacing: 0) {
                 Button { setMove(index, key: "sets", value: .number(Double(max(1, value - 1)))) } label: {
-                    Image(systemName: "minus").font(.system(size: 13, weight: .bold)).frame(width: 30, height: 30).contentShape(Rectangle())
+                    Image(systemName: "minus").font(.system(size: 13, weight: .bold)).frame(width: 34, height: 40).contentShape(Rectangle())
                 }
                 .buttonStyle(.spotterPress).disabled(value <= 1).accessibilityLabel("减少一组")
-                Text("\(value)").font(.system(size: 19, weight: .bold)).monospacedDigit().frame(minWidth: 24)
+                Text("\(value)").spotterText(19, .bold).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6).frame(minWidth: 24)
                 Button { setMove(index, key: "sets", value: .number(Double(min(30, value + 1)))) } label: {
-                    Image(systemName: "plus").font(.system(size: 13, weight: .bold)).frame(width: 30, height: 30).contentShape(Rectangle())
+                    Image(systemName: "plus").font(.system(size: 13, weight: .bold)).frame(width: 34, height: 40).contentShape(Rectangle())
                 }
                 .buttonStyle(.spotterPress).disabled(value >= 30).accessibilityLabel("增加一组")
             }
@@ -409,7 +458,7 @@ struct NativePlanEditorPanel: View {
     private func numberBox(_ index: Int, key: String, label: String, value: Double, maximum: Double, decimal: Bool) -> some View {
         let focused = focusedField == .number(index, key)
         return VStack(spacing: 1) {
-            Text(label).font(.system(size: 10, weight: .semibold)).foregroundStyle(SpotterPalette.muted)
+            Text(label).spotterText(10, .semibold).foregroundStyle(SpotterPalette.muted)
             NativePlanNumberField(label: label, value: value, decimal: decimal, editing: focused) { entry in
                 let rounded = decimal ? (entry * 100).rounded() / 100 : entry.rounded()
                 setMove(index, key: key, value: .number(min(maximum, max(0, rounded))))
@@ -439,7 +488,7 @@ struct NativePlanEditorPanel: View {
             Button(action: openPicker) {
                 VStack(spacing: 4) {
                     Image(systemName: "plus").font(.system(size: 20, weight: .semibold))
-                    Text("添加动作").font(.system(size: 10, weight: .bold)).lineLimit(1)
+                    Text("添加动作").spotterText(10, .bold).lineLimit(1)
                 }
                 .frame(maxWidth: .infinity, minHeight: 50)
             }
@@ -458,7 +507,7 @@ struct NativePlanEditorPanel: View {
         Button(action: action) {
             VStack(spacing: 4) {
                 Image(systemName: symbol).font(.system(size: 19))
-                Text(title).font(.system(size: 10, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.75)
+                Text(title).spotterText(10, .semibold).lineLimit(1).minimumScaleFactor(0.75)
             }
             .frame(maxWidth: .infinity, minHeight: 50)
         }
@@ -477,7 +526,10 @@ struct NativePlanEditorPanel: View {
                                 .keyboardType(.numberPad).multilineTextAlignment(.trailing).frame(width: 70)
                         }
                     }
-                    Toggle("与搭子共享\(kindName)", isOn: Binding(get: { draft.plan["shared"].bool }, set: { draft.plan["shared"] = .bool($0) }))
+                    // 模板只有本人能看，排成计划后再选要不要共享。
+                    if !draft.isTemplate {
+                        Toggle("与搭子共享计划", isOn: Binding(get: { draft.plan["shared"].bool }, set: { draft.plan["shared"] = .bool($0) }))
+                    }
                 }
                 if !linked {
                     Section("跟练视频") {
@@ -499,7 +551,7 @@ struct NativePlanEditorPanel: View {
     // MARK: Editing
 
     private func text(_ key: String, maximum: Int) -> Binding<String> {
-        Binding(get: { draft.plan[key].string }, set: { draft.plan[key] = .string(String($0.prefix(maximum))) })
+        Binding(get: { draft.plan[key].string }, set: { draft.plan[key] = .string($0.limited(toUTF16: maximum)) })
     }
 
     private func number(_ key: String, maximum: Double) -> Binding<Double> {
@@ -523,6 +575,8 @@ struct NativePlanEditorPanel: View {
                 fields.removeValue(forKey: "catalogueId")
                 fields.removeValue(forKey: "sourceName")
             }
+            // 手动改了重量或单位，就不再按 1RM 百分比换算，否则保存时会被服务器改回去。
+            if key == "weight" || key == "unit", list[index][key] != value { fields.removeValue(forKey: "loadPercent") }
             if value == .null { fields.removeValue(forKey: key) } else { fields[key] = value }
             if key == "reps", value.number <= 0 || (fields["repsMax"].map { $0.number < value.number } ?? false) {
                 fields.removeValue(forKey: "repsMax")
@@ -594,14 +648,14 @@ struct NativePlanEditorPanel: View {
     }
 
     private func addManualMove() {
-        let name = String(moveName.trimmingCharacters(in: .whitespacesAndNewlines).prefix(100))
+        let name = moveName.trimmingCharacters(in: .whitespacesAndNewlines).limited(toUTF16: 100)
         guard !name.isEmpty, appendMove(NativePreferenceKey.newMove(name: name)) else { return }
         moveName = ""
     }
 
     private func openPicker() {
         focusedField = nil
-        if store != nil { showsPicker = true } else { focusedField = .manualMove }
+        if store != nil { showsPicker = true } else { manualMoveRequest += 1 }
     }
 
     private func leave() {
@@ -609,37 +663,89 @@ struct NativePlanEditorPanel: View {
         if changed { confirmingLeave = true } else { dismiss() }
     }
 
+    private func keepForRecovery() {
+        guard let store, changed, !finished else { return }
+        var copy = draft
+        if !typedMoveName.isEmpty, moves.count < 30 {
+            copy.plan["exercises"] = .array(moves + [NativePreferenceKey.newMove(name: typedMoveName.limited(toUTF16: 100))])
+        }
+        NativePlanDraftRecovery.save(copy, store)
+    }
+
+    private func fail(_ message: String) {
+        error = message
+        spotterAnnounce(message)
+    }
+
     private func commit(thenStart: Bool = false) async {
         focusedField = nil
+        // 名称已经输入、还没点「+」的动作也算在内。
+        if !typedMoveName.isEmpty {
+            guard moves.count < 30 else {
+                fail("一个\(kindName)最多 30 个动作。请清空「手动输入动作名称」再保存。")
+                return
+            }
+            addManualMove()
+        }
         if draft.plan["title"].string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             draft.plan["title"] = .string("未命名" + kindName)
         }
+        draft.plan["video"] = .string(NativePlanImport.videoLink(in: draft.plan["video"].string))
+        if let blank = moves.firstIndex(where: { $0["name"].string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
+            openedMove = blank
+            fail("请填写第 \(blank + 1) 个动作的名称，或删除这个动作。")
+            return
+        }
         if let reviewed {
             do { try NativePlanImport.validate(draft.plan); reviewed(draft); dismiss() }
-            catch { self.error = error.localizedDescription }
+            catch { fail(error.localizedDescription) }
             return
         }
         guard let store else { return }
         guard !moves.isEmpty || !draft.plan["video"].string.isEmpty else {
-            error = "请至少添加一个动作或跟练视频。"
+            fail("请至少添加一个动作或跟练视频。")
+            return
+        }
+        let video = draft.plan["video"].string
+        guard video.isEmpty || NativePlanImport.validVideo(video) else {
+            fail("跟练视频只支持 https 开头的 B 站或 YouTube 链接。请点「更多」修改或清空。")
             return
         }
         if thenStart, store.active != nil {
-            error = "已有进行中的训练。先结束或删除它，再开始新的训练。"
+            fail("已有进行中的训练。先结束或删除它，再开始新的训练。")
             return
         }
         busy = true; defer { busy = false }
         if draft.isTemplate {
             do { try await store.saveTemplate(id: draft.id, data: draft.plan, revision: draft.revision) }
             catch {
-                self.error = error.localizedDescription
-                if (error as? NativeAPIError)?.statusCode == 409 { await store.load() }
+                fail(error.localizedDescription)
+                if (error as? NativeAPIError)?.statusCode == 409 || draft.revision == nil {
+                    Task {
+                        await store.load()
+                        if draft.revision == nil,
+                           let row = store.libraryRows.first(where: { $0["kind"].string == "template" && $0["id"].string == draft.id }),
+                           !row["updated"].string.isEmpty {
+                            draft.revision = row["updated"].string
+                        }
+                    }
+                }
                 return
             }
         } else if let message = await store.savePlan(id: draft.id, data: draft.plan, revision: draft.revision) {
-            error = message
+            fail(message)
+            // 计划可能在别处变更过：另外读一次最新内容，不让编辑页跟着等。
+            // 新计划的编号由这里生成。云端已有同一编号，说明上次其实存上了，下次保存按修改处理。
+            Task {
+                await store.load()
+                if draft.revision == nil, let stored = store.plans.first(where: { $0.owner == store.owner && $0.id == draft.id }) {
+                    draft.revision = stored.updated
+                }
+            }
             return
         }
+        finished = true
+        NativePlanDraftRecovery.clear(store)
         saved(draft.plan["date"].string)
         if thenStart { start?(draft) }
         dismiss()
@@ -673,13 +779,14 @@ private struct NativePlanNumberField: View {
 
     var body: some View {
         TextField(label, text: $text)
-            .font(.system(size: 19, weight: .bold)).monospacedDigit()
+            .spotterText(19, .bold).monospacedDigit()
             .multilineTextAlignment(.center)
             .keyboardType(decimal ? .decimalPad : .numberPad)
             .accessibilityLabel(label)
             .onAppear { text = Self.format(value) }
             .onChange(of: text) { entry in
-                guard let parsed = Self.parse(entry) else { return }
+                // 清空重量等于没有重量。次数和秒数清空时等用户输入新数字。
+                guard let parsed = Self.parse(entry) ?? (decimal && entry.trimmingCharacters(in: .whitespaces).isEmpty ? 0 : nil) else { return }
                 if parsed != value { set(parsed) }
             }
             .onChange(of: value) { current in
@@ -704,6 +811,8 @@ private struct NativePlanNumberField: View {
 /// 计划编辑器的动作库选择页：沿用「动作库」的部位栏和器械筛选，可连续添加多个动作。
 private struct NativePlanExercisePicker: View {
     @ObservedObject var store: NativeWorkoutStore
+    /// 由编辑器保留，再次添加动作时接着用上次的部位和筛选。
+    let browsing: NativeCatalogueBrowsingState
     let kindName: String
     let remaining: () -> Int
     let add: (NativeCatalogEntry) -> Bool
@@ -715,7 +824,7 @@ private struct NativePlanExercisePicker: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                NativeCatalogueBrowser(store: store) { entry in
+                NativeCatalogueBrowser(store: store, browsing: browsing) { entry in
                     if add(entry) {
                         withAnimation(motion) {
                             added.append(entry.name)
@@ -732,7 +841,7 @@ private struct NativePlanExercisePicker: View {
                         Text(added.isEmpty ? "点动作旁的 + 加入\(kindName)" : "已添加 \(added.count) 个动作")
                             .font(.subheadline.weight(.semibold))
                         if let notice {
-                            Text(notice).font(.caption).foregroundStyle(.red)
+                            Text(notice).font(.caption).foregroundStyle(SpotterPalette.danger)
                         } else if !added.isEmpty {
                             Text(added.suffix(3).joined(separator: "、")).font(.caption)
                                 .foregroundStyle(SpotterPalette.muted).lineLimit(1)
@@ -744,7 +853,7 @@ private struct NativePlanExercisePicker: View {
                     .accessibilityAddTraits(.updatesFrequently)
                     Spacer(minLength: 8)
                     Button("完成") { dismiss() }
-                        .font(.system(size: 15, weight: .bold))
+                        .spotterText(15, .bold)
                         .buttonStyle(SpotterNativeButtonStyle(primary: true))
                         .accessibilityIdentifier("plan-picker-done")
                 }

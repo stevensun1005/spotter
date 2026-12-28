@@ -79,6 +79,19 @@ struct NativeAppleHealthSyncSmoke {
         let settled = Plan.changes(wanted: wanted, stored: saved, kinds: all, from: window.from, to: window.to)
         precondition(settled.remove.isEmpty && settled.save.isEmpty)
 
+        // Moving a meal to another meal slot or renaming it replaces its samples. Samples without a meal keep the old rule.
+        let slot = wanted.filter { $0.record == dinner }
+        precondition(slot.allSatisfy { $0.meal == "晚餐" } && wanted[7].meal == nil)
+        let sameMeal = slot.map { NativeHealthExportStored(uuid: UUID(), key: $0.key, day: $0.day, value: $0.value, name: $0.name, meal: $0.meal) }
+        let otherSlot = slot.map { NativeHealthExportStored(uuid: UUID(), key: $0.key, day: $0.day, value: $0.value, name: $0.name, meal: "早餐") }
+        let otherName = slot.map { NativeHealthExportStored(uuid: UUID(), key: $0.key, day: $0.day, value: $0.value, name: "米饭", meal: $0.meal) }
+        let settledMeal = Plan.changes(wanted: slot, stored: sameMeal, kinds: all, from: window.from, to: window.to)
+        precondition(settledMeal.remove.isEmpty && settledMeal.save.isEmpty)
+        for stale in [otherSlot, otherName] {
+            let replaced = Plan.changes(wanted: slot, stored: stale, kinds: all, from: window.from, to: window.to)
+            precondition(replaced.save == slot && Set(replaced.remove) == Set(stale.map(\.uuid)))
+        }
+
         // An edited value, a moved day, a duplicate, a deleted record and an out-of-window sample.
         let edited = stored(dinner + "#energy", "2026-12-12", 600)
         let moved = stored(water + "#water", "2026-12-11", 500)

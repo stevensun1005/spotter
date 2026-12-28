@@ -81,6 +81,10 @@ struct NativeWatchLaunchOption: Codable, Equatable, Identifiable, Sendable {
     let day: String
     let isResume: Bool
     var plan: NativeJSON? = nil
+    /// iPhone 上设置的默认组间休息。表上直接开始时，计划没写休息就用它。
+    var restSeconds: Int? = nil
+    /// 只有跟练视频、没有动作的计划要在 iPhone 上开始。表上只显示，不给开始按钮。
+    var phoneOnly: Bool? = nil
 
     var valid: Bool {
         !id.isEmpty && id.utf16.count <= 100 && (1...100).contains(title.utf16.count) &&
@@ -149,10 +153,9 @@ struct NativeWatchOfflineCheckin: Codable, Equatable, Sendable {
 }
 
 extension NativeWorkoutSession {
-    mutating func completeWatchSet(_ command: NativeWatchWorkoutCommand, at position: SetPosition,
-                                   after previous: SetPosition?, countdown: SetCountdown?,
-                                   now: Int64 = Self.nowMilliseconds) -> SetCompletion? {
-        guard let line = line(at: position), nextSet(after: previous) == position else { return nil }
+    /// 写入手表上改过的重量、次数或时长。没改的项目不动。
+    mutating func applyWatchValues(_ command: NativeWatchWorkoutCommand, at position: SetPosition) {
+        guard let line = line(at: position) else { return }
         if let weight = command.weight { setLine(move: position.move, row: position.row, key: "weight", value: .number(weight)) }
         if let reps = command.reps { setLine(move: position.move, row: position.row, key: "reps", value: .number(Double(reps))) }
         if let seconds = command.seconds { setLine(move: position.move, row: position.row, key: "seconds", value: .number(Double(seconds))) }
@@ -163,6 +166,13 @@ extension NativeWorkoutSession {
             if let value = command.rightReps { right["reps"] = .number(Double(value)) }
             setLine(move: position.move, row: position.row, key: "right", value: right)
         }
+    }
+
+    mutating func completeWatchSet(_ command: NativeWatchWorkoutCommand, at position: SetPosition,
+                                   after previous: SetPosition?, countdown: SetCountdown?,
+                                   now: Int64 = Self.nowMilliseconds) -> SetCompletion? {
+        guard line(at: position) != nil, nextSet(after: previous) == position else { return nil }
+        applyWatchValues(command, at: position)
         let measured = countdown.flatMap { $0.position == position ? $0.recordedSeconds(at: elapsedMilliseconds(at: now)) : nil }
         return completeSet(at: position, after: previous, measuredSeconds: measured, now: now)
     }
@@ -175,6 +185,8 @@ struct NativeWatchOfflineWorkout: Codable, Equatable, Sendable {
     private(set) var revision = 0
     private(set) var previous: NativeWorkoutSession.SetPosition?
     private(set) var countdown: NativeWorkoutSession.SetCountdown?
+    /// 最后一次操作的时间。旧版本保存的训练没有它。
+    private(set) var touched: Int64?
 
     var workout: NativeWorkoutSession { .init(raw: raw) }
 
@@ -188,23 +200,50 @@ struct NativeWatchOfflineWorkout: Codable, Equatable, Sendable {
         guard (1...30).contains(plan.exercises.count), plan.video.isEmpty, plan.exercises.allSatisfy({
             (1...30).contains($0["sets"].number) && $0["sets"].number.rounded() == $0["sets"].number
         }) else { return nil }
-        let session = NativeWorkoutSession.start(plan: plan, planId: option.id, now: now)
+        var session = NativeWorkoutSession.start(plan: plan, planId: option.id, now: now)
+        if plan.raw["defaultRestSeconds"] == .null, let rest = option.restSeconds, (0...600).contains(rest) {
+            session.raw["defaultRestOverride"] = .number(Double(rest))
+        }
         guard NativeWatchWorkoutSnapshot(session: session, previous: nil).isValid else { return nil }
         self.id = UUID()
         self.binding = binding
         self.raw = session.raw
     }
 
+    /// 最后一次操作的时间。有一组正在计时，就从倒数走完算起。
+    private var quietSince: Int64? {
+        guard let touched else { return nil }
+        guard let countdown, workout.isRunning else { return touched }
+        return touched + Int64(countdown.remaining(at: workout.elapsedMilliseconds(at: touched))) * 1_000
+    }
+
     mutating func apply(_ command: NativeWatchWorkoutCommand, now: Int64 = NativeWorkoutSession.nowMilliseconds) -> Bool {
         guard command.encoded() != nil, state.allows(command) else { return false }
         var workout = self.workout
         let position = command.position.map { NativeWorkoutSession.SetPosition(move: $0.move, row: $0.row) }
+        // 隔了三小时以上才接着练：中间这段不算进计时。
+        if workout.isRunning, let quietSince, now - quietSince > NativeWorkoutSession.idleLimit {
+            workout.pause(at: quietSince)
+            workout.clearRest()
+            // 隔夜后先按暂停：只是停表，不算新的操作，结束时仍按最后一次操作的时间保存。
+            if command.action == .setRunning, command.running == false {
+                countdown = nil
+                raw = workout.raw
+                revision += 1
+                touched = quietSince
+                return true
+            }
+            workout.resume(at: now)
+        }
         switch command.action {
         case .completeSet:
             guard let position, let completion = workout.completeWatchSet(command, at: position, after: previous,
                                                                           countdown: countdown, now: now) else { return false }
             previous = completion.position
             countdown = nil
+        case .editSet:
+            guard let position, countdown == nil else { return false }
+            workout.applyWatchValues(command, at: position)
         case .setRunning:
             if command.running == true { workout.resume(at: now) }
             else { workout.pause(at: now) }
@@ -229,10 +268,14 @@ struct NativeWatchOfflineWorkout: Codable, Equatable, Sendable {
         }
         raw = workout.raw
         revision += 1
+        touched = now
         return true
     }
 
     func finalizing(now: Int64 = NativeWorkoutSession.nowMilliseconds) throws -> NativeWatchOfflineCheckin {
-        .init(id: id, binding: binding, finished: try workout.finalizing(at: now).raw)
+        // 忘了在表上结束时，按最后一次操作的时间保存，日期和时长才对。
+        var end = now
+        if let quietSince, now - quietSince > NativeWorkoutSession.idleLimit { end = quietSince }
+        return .init(id: id, binding: binding, finished: try workout.finalizing(at: end).raw)
     }
 }

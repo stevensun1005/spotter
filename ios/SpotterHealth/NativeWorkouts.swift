@@ -31,6 +31,8 @@ struct NativeWorkoutView: View {
     @Environment(\.spotterAccent) private var accent
     @EnvironmentObject private var remarks: NativeSocialRemarks
     var showsAllPlans = false
+    /// 首页现在能不能接着打开上次没保存的编辑。正要打开链接、训练或欢迎页时为 false。
+    var canRestoreDraft = true
     var openSettings: (() -> Void)? = nil
     var openNutrition: ((Date) -> Void)? = nil
     var openAllPlans: (() -> Void)? = nil
@@ -47,6 +49,7 @@ struct NativeWorkoutView: View {
     var refreshNutritionWeek: ((Date, Bool) async -> Void)? = nil
     @Environment(\.spotterInteractionMotion) private var motion
     @Environment(\.spotterGuide) private var guide
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var nutritionCollapsed = false
     @State private var homeHeaderCompression: CGFloat = 0
     @AppStorage(NativePreferenceKey.weeklyCheckins) private var showCheckins = true
@@ -67,6 +70,8 @@ struct NativeWorkoutView: View {
     @State private var cataloguePlanMove: NativeCataloguePlanMove?
     @State private var queuedCatalogueDraft: NativePlanDraft?
     @State private var recordSheet: RecordSheet?
+    @State private var showsInvitation = false
+    @State private var showsCoaching = false
     @State private var draftToDiscard: NativeWorkoutEntry?
     @State private var draftToRestart: NativeWorkoutEntry?
     @State private var cheering = false
@@ -105,6 +110,8 @@ struct NativeWorkoutView: View {
         nonmutating set { dateSelection.wrappedValue = newValue }
     }
     private var selectedDay: String { NativeWorkoutSession.day(selectedDate) }
+    /// 训练页没有选日期的地方，新建和安排都从今天开始。首页沿用正在看的日期。
+    private var newPlanDay: String { showsAllPlans ? NativeWorkoutSession.day() : selectedDay }
     private var partnerDisplayName: String { remarks.name(for: store.partnerID, fallback: store.partnerName) }
 
     var body: some View {
@@ -156,7 +163,8 @@ struct NativeWorkoutView: View {
             case .share(let entry):
                 if entry.owner == store.owner, let current = store.logs.first(where: { $0.key == entry.key }) {
                     NativeWorkoutShareView(entry: current, logs: store.logs, owner: store.owner, displayName: store.viewerName,
-                                           api: store.api, subjectFigure: store.anatomyVariant(for: current.owner))
+                                           api: store.api, subjectFigure: store.anatomyVariant(for: current.owner),
+                                           personalMuscles: store.personalMuscles(for: current.owner))
                 }
             case .day(let day, let records):
                 NavigationStack { dayDetails(day, records: records) }
@@ -167,6 +175,13 @@ struct NativeWorkoutView: View {
             case .templateMoves(let template):
                 NavigationStack { NativePersonalTemplatePreview(plan: NativePlan(raw: template["plan"]), store: store) }
                     .presentationDragIndicator(.visible)
+            }
+        }
+        // 挂在整页上：接收完最后一份计划后，首页那一行会消失，教练页不能跟着关掉。
+        .sheet(isPresented: $showsCoaching, onDismiss: { Task { await store.load() } }) {
+            NavigationStack {
+                NativeCoachingView(api: store.api, owner: store.owner)
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { showsCoaching = false } } }
             }
         }
         .fullScreenCover(item: $planEditor, onDismiss: {
@@ -189,12 +204,24 @@ struct NativeWorkoutView: View {
                 }, start: { queuedPlanStart = $0 })
             }
         }
+        .task(id: canRestoreDraft) {
+            // 编辑到一半时 App 被系统结束，下次打开首页就接着编辑。
+            guard canRestoreDraft, !showsAllPlans, planEditor == nil else { return }
+            // 等弹层完全收起再取。取出时会删掉文件，这之前文件一直留在本机。
+            repeat {
+                do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
+            } while UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
+                .contains { $0.rootViewController?.presentedViewController != nil }
+            guard planEditor == nil, let draft = NativePlanDraftRecovery.take(store) else { return }
+            planEditor = draft
+        }
         .sheet(item: $planScheduleAction) { action in
             switch action {
             case .move(let plan):
                 NativePlanMoveSheet(store: store, entry: plan) { receipt in
-                    if let date = nativePlanDate(receipt.date) { selectedDate = date }
-                    planNotice = receipt.moved > 1 ? "已顺延 \(receipt.moved) 节训练" : "训练已移动"
+                    // 从「待调整训练」移动时留在今天，方便接着处理其他错过的计划。
+                    if plan.day == selectedDay, let date = nativePlanDate(receipt.date) { selectedDate = date }
+                    planNotice = receipt.moved > 1 ? "已顺延 \(receipt.moved) 节训练" : "训练已移到\(shortDay(receipt.date))"
                 }
             case .remove(let plan):
                 NativePlanDeleteSheet(store: store, entry: plan) { planNotice = "计划已删除" }
@@ -331,7 +358,7 @@ struct NativeWorkoutView: View {
             if let message = store.errorMessage {
                 Button { Task { await store.load() } } label: {
                     Label(message, systemImage: "arrow.clockwise").font(.footnote).foregroundStyle(SpotterPalette.muted)
-                }.buttonStyle(.spotterPress)
+                }.buttonStyle(.spotterTextPress)
             }
         }
         .padding(.horizontal, 14).padding(.top, topPadding).padding(.bottom, 26)
@@ -351,11 +378,11 @@ struct NativeWorkoutView: View {
         if selectedDay == today, !store.pendingCheckins.isEmpty || store.pendingDraftRemovalCount > 0 { pendingCard }
         HStack {
             Text(selectedDay == today ? "今日训练" : "\(shortDay(selectedDay))的训练")
-                .font(.system(size: 18, weight: .bold))
+                .spotterText(18, .bold)
             Spacer()
             Button { openAllPlans?() } label: {
                 Label("全部计划", systemImage: "chevron.right")
-                    .labelStyle(.titleAndIcon).font(.subheadline.weight(.semibold))
+                    .labelStyle(.titleAndIcon).spotterText(15, .semibold)
                     .frame(minHeight: 44)
                     .contentShape(Rectangle())
             }.buttonStyle(.spotterPress).foregroundStyle(accent.tint)
@@ -378,6 +405,7 @@ struct NativeWorkoutView: View {
             let overdue = store.plans.filter { $0.day < today && store.canMovePlan($0) }
                 .sorted { ($0.day, $0.updated, $0.id) > ($1.day, $1.updated, $1.id) }
             NativeMissedPlansCard(plans: overdue) { planScheduleAction = .move($0) }
+            if store.waitingCoachPlans > 0 { coachPlansRow }
         }
         if openFriends != nil { partnerCard }
         if showCheckins { weeklyCheckins }
@@ -385,7 +413,7 @@ struct NativeWorkoutView: View {
             Button { openCoach?() } label: {
                 HStack(spacing: 12) {
                     tile("sparkles", color: Color(red: 0.57, green: 0.45, blue: 0.78))
-                    VStack(alignment: .leading, spacing: 4) { Text("添加计划").font(.system(size: 16, weight: .bold)); Text("用 AI 起草训练计划").font(.system(size: 13)).foregroundStyle(SpotterPalette.muted) }
+                    VStack(alignment: .leading, spacing: 4) { Text("添加计划").spotterText(16, .bold); Text("用 AI 起草训练计划").spotterText(13).foregroundStyle(SpotterPalette.muted) }
                     Spacer(); Image(systemName: "chevron.right").foregroundStyle(SpotterPalette.muted)
                 }.padding(15).spotterCard()
             }.buttonStyle(.spotterPress)
@@ -404,7 +432,7 @@ struct NativeWorkoutView: View {
 
     private var compactUnscheduledDay: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Label("这天还没有安排", systemImage: "calendar")
+            Label(store.hasReadOverview ? "这天还没有安排" : store.isLoading ? "正在读取训练计划" : "训练计划还没读到", systemImage: "calendar")
                 .font(.subheadline).foregroundStyle(SpotterPalette.muted)
             if let next = store.nextPlan(after: selectedDay), let date = nativePlanDate(next.day) {
                 Button {
@@ -443,6 +471,26 @@ struct NativeWorkoutView: View {
         withAnimation(motion) { nutritionCollapsed = collapsed }
     }
 
+    /// 搭子发来、还没回复的下一次训练邀约。旧服务端不返回它。
+    private var invitationDate: Date? {
+        let starts = store.room["invitation"]["startsAt"].number / 1_000
+        return starts > Date.now.timeIntervalSince1970 ? Date(timeIntervalSince1970: starts) : nil
+    }
+
+    private var coachPlansRow: some View {
+        Button { showsCoaching = true } label: {
+            HStack(spacing: 9) {
+                tile("graduationcap", size: 36)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("教练发来 \(store.waitingCoachPlans) 份计划").spotterText(15, .bold)
+                    Text("预览并接收后加入你的日历").font(.caption).foregroundStyle(SpotterPalette.muted)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").accessibilityHidden(true)
+            }.padding(14).contentShape(Rectangle()).spotterCard()
+        }.buttonStyle(.spotterPress)
+    }
+
     private var partnerCard: some View {
         let day = selectedDay
         let isToday = day == spotterDay()
@@ -458,8 +506,13 @@ struct NativeWorkoutView: View {
             .filter { !$0.isEmpty && $0 <= day }
             .max()
         let sentCheer = store.entries.contains { $0.kind == "cheer" && $0.owner == store.owner && $0.day == day }
-        let receivedCheer = store.entries.contains { entry in
-            guard entry.kind == "cheer", entry.owner == store.partnerID else { return false }
+        // 先比日期文字，时差最多差一天。加油记录会一直积累，逐条解析时间会拖慢首页滑动。
+        let nearby = Set([-1, 0, 1].compactMap { offset in
+            Calendar.current.date(byAdding: .day, value: offset, to: selectedDate).map { NativeWorkoutSession.day($0) }
+        })
+        let receivedCheer = isToday && store.entries.contains { entry in
+            guard entry.kind == "cheer", entry.owner == store.partnerID,
+                  nearby.contains(String(entry.updated.prefix(10))) else { return false }
             return localRecordDay(entry.updated) == day
         }
         let connected = !store.partnerID.isEmpty
@@ -467,11 +520,11 @@ struct NativeWorkoutView: View {
         return VStack(alignment: .leading, spacing: 13) {
             HStack(spacing: 9) {
                 tile("person.2", size: 36)
-                Text(isToday ? "今日搭子打卡" : "\(shortDay(day))的搭子打卡").font(.system(size: 17, weight: .bold))
+                Text(isToday ? "今日搭子打卡" : "\(shortDay(day))的搭子打卡").spotterText(17, .bold)
                 Spacer()
                 if connected && canSeePartner {
                     Text("\((mine ? 1 : 0) + (partner ? 1 : 0)) / 2 已打卡")
-                        .font(.system(size: 12, weight: .semibold)).foregroundStyle(SpotterPalette.muted)
+                        .spotterText(12, .semibold).foregroundStyle(SpotterPalette.muted)
                 }
             }
             HStack(spacing: 12) {
@@ -481,6 +534,19 @@ struct NativeWorkoutView: View {
                     .accessibilityIdentifier("spotter-home-checkin-self")
                 member(partnerDisplayName, avatarName: partnerDisplayName, id: connected ? store.partnerID : nil, checked: canSeePartner && partner,
                        connected: connected, purple: true, statusOverride: canSeePartner ? nil : "打卡未公开")
+            }
+            if isToday, connected, let invited = invitationDate {
+                Button { showsInvitation = true } label: {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("搭子约你训练 · 待回复").font(.caption).foregroundStyle(SpotterPalette.muted)
+                            Text(invited, format: .dateTime.month().day().weekday().hour().minute()).font(.subheadline.weight(.bold))
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right").accessibilityHidden(true)
+                    }.frame(minHeight: 44).contentShape(Rectangle())
+                }.buttonStyle(.spotterPress)
+                    .accessibilityHint("接受或婉拒这次邀约")
             }
             if canSeePartner, let latest, latest.day >= (lastDay ?? "") {
                 let showsDay = latest.day == day && partnerDay.count > 1
@@ -499,7 +565,7 @@ struct NativeWorkoutView: View {
                 Text("搭子最近打卡 · \(shortDay(lastDay))").font(.caption).foregroundStyle(SpotterPalette.muted)
             }
             if isToday, receivedCheer {
-                Label("搭子今天给你加油了", systemImage: "flame").font(.subheadline).foregroundStyle(.brown)
+                Label("搭子今天给你加油了", systemImage: "flame").font(.subheadline).foregroundStyle(SpotterPalette.caution)
             }
             HStack(spacing: 8) {
                 Button { openFriends?() } label: {
@@ -524,6 +590,9 @@ struct NativeWorkoutView: View {
             }
             if isToday, let cheerError { Text(cheerError).font(.caption).foregroundStyle(SpotterPalette.muted) }
         }.padding(14).spotterCard()
+            .sheet(isPresented: $showsInvitation, onDismiss: { Task { await store.load() } }) {
+                SecondaryBuddyAppointments(api: store.api, owner: store.owner, buddyID: store.partnerID, buddyName: partnerDisplayName)
+            }
     }
 
     private func member(_ name: String, avatarName: String, id: String?, checked: Bool, connected: Bool, purple: Bool,
@@ -534,10 +603,10 @@ struct NativeWorkoutView: View {
                     foreground: SpotterPalette.deep, background: purple ? SpotterPalette.color(0xe8def7) : accent.fill,
                     fallbackIcon: connected ? nil : "person", outlined: false
                 ))
-                Text(name).font(.system(size: 14, weight: .bold)).lineLimit(1)
+                Text(name).spotterText(14, .bold).lineLimit(1)
             }
             Label(statusOverride ?? (connected ? (checked ? "已打卡" : store.isLoading ? "同步中" : "未打卡") : "未连接"), systemImage: checked ? "checkmark" : "circle")
-                .font(.system(size: 12, weight: .semibold)).foregroundStyle(checked ? SpotterPalette.accent : SpotterPalette.muted)
+                .spotterText(12, .semibold).foregroundStyle(checked ? SpotterPalette.accent : SpotterPalette.muted)
                 .lineLimit(1)
         }.frame(maxWidth: .infinity, alignment: .topLeading).padding(11)
             .background(purple ? SpotterPalette.adaptive(0xf4effa, 0x372c45) : SpotterPalette.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: 12))
@@ -671,14 +740,16 @@ struct NativeWorkoutView: View {
                     plan.exercises.isEmpty ? "" : "\(plan.exercises.count) 个动作",
                     entry.durationMinutes > 0 ? "\(entry.durationMinutes) 分钟" : ""]
             .filter { !$0.isEmpty }.joined(separator: " · ")
+        let large = dynamicTypeSize.isAccessibilitySize
+        let buttons = large ? AnyLayout(VStackLayout(spacing: 7)) : AnyLayout(HStackLayout(spacing: 7))
         return VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 10) {
                 tile(video == nil ? "dumbbell" : "play.rectangle", size: 36)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(plan.displayTitle).font(.subheadline.weight(.bold))
-                        .lineLimit(1).minimumScaleFactor(0.8)
+                        .lineLimit(large ? 2 : 1).minimumScaleFactor(0.8)
                     Text(meta).font(.caption).foregroundStyle(SpotterPalette.muted)
-                        .lineLimit(1).minimumScaleFactor(0.8)
+                        .lineLimit(large ? 3 : 1).minimumScaleFactor(0.8)
                 }
                 Spacer(minLength: 0)
                 if entry.owner == store.owner {
@@ -689,7 +760,7 @@ struct NativeWorkoutView: View {
                 }
             }
             .frame(minHeight: 44)
-            HStack(spacing: 7) {
+            buttons {
                 Button {
                     store.start(plan: plan, id: entry.id)
                     openWorkout()
@@ -759,21 +830,21 @@ struct NativeWorkoutView: View {
     private func planMovementRow(_ index: Int, move: NativeJSON, showsDemo: Bool) -> some View {
         HStack(alignment: .top, spacing: 10) {
             Text(move["sourceSlot"].string.isEmpty ? "\(index + 1)" : move["sourceSlot"].string)
-                .font(.system(size: 13, weight: .bold))
+                .spotterText(13, .bold)
                 .frame(width: 34, height: 30)
                 .background(SpotterPalette.wash, in: RoundedRectangle(cornerRadius: 8))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 5) {
-                Text(move["name"].string).font(.system(size: 15, weight: .bold))
-                Text(prescription(move)).font(.system(size: 13)).foregroundStyle(SpotterPalette.muted)
+                Text(move["name"].string).spotterText(15, .bold)
+                Text(prescription(move)).spotterText(13).foregroundStyle(SpotterPalette.muted)
                 if !move["cue"].string.isEmpty {
-                    Text(move["cue"].string).font(.system(size: 12)).foregroundStyle(SpotterPalette.muted)
+                    Text(move["cue"].string).spotterText(12).foregroundStyle(SpotterPalette.muted)
                 }
             }
             Spacer(minLength: 0)
             if showsDemo {
                 Label("演示", systemImage: "play.rectangle")
-                    .font(.system(size: 12, weight: .semibold))
+                    .spotterText(12, .semibold)
                     .foregroundStyle(accent.tint)
                     .fixedSize()
                     .frame(minHeight: 30)
@@ -790,7 +861,7 @@ struct NativeWorkoutView: View {
         let row = HStack(spacing: 10) {
             tile("clock", size: 34)
             VStack(alignment: .leading, spacing: 4) {
-                Text(entry.title).font(.system(size: 14, weight: .bold))
+                Text(entry.title).spotterText(14, .bold)
                 Text("\(entry.session?.completedSets ?? 0) 组完成 · \(current ? (running ? "进行中" : "计时已暂停") : "训练草稿")")
                     .font(.caption).foregroundStyle(SpotterPalette.muted)
             }
@@ -837,10 +908,10 @@ struct NativeWorkoutView: View {
                 HStack(spacing: 9) {
                     tile(isFollowAlong(entry.data) ? "play.rectangle" : "dumbbell", size: 34)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(plan.displayTitle).font(.system(size: 14, weight: .bold)).lineLimit(2)
-                        Text([shortDay(entry.day), plan.weekDay, plan.category,
+                        Text(plan.displayTitle).spotterText(14, .bold).lineLimit(2)
+                        Text([entry.owner == store.owner ? "" : "搭子共享", shortDay(entry.day), plan.weekDay, plan.category,
                               entry.durationMinutes > 0 ? "\(entry.durationMinutes) 分钟" : ""].filter { !$0.isEmpty }.joined(separator: " · "))
-                            .font(.system(size: 12)).foregroundStyle(SpotterPalette.muted)
+                            .spotterText(12).foregroundStyle(SpotterPalette.muted)
                     }
                     Spacer(minLength: 0)
                     Button("开始") { store.start(plan: plan, id: entry.id); openWorkout() }
@@ -886,8 +957,8 @@ struct NativeWorkoutView: View {
                 HStack(spacing: 8) {
                     tile("checkmark", size: 38)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(entry.displayTitle).font(.system(size: 15, weight: .bold)).lineLimit(2)
-                        Text(subtitle).font(.system(size: 12)).foregroundStyle(SpotterPalette.muted)
+                        Text(entry.displayTitle).spotterText(15, .bold).lineLimit(2)
+                        Text(subtitle).spotterText(12).foregroundStyle(SpotterPalette.muted)
                     }
                     .layoutPriority(1)
                     Spacer(minLength: 0)
@@ -901,7 +972,7 @@ struct NativeWorkoutView: View {
                         .accessibilityLabel("更多训练选项")
                     }
                     Button { recordSheet = .record(entry) } label: {
-                        Text("查看记录").font(.system(size: 13, weight: .bold)).lineLimit(1).fixedSize()
+                        Text("查看记录").spotterText(13, .bold).lineLimit(1).fixedSize()
                     }
                     .buttonStyle(SpotterNativeButtonStyle(primary: false))
                     .accessibilityHint(entry.displayTitle)
@@ -948,7 +1019,7 @@ struct NativeWorkoutView: View {
         let partnerDays = Set(store.room["partnerCheckins"].array.filter { $0["count"].number > 0 }.map { $0["date"].string })
         return VStack(alignment: .leading, spacing: 9) {
             HStack {
-                Text("近 7 天打卡").font(.system(size: 17, weight: .bold))
+                Text("近 7 天打卡").spotterText(17, .bold)
                 Spacer()
                 if let openStats {
                     nativeIconButton("chart.bar", label: "查看训练统计", action: openStats)
@@ -1002,12 +1073,12 @@ struct NativeWorkoutView: View {
 
     private var trainingTabs: some View {
         let tabs = showOfficialTemplates ? ["我的计划", "个人模板", "官方模板", "动作库"] : ["我的计划", "个人模板", "动作库"]
-        return SpotterSegments("训练页面", options: tabs, value: $trainingTab,
+        return SpotterSegments("训练页面", options: tabs, value: $trainingTab, usesUIKitControl: true,
                                guideTarget: { $0 == "官方模板" ? .officialTemplates : nil }) { $0 }
     }
 
     private func editCataloguePlan(_ entry: NativeCatalogEntry, in plan: NativeWorkoutEntry?) {
-        queuedCatalogueDraft = NativeCataloguePlanMove(entry: entry).draft(addingTo: plan, on: selectedDay)
+        queuedCatalogueDraft = NativeCataloguePlanMove(entry: entry).draft(addingTo: plan, on: newPlanDay)
         cataloguePlanMove = nil
     }
 
@@ -1023,9 +1094,8 @@ struct NativeWorkoutView: View {
 
     private func openQueuedCataloguePlan() {
         if let draft = queuedCatalogueDraft {
+            // 保存后才切到「我的计划」。取消时留在动作库原来的位置。
             queuedCatalogueDraft = nil
-            trainingTab = "我的计划"
-            completedPlans = false
             planEditor = draft
         }
     }
@@ -1034,7 +1104,7 @@ struct NativeWorkoutView: View {
         if trainingTab == "我的计划" {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    Text("全部计划").font(.system(size: 18, weight: .bold))
+                    Text("全部计划").spotterText(18, .bold)
                     Spacer()
                     HStack(spacing: 4) {
                         SpotterMenu {
@@ -1042,13 +1112,13 @@ struct NativeWorkoutView: View {
                             if let openImport { Button("粘贴已有内容", systemImage: "list.bullet.clipboard", action: openImport) }
                             if let openPrograms { Button("训练周期", systemImage: "calendar.badge.plus", action: openPrograms) }
                         } label: {
-                            Label("添加计划", systemImage: "plus.square.on.square").font(.system(size: 12, weight: .semibold))
+                            Label("添加计划", systemImage: "plus.square.on.square").spotterText(12, .semibold)
                         }
                         Button {
-                            planEditor = NativePlanDraft(day: selectedDay)
+                            planEditor = NativePlanDraft(day: newPlanDay)
                             guide?.advance(.newPlan)
                         } label: {
-                            Label("新建计划", systemImage: "plus").font(.system(size: 12, weight: .semibold))
+                            Label("新建计划", systemImage: "plus").spotterText(12, .semibold)
                         }
                         .buttonStyle(.spotterPrimaryControl)
                         .nativeGuideTarget(.newPlan)
@@ -1058,7 +1128,7 @@ struct NativeWorkoutView: View {
             }.padding(12).spotterCard()
             if completedPlans {
                 let records = store.scheduleIndex.completedRecords
-                if records.isEmpty { emptyCard("还没有已完成的训练", symbol: "list.clipboard") }
+                if records.isEmpty { emptyList("还没有已完成的训练", unread: "训练记录") }
                 else { completedRows(records) }
                 if let before = earlierHistoryAnchor ?? store.recentHistoryStart {
                     Button {
@@ -1070,11 +1140,22 @@ struct NativeWorkoutView: View {
                     if earlierHistoryFailed { Text("暂时无法读取较早的打卡，请联网重试。").font(.footnote).foregroundStyle(SpotterPalette.muted) }
                 }
             } else {
+                // 今天和以后的在前。过了日子没练的单独列在下面，最近的在前，与网页相同。
+                let today = NativeWorkoutSession.day()
                 let plans = store.scheduleIndex.pendingPlans
-                let sessions = plans.filter { !isFollowAlong($0.data) }
-                let videos = plans.filter { isFollowAlong($0.data) }
-                if plans.isEmpty { emptyCard("还没有训练计划", symbol: "list.clipboard") }
+                let coming = plans.filter { $0.day >= today }
+                let late = Array(plans.filter { $0.day < today }.reversed())
+                let sessions = coming.filter { !isFollowAlong($0.data) }
+                let missed = late.filter { !isFollowAlong($0.data) }
+                let videos = (coming + late).filter { isFollowAlong($0.data) }
+                if plans.isEmpty { emptyList(store.plans.isEmpty ? "还没有训练计划" : "没有待训练的计划", unread: "训练计划") }
                 if !sessions.isEmpty { planRows(sessions) }
+                if !missed.isEmpty {
+                    Label("之前没练的", systemImage: "clock.arrow.circlepath")
+                        .font(.headline)
+                        .accessibilityAddTraits(.isHeader)
+                    planRows(missed)
+                }
                 if !videos.isEmpty {
                     followAlongHeading
                     planRows(videos)
@@ -1100,10 +1181,14 @@ struct NativeWorkoutView: View {
         let templates = store.libraryRows.filter { $0["kind"].string == "template" }
         let workouts = templates.filter { !isFollowAlong($0["plan"]) }
         let videos = templates.filter { isFollowAlong($0["plan"]) }
-        Button { planEditor = NativePlanDraft(day: selectedDay, template: true) } label: { Label("新建模板", systemImage: "plus") }
+        Button { planEditor = NativePlanDraft(day: newPlanDay, template: true) } label: { Label("新建模板", systemImage: "plus") }
             .buttonStyle(SpotterNativeButtonStyle(primary: true))
         if templates.isEmpty {
-            emptyCard("还没有个人模板", symbol: "bookmark", detail: "也可以从现有计划或已完成的打卡另存为模板。")
+            if store.libraryLoaded {
+                emptyCard("还没有个人模板", symbol: "bookmark", detail: "也可以从现有计划或已完成的打卡另存为模板。")
+            } else {
+                emptyCard("个人模板还没读到", symbol: "bookmark", detail: "联网后会自动读取，也可以下拉刷新。")
+            }
         }
         ForEach(workouts, id: \.["id"].string) { personalTemplateCard($0) }
         if !videos.isEmpty {
@@ -1160,12 +1245,12 @@ struct NativeWorkoutView: View {
             }
             HStack {
                 Button {
-                    planEditor = NativePlanDraft(template: template, day: selectedDay, schedule: false)
+                    planEditor = NativePlanDraft(template: template, day: newPlanDay, schedule: false)
                 } label: {
                     Label(plan.exercises.isEmpty ? "编辑模板" : "编辑动作", systemImage: "pencil")
                 }.buttonStyle(SpotterNativeButtonStyle(primary: false))
                 Button {
-                    planEditor = NativePlanDraft(template: template, day: selectedDay, schedule: true)
+                    planEditor = NativePlanDraft(template: template, day: newPlanDay, schedule: true)
                 } label: {
                     Label("安排训练", systemImage: "calendar.badge.plus")
                 }.buttonStyle(SpotterNativeButtonStyle(primary: true))
@@ -1216,11 +1301,20 @@ struct NativeWorkoutView: View {
         }.frame(maxWidth: .infinity, alignment: .leading).padding(14).spotterCard()
     }
 
+    /// 还没读到云端内容时写明，免得像是计划和记录都没了。
+    @ViewBuilder private func emptyList(_ title: String, unread name: String) -> some View {
+        if store.hasReadOverview { emptyCard(title, symbol: "list.clipboard") }
+        else {
+            emptyCard(store.isLoading ? "正在读取" + name : name + "还没读到", symbol: "list.clipboard",
+                      detail: "联网后会自动读取，也可以下拉刷新。")
+        }
+    }
+
     private func emptyCard(_ title: String, symbol: String, detail: String? = nil) -> some View {
         VStack(spacing: 12) {
             tile(symbol, size: 46)
-            Text(title).font(.system(size: 17, weight: .bold))
-            if let detail { Text(detail).font(.system(size: 13)).foregroundStyle(SpotterPalette.muted).multilineTextAlignment(.center) }
+            Text(title).spotterText(17, .bold)
+            if let detail { Text(detail).spotterText(13).foregroundStyle(SpotterPalette.muted).multilineTextAlignment(.center) }
         }.frame(maxWidth: .infinity).padding(.vertical, 30).padding(.horizontal, 18).spotterCard()
     }
 
@@ -1246,7 +1340,7 @@ struct NativeRejectedCheckins: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("\(shortDay(entry.day)) · \(entry.displayTitle)").font(.footnote.weight(.semibold))
                     if let reason = store.checkinRejection(id: entry.id) {
-                        Text(reason).font(.footnote).foregroundStyle(.red)
+                        Text(reason).font(.footnote).foregroundStyle(SpotterPalette.danger)
                     }
                     HStack(spacing: 8) {
                         Button("重试上传") { Task { await store.retryRejectedCheckin(id: entry.id) } }
@@ -1368,7 +1462,7 @@ private struct NativeTemplateActionSheet: View {
                     }
                     if let problem {
                         Label(problem, systemImage: "exclamationmark.circle")
-                            .font(.footnote).foregroundStyle(.red)
+                            .font(.footnote).foregroundStyle(SpotterPalette.danger)
                     }
                     if !isRename {
                         Button(role: .destructive) { Task { await submit() } } label: {
@@ -1441,6 +1535,7 @@ struct SpotterNativeButtonStyle: ButtonStyle {
 func tile(_ symbol: String, size: CGFloat = 40, color: Color? = nil) -> some View {
     Image(systemName: symbol).font(.system(size: size * 0.45, weight: .semibold)).frame(width: size, height: size)
         .foregroundStyle(color ?? SpotterPalette.accent).background((color ?? SpotterPalette.accent).opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
+        .accessibilityHidden(true)
 }
 
 private func nativeIconButton(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
@@ -1475,7 +1570,8 @@ private func localRecordDay(_ timestamp: String) -> String? {
 }
 
 func prescription(_ move: NativeJSON) -> String {
-    let repetitions = move["seconds"].number > 0 ? "\(Int(move["seconds"].number)) 秒" : "\(Int(move["reps"].number)) 次"
+    let reps = Int(move["reps"].number), maximum = Int(move["repsMax"].number)
+    let repetitions = move["seconds"].number > 0 ? "\(Int(move["seconds"].number)) 秒" : (maximum > reps ? "\(reps)–\(maximum)" : "\(reps)") + " 次"
     return "\(Int(move["sets"].number)) 组 × \(repetitions)" + (move["weight"].number > 0 ? " · \(move["weight"].number.formatted()) \(move["unit"].string)" : "")
 }
 
@@ -1491,6 +1587,7 @@ struct NativeTrainingLaunch: View {
     var startPlan: ((NativeWorkoutEntry) -> Void)?
     var recordNutrition: (() -> Void)?
     var templates: [NativeJSON] = []
+    var templatesLoaded = true
     var startTemplate: ((NativeJSON) -> Void)?
     var guidePreview = false
     @Environment(\.dismiss) private var dismiss
@@ -1569,7 +1666,7 @@ struct NativeTrainingLaunch: View {
         .background(SpotterPalette.deep.ignoresSafeArea())
         .preferredColorScheme(.dark)
     }
-    private var gridColumns: [GridItem] { Array(repeating: GridItem(.flexible()), count: 3) }
+    private var gridColumns: [GridItem] { Array(repeating: GridItem(.flexible(), alignment: .top), count: 3) }
 
     private let cardioColor = Color(red: 0.65, green: 0.89, blue: 0.79)
 
@@ -1616,7 +1713,7 @@ struct NativeTrainingLaunch: View {
 
     @ViewBuilder private var templateChoices: some View {
         if templates.isEmpty {
-            Text("还没有个人模板。可在「训练 → 个人模板」创建。")
+            Text(templatesLoaded ? "还没有个人模板。可在「训练 → 个人模板」创建。" : "个人模板还没读到。联网后会自动读取。")
                 .font(.subheadline).foregroundStyle(.white.opacity(0.75))
                 .frame(maxWidth: .infinity, alignment: .leading)
         } else {
@@ -1699,7 +1796,7 @@ struct NativeCataloguePlanMove: Identifiable {
         let timed = entry.hold || entry.type == "isometric" || entry.type == "cardio"
         let repetitions = entry.distance ? 1.0 : Double(NativePreferenceKey.newMoveReps)
         var move: NativeJSON = .object([
-            "name": .string(String(entry.name.prefix(100))),
+            "name": .string(entry.name.limited(toUTF16: 100)),
             "sets": .number(Double(NativePreferenceKey.newMoveSets)),
             "reps": .number(timed ? 0 : repetitions),
             "weight": .number(0),
@@ -1720,8 +1817,13 @@ struct NativeCataloguePlanPicker: View {
     var selectPlan: (NativeWorkoutEntry?) -> Void
 
     private var plans: [NativeWorkoutEntry] {
-        store.plans.filter { $0.owner == store.owner && $0.data["exercises"].array.count < 30 }
-            .sorted { $0.day < $1.day }
+        // 今天和以后的排在前面，过期没练的在后面。练完的计划再加动作不会出现在打卡里，不列出。
+        let today = spotterDay()
+        let open = store.plans.filter {
+            $0.owner == store.owner && $0.data["exercises"].array.count < 30 && !store.hasCompletedPlan(id: $0.id)
+        }
+        return open.filter { $0.day >= today }.sorted { $0.day < $1.day }
+            + open.filter { $0.day < today }.sorted { $0.day > $1.day }
     }
 
     var body: some View {
@@ -1736,7 +1838,7 @@ struct NativeCataloguePlanPicker: View {
                     Text("保存这次的动作改动后，这一节会成为独立计划。")
                         .font(.footnote).foregroundStyle(SpotterPalette.muted)
                 }
-                if let warning { Text(warning).font(.footnote).foregroundStyle(.red) }
+                if let warning { Text(warning).font(.footnote).foregroundStyle(SpotterPalette.danger) }
                 Button {
                     let plan = plans.first { $0.id == selected }
                     guard selected.isEmpty || plan != nil else {

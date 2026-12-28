@@ -89,6 +89,7 @@ struct NativeCatalogueBrowser: View {
     @State private var pendingMove: NativeCatalogEntry?
     @FocusState private var searchFocused: Bool
     @AccessibilityFocusState private var focusedSection: String?
+    @ScaledMetric(relativeTo: .body) private var railScale: CGFloat = 1
     @ScaledMetric(relativeTo: .caption2) private var jumpRailWidth: CGFloat = 29
     @ScaledMetric(relativeTo: .caption2) private var jumpRailRowHeight: CGFloat = 19
 
@@ -127,7 +128,7 @@ struct NativeCatalogueBrowser: View {
                 GeometryReader { geometry in
                     HStack(alignment: .top, spacing: 7) {
                         areaRail(index)
-                            .frame(width: min(91, max(62, geometry.size.width * 0.19)))
+                            .frame(width: min(91, max(62, geometry.size.width * 0.19)) * min(max(railScale, 1), 1.35))
                         VStack(alignment: .leading, spacing: 7) {
                             if let snapshot = browsing.snapshot {
                                 resultPane(snapshot.results, index: index)
@@ -177,7 +178,7 @@ struct NativeCatalogueBrowser: View {
                         .foregroundStyle(SpotterPalette.muted)
                         .accessibilityHidden(true)
                     TextField("搜索动作名称", text: $browsing.filters.query)
-                        .font(.system(size: 15))
+                        .spotterText(15)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .focused($searchFocused)
@@ -206,7 +207,7 @@ struct NativeCatalogueBrowser: View {
                                     size: 43, glass: true) { cards.toggle() }
                 catalogueIconButton("plus", label: "新建自定义动作", size: 43, tint: accent.fill, glass: true) {
                     searchFocused = false
-                    sheet = .create("")
+                    sheet = .create(index.flatMap { newSearchName(in: $0) } ?? "")
                 }
                 .disabled(index == nil)
             }
@@ -243,8 +244,8 @@ struct NativeCatalogueBrowser: View {
         } label: {
             HStack(spacing: 2) {
                 Text(area.title)
-                    .font(.system(size: isChild ? 11 : 13, weight: selected || expanded ? .semibold : .regular))
-                    .lineLimit(isChild ? 2 : 1)
+                    .spotterText(isChild ? 11 : 13, selected || expanded ? .semibold : .regular)
+                    .lineLimit(2)
                     .minimumScaleFactor(0.8)
                 Spacer(minLength: 0)
                 if hasChildren {
@@ -336,13 +337,6 @@ struct NativeCatalogueBrowser: View {
                     catalogueScroll {
                         LazyVStack(alignment: .leading, spacing: 12) {
                             Color.clear.frame(height: 0).id("spotter.catalogue.start")
-                            if let name = newSearchName(in: index) {
-                                Button { searchFocused = false; sheet = .create(name) } label: {
-                                    Label("创建「\(name)」", systemImage: "plus")
-                                        .lineLimit(2)
-                                }
-                                .buttonStyle(SpotterNativeButtonStyle(primary: false))
-                            }
                             ForEach(result.sections) { section in
                                 catalogueSection(section, index: index, viewport: viewport).id(section.id)
                             }
@@ -358,6 +352,14 @@ struct NativeCatalogueBrowser: View {
                                     }
                                 }
                                 .padding(8)
+                            }
+                            // 放在结果后面：搜「卧推」这类统称时，先看到现有动作。
+                            if let name = newSearchName(in: index) {
+                                Button { searchFocused = false; sheet = .create(name) } label: {
+                                    Label(result.count == 0 ? "创建「\(name)」" : "没找到？创建「\(name)」", systemImage: "plus")
+                                        .lineLimit(2)
+                                }
+                                .buttonStyle(SpotterNativeButtonStyle(primary: false))
                             }
                         }
                     }
@@ -436,7 +438,7 @@ struct NativeCatalogueBrowser: View {
         .foregroundStyle(SpotterPalette.accent)
         .background(SpotterPalette.adaptive(0xf7faf5, 0x242e27), in: RoundedRectangle(cornerRadius: 10))
         .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(SpotterPalette.line).allowsHitTesting(false) }
-        .frame(width: jumpRailWidth)
+        .frame(width: min(jumpRailWidth, 44))
         .padding(.top, 10)
         .padding(.bottom, floatingCoachClearance)
     }
@@ -449,12 +451,12 @@ struct NativeCatalogueBrowser: View {
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 5) {
                 Text(section.title)
-                    .font(.system(size: 16, weight: .bold))
+                    .spotterText(16, .bold)
                     .accessibilityAddTraits(.isHeader)
                     .accessibilityFocused($focusedSection, equals: section.id)
                 Spacer(minLength: 0)
                 Text("\(section.rows.count.formatted(.number.grouping(.never))) 个")
-                    .font(.system(size: 12))
+                    .spotterText(12)
                     .foregroundStyle(SpotterPalette.muted)
             }
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6, alignment: .top), count: cards ? 2 : 1), spacing: 6) {
@@ -464,7 +466,7 @@ struct NativeCatalogueBrowser: View {
             }
             if section.rows.count > limit {
                 Button("显示更多") { browsing.sectionLimits[section.id] = limit + batch }
-                    .font(.system(size: 12, weight: .semibold))
+                    .spotterText(12, .semibold)
                     .buttonStyle(SpotterNativeButtonStyle(primary: false))
                     .accessibilityLabel("显示更多 " + section.title)
             }
@@ -475,7 +477,10 @@ struct NativeCatalogueBrowser: View {
     private func entryRow(
         _ entry: NativeCatalogEntry, index: NativeCatalogIndex, viewport: NativeCataloguePreviewViewport, vertical: Bool, source: String
     ) -> some View {
-        let chinese = index.family(for: entry)?.title ?? entry.name
+        let key = index.nameKey(entry.name)
+        let isPinned = browsing.snapshot?.pinnedNames.contains(key) == true
+        // 自己挑出来的变式写它自己的名字，否则宽握卧推也会显示成「杠铃卧推」。
+        let chinese = isPinned || filters.scope != .all ? entry.name : index.family(for: entry)?.title ?? entry.name
         let title = if entry.en.isEmpty || entry.en == chinese || language == "zh" {
             chinese
         } else if language == "en" {
@@ -483,8 +488,6 @@ struct NativeCatalogueBrowser: View {
         } else {
             chinese + " · " + entry.en
         }
-        let key = index.nameKey(entry.name)
-        let isPinned = browsing.snapshot?.pinnedNames.contains(key) == true
         let row = Button {
             let zoomSource = searchFocused ? nil : source
             searchFocused = false
@@ -516,7 +519,6 @@ struct NativeCatalogueBrowser: View {
             if vertical {
                 row.overlay(alignment: .topTrailing) {
                     quickAdd(entry, title: title, index: index)
-                        .padding(3)
                 }
             } else {
                 HStack(spacing: 3) {
@@ -538,12 +540,12 @@ struct NativeCatalogueBrowser: View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(alignment: .firstTextBaseline, spacing: 3) {
                 if pinned { Image(systemName: "star.fill").font(.system(size: 9)).foregroundStyle(SpotterPalette.accent) }
-                Text(title).font(.system(size: 13, weight: .bold))
+                Text(title).spotterText(13, .bold)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
             }
             Text(catalogueMetadata(for: entry, index: index))
-                .font(.system(size: 10.5))
+                .spotterText(10.5)
                 .foregroundStyle(SpotterPalette.muted)
                 .lineLimit(2)
                 .multilineTextAlignment(.leading)
@@ -584,12 +586,12 @@ struct NativeCatalogueBrowser: View {
     }
 
     private func allowedVariants(_ family: NativeCatalogFamily, initial: NativeCatalogEntry, index: NativeCatalogIndex) -> [NativeCatalogEntry] {
-        let gear = filters.usesGear ? selectedGear : []
+        let gear = filters.usesGear && filters.equipment.isEmpty ? selectedGear : []
         return family.variants.filter { variant in
             if variant.id == initial.id { return true }
             if let type = browsing.snapshot?.results.activeType, !type.isEmpty, type != variant.type { return false }
             if let equipment = browsing.snapshot?.results.activeEquipment, !index.matchesEquipment(variant, equipment) { return false }
-            if !gear.isEmpty, variant.equipment != "body weight", !gear.contains(variant.equipment) { return false }
+            if !gear.isEmpty, !variant.isPersonal, variant.equipment != "body weight", !gear.contains(variant.equipment) { return false }
             return index.matchesArea(variant, filters.area)
         }
     }
@@ -597,7 +599,7 @@ struct NativeCatalogueBrowser: View {
     private func newSearchName(in index: NativeCatalogIndex) -> String? {
         let name = index.exerciseName(filters.query).trimmingCharacters(in: .whitespacesAndNewlines)
         let key = index.nameKey(name)
-        guard !key.isEmpty, name.count <= 100, !index.knows(name),
+        guard !key.isEmpty, name.utf16.count <= 100, !index.knows(name),
               !request.names.contains(where: { index.nameKey($0) == key }),
               !store.catalogueProfiles.contains(where: { index.nameKey($0["name"].string) == key }) else { return nil }
         return name
@@ -699,12 +701,16 @@ private func catalogueIconButton(
             .foregroundStyle(tint == nil ? SpotterPalette.ink : SpotterPalette.deep)
             .frame(width: size, height: size)
             .contentShape(shape)
-        if glass {
-            icon.spotterGlass(in: shape, tint: tint)
-        } else {
-            icon.background(tint ?? SpotterPalette.card, in: shape)
-                .overlay { shape.strokeBorder(SpotterPalette.line).allowsHitTesting(false) }
+        Group {
+            if glass {
+                icon.spotterGlass(in: shape, tint: tint)
+            } else {
+                icon.background(tint ?? SpotterPalette.card, in: shape)
+                    .overlay { shape.strokeBorder(SpotterPalette.line).allowsHitTesting(false) }
+            }
         }
+        .frame(minWidth: 44, minHeight: 44)
+        .contentShape(Rectangle())
     }
     .buttonStyle(.spotterPress)
     .accessibilityLabel(label)
@@ -986,7 +992,7 @@ private struct NativeCatalogueVariantChooser: View {
                             HStack(spacing: 10) {
                                 NativeCatalogueCover(index: index, entry: entry, ratio: 1).frame(width: 46)
                                 VStack(alignment: .leading, spacing: 4) {
-                                    Text(entry.name).font(.system(size: 14, weight: .semibold))
+                                    Text(entry.name).spotterText(14, .semibold)
                                     Text(catalogueMetadata(for: entry, index: index))
                                         .font(.caption).foregroundStyle(SpotterPalette.muted)
                                 }
@@ -1024,7 +1030,7 @@ private struct NativeCatalogueCustomEditor: View {
 
     private var normalizedName: String { index.exerciseName(name).trimmingCharacters(in: .whitespacesAndNewlines) }
     private var validName: Bool {
-        normalizedName.count <= 100 && !index.nameKey(normalizedName).isEmpty
+        normalizedName.utf16.count <= 100 && !index.nameKey(normalizedName).isEmpty
     }
 
     private var duplicate: Bool {
@@ -1052,8 +1058,8 @@ private struct NativeCatalogueCustomEditor: View {
                     SpotterMenuPicker("动作类型", selection: $type,
                                       options: [("", "未指定")] + index.types.map { ($0, index.label($0)) })
                 }
-                if duplicate { Text("已存在同名动作。").foregroundStyle(.red) }
-                if let error { Text(error).foregroundStyle(.red) }
+                if duplicate { Text("已存在同名动作。").foregroundStyle(SpotterPalette.danger) }
+                if let error { Text(error).foregroundStyle(SpotterPalette.danger) }
                 Button {
                     Task { await save() }
                 } label: {
@@ -1077,8 +1083,14 @@ private struct NativeCatalogueCustomEditor: View {
             "classification": .object(["area": .string(area), "equipment": .string(equipment), "type": .string(type)]),
         ])
         saving = true
+        defer { saving = false }
+        // 同名的动作会被整条替换，保存前先读到最新的名单。
+        guard await store.loadProteinPreferences(clearsOnFailure: false) else {
+            error = "暂时无法读取动作资料，请联网后重试。"
+            return
+        }
+        guard !duplicate else { return }
         error = await store.saveExerciseProfile(profile)
-        saving = false
         if error == nil { saved() }
     }
 }
@@ -1243,7 +1255,7 @@ private struct NativeCatalogueExercisePage: View {
     }
 
     private var tabs: some View {
-        SpotterSegments("动作详情分区", options: NativeExerciseDetailTab.allCases, value: $tab, title: \.title)
+        SpotterSegments("动作详情分区", options: NativeExerciseDetailTab.allCases, value: $tab, usesUIKitControl: true, title: \.title)
     }
 
     @ViewBuilder private var guidance: some View {
@@ -1253,7 +1265,7 @@ private struct NativeCatalogueExercisePage: View {
                 VStack(alignment: .leading, spacing: 8) { guideActions }
             }
         }
-        if let pinError { Text(pinError).font(.footnote).foregroundStyle(.red) }
+        if let pinError { Text(pinError).font(.footnote).foregroundStyle(SpotterPalette.danger) }
         if let index, let entry, !entry.muscles.isEmpty {
             let sorted = entry.muscles.keys.sorted {
                 let left = entry.muscles[$0, default: 0], right = entry.muscles[$1, default: 0]
@@ -1393,8 +1405,15 @@ private struct NativeCatalogueExercisePage: View {
     private func togglePin() async {
         guard !savingPin else { return }
         savingPin = true
+        let wanted = !(profile?["pinned"].bool ?? false)
+        // 保存会替换整条资料。先读到云端最新的备注和视频，避免用空内容盖掉。
+        guard await store.loadProteinPreferences(clearsOnFailure: false) else {
+            pinError = "暂时无法读取动作资料，请联网后重试。"
+            savingPin = false
+            return
+        }
         var next = profile ?? .object(["name": .string(name), "pinned": .bool(false), "note": .string(""), "videos": .array([])])
-        next["pinned"] = .bool(!next["pinned"].bool)
+        next["pinned"] = .bool(wanted)
         pinError = await store.saveExerciseProfile(next)
         savingPin = false
     }
@@ -1910,7 +1929,7 @@ private struct NativeExerciseLogDetail: View {
             Text(label).font(.caption).foregroundStyle(SpotterPalette.muted).fixedSize()
             Text(NativeExerciseHistory.amount(row, unit: record.unit)).font(.subheadline)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            if let estimate = record.estimatedMaxKg(row, formula: oneRepMax) {
+            if !usesAssistance, let estimate = record.estimatedMaxKg(row, formula: oneRepMax) {
                 Text("1RM \(loadLabel(estimate))")
                     .font(.caption).foregroundStyle(SpotterPalette.muted)
                     .accessibilityLabel("1RM 估算 \(loadLabel(estimate))")
@@ -1919,11 +1938,17 @@ private struct NativeExerciseLogDetail: View {
         .accessibilityElement(children: .combine)
     }
 
+    private var usesAssistance: Bool {
+        guard let entry else { return false }
+        return NativeExerciseHistory.recordsAssistance(named: entry.en) || NativeExerciseHistory.recordsAssistance(named: entry.name)
+    }
+
     private var statistics: some View {
         let days = Dictionary(grouping: records, by: \.day)
         let availableLoads = loads
         let reference = referenceLoad
-        return ForEach(Metric.allCases, id: \.self) { metric in
+        let metrics = Metric.allCases.filter { !usesAssistance || ($0 != .estimatedMax && $0 != .weight) }
+        return ForEach(metrics, id: \.self) { metric in
             let points = points(for: metric, days: days, reference: reference)
             if !points.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
@@ -2019,7 +2044,8 @@ private struct NativeExerciseLogDetail: View {
 
     private var earlierButton: some View {
         VStack(alignment: .leading, spacing: 5) {
-            if loadFailed { Text("暂时无法读取更早的训练。").font(.caption).foregroundStyle(SpotterPalette.muted) }
+            Text(loadFailed ? "暂时无法读取更早的训练。" : "已读到 \(baseline)，更早的训练还没计入。")
+                .font(.caption).foregroundStyle(SpotterPalette.muted)
             Button { Task { await readOlder(before: baseline) } } label: {
                 Label(loadingMore ? "正在读取" : loadFailed ? "重试读取" : "加载更早的训练",
                       systemImage: "clock.arrow.circlepath")
@@ -2043,7 +2069,7 @@ private struct NativeExerciseLogDetail: View {
     private func inUnit(_ kg: Double) -> Double { NativeExerciseHistory.convert(kg, from: "kg", to: unit) }
 
     private func quantity(_ amount: Double) -> String {
-        amount.formatted(.number.precision(.fractionLength(0...1)))
+        amount.formatted(.number.precision(.fractionLength(0...1)).rounded(rule: .toNearestOrAwayFromZero))
     }
 
     private func loadLabel(_ kg: Double) -> String { quantity(inUnit(kg)) + " " + unit }

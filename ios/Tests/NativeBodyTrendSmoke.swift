@@ -77,6 +77,7 @@ struct NativeBodyTrendSmoke {
         precondition(NativeBodyTrendChange.recent([reading(6, 70), reading(3, 69.8), reading(0, 69.5)], through: today, calendar: calendar) == nil)
         precondition(NativeBodyTrendChange.recent([reading(60, 72), reading(45, 71), reading(30, 70)], through: today, calendar: calendar) == nil)
         precondition(NativeBodyTrendChange.recent([reading(-1, 70), reading(-5, 70), reading(-9, 70)], through: today, calendar: calendar) == nil)
+        precondition(NativeBodyTrendChange.recent([reading(27, 71), reading(23, 70.5), reading(18, 70)], through: today, calendar: calendar) == nil)
         precondition(NativeBodyTrendChange.recent([reading(9, 70), reading(5, 70), reading(1, 70)], through: today, calendar: calendar)?.weekly == 0)
 
         // Default grouping follows how many days the records cover.

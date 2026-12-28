@@ -23,9 +23,24 @@ struct NativeCatalogueSmoke {
         precondition(index.results(area: "custom:unclassified", personal: personal).count == 61)
         precondition(index.results(scope: .frequent, frequent: ["我的自订动作1"], personal: personal).count == 1)
         precondition(index.results(scope: .pinned, favorites: ["我的自订动作1"], personal: personal).sections.first?.id == "pinned")
+        let pinnedVariant = index.results(favorites: ["杠铃宽握卧推"]).sections.flatMap(\.rows)
+        precondition(pinnedVariant.contains { $0.id == "0025" }, "A pinned variant leaves the standard exercise browsable")
+        precondition(Set(pinnedVariant.map(\.id)).count == pinnedVariant.count)
         let cable = index.results(query: "绳索下压")
         precondition(cable.sections.flatMap(\.rows).count == 1)
         precondition(index.family(for: cable.sections[0].rows[0])?.id == "cable-triceps")
+        for name in ["绳索夹胸", "史密斯卧推", "器械划船", "哑铃推胸", "绳索卷腹", "助力引体向上", "pushup", "pull ups",
+                     "史密斯机卧推", "弓箭步", "保加利亚深蹲", "绳索臀后踢"] {
+            precondition(index.results(query: name).count > 0, "Common names find catalogue moves: \(name)")
+        }
+        // 说法和目录不同时仍能找到，数量与网页的搜索相同。
+        for (name, least) in [("坐姿肩推", 12), ("壶铃摇摆", 5), ("悬垂举腿", 5), ("器械肩推", 5), ("坐姿哑铃肩推", 5), ("单手划船", 20), ("哑铃夹胸", 20),
+                              ("step ups", 20), ("pull ups", 20), ("哑铃划船", 20), ("杠铃划船", 10), ("箭步蹲", 50)] {
+            let found = index.results(query: name).count
+            precondition(found >= least, "Expected at least \(least) moves for \(name), found \(found)")
+        }
+        precondition(!index.results(query: "哑铃夹胸").sections.flatMap(\.rows).contains { $0.name.contains("后束") || $0.name.contains("反向") }, "A chest fly is not a rear-delt fly")
+        precondition(index.results(query: "没有这个动作").count == 0)
         let guide = try index.details(for: barbell.rows[0])
         precondition(guide?.steps.isEmpty == false)
         try verifyDemos(index, root: root)
@@ -129,7 +144,7 @@ struct NativeCatalogueSmoke {
         var preferences = NativeGymPreferences.read(Data(), legacy: "barbell\nresistance band")
         precondition(preferences.gym.name == "GoodLife")
         precondition(preferences.gym.gear == ["barbell", "band"])
-        precondition(preferences.catalogueGear == ["barbell", "olympic barbell", "band", "resistance band"])
+        precondition(preferences.catalogueGear == ["barbell", "olympic barbell", "ez barbell", "trap bar", "landmine", "band", "resistance band"])
         let restricted = index.results(gear: preferences.catalogueGear).sections.flatMap(\.rows)
         precondition(restricted.contains { $0.equipment == "body weight" })
         precondition(restricted.contains { $0.equipment == "barbell" })
@@ -137,13 +152,17 @@ struct NativeCatalogueSmoke {
         let unspecified = index.makePersonal(name: "未设置器械的回归动作")
         let personalResults = index.results(query: unspecified.name, gear: preferences.catalogueGear, personal: [unspecified])
         precondition(personalResults.sections.flatMap(\.rows).contains { $0.id == unspecified.id })
+        let strap = index.makePersonal(name: "悬挂带回归动作", classification: .object(["equipment": .string("suspension trainer")]))
+        precondition(index.results(query: strap.name, gear: preferences.catalogueGear, personal: [strap])
+            .sections.flatMap(\.rows).contains { $0.id == strap.id }, "A custom move stays visible when its equipment is not ticked")
         let dumbbells = index.results(equipment: "gear:dumbbell", gear: preferences.catalogueGear).sections.flatMap(\.rows)
         precondition(dumbbells.contains { $0.equipment == "dumbbell" })
         precondition(preferences.add("  家庭  "))
         precondition(preferences.gym.name == "家庭" && preferences.catalogueGear.isEmpty)
         precondition(!preferences.add(" goodlife "))
+        precondition(!preferences.canAdd(String(repeating: "💪", count: 21)), "The server counts UTF-16 units")
         preferences.toggleAll()
-        precondition(preferences.allSelected)
+        precondition(preferences.allSelected && preferences.catalogueGear.isEmpty, "Selecting all equipment must not hide unlisted equipment")
         precondition(preferences.gym.gear.count == NativeGymPreferences.equipment.count)
         precondition(preferences.gym.gear.contains("v-bar attachment"))
         let stored = try JSONEncoder().encode(preferences)

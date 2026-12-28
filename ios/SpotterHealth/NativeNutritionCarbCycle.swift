@@ -30,25 +30,27 @@ struct NativeNutritionCarbCycleSettings: View {
     let owner: String
     let date: Date
     let payload: NutritionPayload
-    let onOpenGoals: () -> Void
+    let goals: () -> AnyView
     @State private var mode: Mode
     @State private var schedule: Schedule
     @State private var days: [CarbDay]
     @State private var overrides: [String: String]
     @State private var fixedGrams: [String: String]
     @State private var tierSelection: TierSelection?
+    @State private var confirmsStop = false
+    @State private var showsGoals = false
     @State private var busy = false
     @State private var error: String?
 
     private static let weekdayTitles = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
     private let week: [Date]
 
-    init(api: NativeAPI, owner: String, date: Date, payload: NutritionPayload, onOpenGoals: @escaping () -> Void) {
+    init(api: NativeAPI, owner: String, date: Date, payload: NutritionPayload, goals: @escaping () -> AnyView) {
         self.api = api
         self.owner = owner
         self.date = date
         self.payload = payload
-        self.onOpenGoals = onOpenGoals
+        self.goals = goals
         week = SpotterWeekDateStrip.dates(containing: date)
         let saved = payload.rows.first { $0.kind == "nutrition-plan" }?.carbCycle
         let base = payload.plannedTargets(on: spotterDay(date), carbCycle: nil)
@@ -136,7 +138,7 @@ struct NativeNutritionCarbCycleSettings: View {
                      : "按周重复。预览为所选日期所在的一周，不含单独计入的运动消耗。")
             }
             Section {
-                if let error { Text(error).font(.footnote).foregroundStyle(.red) }
+                if let error { Text(error).font(.footnote).foregroundStyle(SpotterPalette.danger) }
                 Button(busy ? "保存中…" : "保存碳循环") {
                     if let draft { Task { await save(draft) } }
                 }
@@ -144,15 +146,22 @@ struct NativeNutritionCarbCycleSettings: View {
                     .disabled(busy || draft == nil || (schedule == .automatic && trainingMinutes == nil))
                     .accessibilityIdentifier("nutrition-cycle-save")
                 if savedPlan?.carbCycle != nil {
-                    Button("停用碳循环", role: .destructive) { Task { await save(nil) } }
+                    Button("停用碳循环", role: .destructive) { confirmsStop = true }
                         .disabled(busy)
                 }
             }
         }
         .disabled(busy)
+        .confirmationDialog("停用碳循环？", isPresented: $confirmsStop, titleVisibility: .visible) {
+            Button("停用", role: .destructive) { Task { await save(nil) } }
+        } message: {
+            Text("已填的克数、每周安排和单日调整会删除。")
+        }
         .sheet(item: $tierSelection) { selection in
             tierPicker(selection)
         }
+        // 叠在上面打开，关掉后回到这里，已经填的克数和排档还在。
+        .sheet(isPresented: $showsGoals) { goals() }
     }
 
     private var baseTarget: some View {
@@ -171,10 +180,11 @@ struct NativeNutritionCarbCycleSettings: View {
                     .font(.footnote).foregroundStyle(SpotterPalette.muted).monospacedDigit()
             }
             Spacer(minLength: 0)
-            Button("编辑", action: onOpenGoals)
+            Button { showsGoals = true } label: {
+                Text("编辑").font(.footnote.weight(.semibold))
+                    .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+            }
                 .buttonStyle(.borderless)
-                .font(.footnote.weight(.semibold))
-                .frame(minWidth: 44, minHeight: 44)
                 .accessibilityLabel("编辑营养目标")
         }
     }
@@ -355,16 +365,19 @@ struct NativeNutritionCarbCycleSettings: View {
         if let stages = savedPlan?.cut {
             record["cut"] = stages.map { ["date": $0.date, "calories": $0.calories] }
         }
-        if let cycle {
-            var cycleRecord: [String: Any] = ["days": cycle.days, "grams": cycle.grams]
-            if let basis = cycle.basis { cycleRecord["basis"] = basis.rawValue }
-            if let automatic = cycle.auto { cycleRecord["auto"] = ["overrides": automatic.overrides] }
-            record["carbCycle"] = cycleRecord
-        }
+        if let cycle { record["carbCycle"] = cycle.record }
+        var body: [String: Any] = ["action": "save", "expectedOwner": owner, "data": record]
+        // 减脂规划存在同一条里，带上版本，免得盖掉网页刚改的内容。
+        if let revision = savedPlan?.updated { body["revision"] = revision }
         do {
-            try await api.spotterSend("/api/library", body: ["action": "save", "expectedOwner": owner, "data": record])
+            try await api.spotterSend("/api/library", body: body)
             NotificationCenter.default.post(name: .spotterNativeNutritionUpdated, object: nil)
             dismiss()
-        } catch { self.error = error.localizedDescription }
+        } catch {
+            self.error = error.localizedDescription
+            if (error as? NativeAPIError)?.statusCode == 409 {
+                NotificationCenter.default.post(name: .spotterNativeNutritionUpdated, object: nil)
+            }
+        }
     }
 }

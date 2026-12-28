@@ -1,4 +1,5 @@
 import AVFoundation
+import Combine
 import CryptoKit
 import ImageIO
 import PhotosUI
@@ -57,7 +58,7 @@ struct NativeCoachSharingChoice: View {
             Text("你选择发送的对话、照片和训练计划会交由外部 AI 服务处理。可随时在设置中撤销。")
                 .font(.footnote).foregroundStyle(.secondary)
             if let policy = URL(string: origin + "/privacy#external-ai") {
-                Link("查看数据处理说明", destination: policy).font(.footnote).buttonStyle(.spotterPress)
+                Link("查看数据处理说明", destination: policy).font(.footnote).buttonStyle(.spotterTextPress)
             }
         }
     }
@@ -285,6 +286,8 @@ struct NativeCoachView: View {
         var mealEstimate: String?
         @Published var meal: String?
         var textMealPendingDate: String?
+        /// 教练刚问完这餐。换过话题后不再占着输入栏。
+        @Published var awaitsMealAnswer = false
         var textMealPendingReceiptID: String?
         var textMealHistoryStart = 0
         var isTextMealDraft = false
@@ -294,7 +297,8 @@ struct NativeCoachView: View {
         var photoMealSelectedByUser = false
         @Published var photoMealHistory: [[String: String]] = []
         @Published var photoNeedsReply = false
-        @Published var weightPrompt = false
+        /// 问过体重、还在等回答时有值。
+        @Published var weightPrompt: NativeCoachWeight.Pending?
         var pendingWeight: (id: String, date: String, kg: Double)?
         @Published var pendingDrink: SavedDrink?
         @Published var duplicateDrink: SavedDrink?
@@ -302,6 +306,22 @@ struct NativeCoachView: View {
         var lastDrink: SavedDrink?
         @Published var pendingProteinPhotoPrompt: String?
         var recommendationQuery: NativeCoachRecommendationQuery?
+        /// 问卷的答案和蛋白粉标签的识别结果。等待途中收起面板，重新打开还在。
+        @Published var guidedDraft: CoachGuidedSelection?
+        /// 正在排计划。收起面板再打开，下一句仍接着回答教练。
+        @Published var planMode = false
+        /// 开头那句话说的日期范围，接着回答教练时沿用。
+        var planDays: Int?
+        @Published var proteinEditor: NativeProteinRecipeEditor?
+        var proteinPhotoID = UUID().uuidString.lowercased()
+        var proteinPhotoLogsDrink = false
+        var proteinPhotoNotes = ""
+        /// 还没发出的文字。收起面板再打开时放回输入栏。
+        var unsentText = ""
+        /// 上次没发出去的原因，和退回的文字一起显示。
+        var sendError: String?
+        /// 没发出去的话退回输入栏。面板可能已经关闭或重新打开过。
+        let returned = PassthroughSubject<Void, Never>()
     }
 
     private static var activeConversations: [ConversationAccount: Conversation] = [:]
@@ -366,7 +386,12 @@ struct NativeCoachView: View {
     @State private var showPhotoPicker = false
     @State private var camera = false
     @State private var showGuide = false
-    @State private var planMode = false
+    /// 发送前的对话行数和有没有待核对的餐食，回复到了只读新增的部分。
+    @State private var beforeRequest = (lines: 0, mealDraft: false)
+    private var planMode: Bool {
+        get { session.planMode }
+        nonmutating set { session.planMode = newValue }
+    }
     private let entryMeal: String
     @State private var mode: Mode = .coach
     @State private var lastScrolledLayout: ConversationLayout?
@@ -374,7 +399,6 @@ struct NativeCoachView: View {
     @State private var includePlans = false
     @State private var contextDate = Date.now
     @State private var contextRange = "week"
-    @State private var guidedDraft: CoachGuidedSelection?
     @State private var sendGuidedAfterClosing = false
     @State private var ownPromptVisible = false
     @State private var ownPromptMode = "起草新计划"
@@ -385,10 +409,6 @@ struct NativeCoachView: View {
     @State private var checkedAgentInvitation = false
     @State private var copiedReply: Int?
     @State private var startedWelcomeGuide = false
-    @State private var proteinEditor: NativeProteinRecipeEditor?
-    @State private var proteinPhotoID = UUID().uuidString.lowercased()
-    @State private var proteinPhotoLogsDrink = false
-    @State private var proteinPhotoNotes = ""
     @State private var editingReceipt: MealReceipt?
     @State private var editingPhotoDraft = false
     @State private var receiptDestination: ReceiptDestination?
@@ -417,6 +437,8 @@ struct NativeCoachView: View {
         self.workoutStore = workoutStore
         _sharingAllowed = AppStorage(wrappedValue: false, NativeCoachConsent.key(owner))
         _session = ObservedObject(wrappedValue: session)
+        _text = State(initialValue: session.unsentText)
+        _error = State(initialValue: session.sendError)
         entryMeal = initialMeal ?? "加餐"
     }
 
@@ -428,18 +450,20 @@ struct NativeCoachView: View {
         })
     }
 
+    /// 教练刚问完这餐、还在等回答。之后再补充这餐，仍能接上。
+    private var awaitsMealAnswer: Bool { session.textMealPendingDate != nil && session.awaitsMealAnswer }
     private var cleanText: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var reducesMotion: Bool { reduceMotion || systemReduceMotion }
     private var panelTransition: AnyTransition { reducesMotion ? .identity : .opacity.combined(with: .offset(y: 6)) }
-    private var showsOptions: Bool { showOptions && session.picture == nil && !session.weightPrompt }
+    private var showsOptions: Bool { showOptions && session.picture == nil && session.weightPrompt == nil }
     private var showsSuggestions: Bool {
-        !showsOptions && session.picture == nil && !session.weightPrompt && session.mealDraft == nil && session.textMealPendingDate == nil
+        !showsOptions && session.picture == nil && session.weightPrompt == nil && session.mealDraft == nil && !awaitsMealAnswer
             && session.pendingDrink == nil && !editingMessage && cleanText.isEmpty
     }
     private var showsAgentInvitationCard: Bool {
         showAgentInvitation && mode == .coach && showsSuggestions && !session.busy
     }
-    private var showsContextChip: Bool { includePlans && !showsOptions && !session.weightPrompt && session.picture == nil }
+    private var showsContextChip: Bool { includePlans && !planMode && !showsOptions && session.weightPrompt == nil && session.picture == nil }
     private var hasReachedLimit: Bool { session.quota?.limitMessage != nil }
     private var canUseCamera: Bool { UIImagePickerController.isSourceTypeAvailable(.camera) }
     private let mealOptions = ["早餐", "午餐", "晚餐", "加餐"].map { ($0, $0) }
@@ -471,6 +495,10 @@ struct NativeCoachView: View {
         .environment(\.colorScheme, .dark)
         .nativeGuideLayer(.coachPanel)
         .interactiveDismissDisabled(isNutritionPhoto && session.busy)
+        .onChange(of: error) { message in
+            if let message { spotterAnnounce(message) }
+        }
+        .onChange(of: session.busy, perform: announceResult)
         .onChange(of: editingMessage) { focused in
             if focused && compact { onExpand?() }
         }
@@ -498,9 +526,12 @@ struct NativeCoachView: View {
         }
         .onChange(of: photoChoice) { choice in
             guard let choice else { return }
+            // 先清空，读取失败后还能再选同一张。
+            photoChoice = nil
             Task {
                 do {
-                    guard let input = try await choice.loadTransferable(type: Data.self), let jpeg = coachImage(input) else {
+                    guard let input = try await choice.loadTransferable(type: Data.self),
+                          let jpeg = await Task.detached(priority: .userInitiated, operation: { coachImage(input) }).value else {
                         error = "这张照片无法读取，请选择其他照片。"
                         return
                     }
@@ -512,8 +543,11 @@ struct NativeCoachView: View {
             NativeFoodCamera { data in
                 camera = false
                 if let data {
-                    if let jpeg = coachImage(data) { attachMealPhoto(jpeg) }
-                    else { error = "无法读取这张照片。" }
+                    Task {
+                        let jpeg = await Task.detached(priority: .userInitiated) { coachImage(data) }.value
+                        if let jpeg { attachMealPhoto(jpeg) }
+                        else { error = "无法读取这张照片。" }
+                    }
                 }
             }
             .ignoresSafeArea()
@@ -522,7 +556,7 @@ struct NativeCoachView: View {
             if sendGuidedAfterClosing { sendGuidedAfterClosing = false; submit(.guided) }
         }) {
             NativePlanQuestions(initialGoal: initialTrainingGoal) { draft in
-                guidedDraft = draft
+                session.guidedDraft = draft
                 sendGuidedAfterClosing = true
                 showGuide = false
             }
@@ -543,9 +577,9 @@ struct NativeCoachView: View {
                 NativePlanImportView(api: api, owner: owner, didImport: {})
             }.tint(accent.tint).presentationDragIndicator(.visible)
         }
-        .sheet(item: $proteinEditor) { editor in
+        .sheet(item: $session.proteinEditor) { editor in
             NavigationStack {
-                NativeProteinEditor(initial: editor, confirmTitle: proteinPhotoLogsDrink ? "保存配方并核对记餐" : "核对无误，保存到仓库") { product, makeDefault in
+                NativeProteinEditor(initial: editor, confirmTitle: session.proteinPhotoLogsDrink ? "保存配方并核对记餐" : "核对无误，保存到仓库") { product, makeDefault in
                     await saveProteinRecipe(product, makeDefault: makeDefault)
                 }
             }.environment(\.colorScheme, surroundingColorScheme).presentationDragIndicator(.visible)
@@ -589,7 +623,9 @@ struct NativeCoachView: View {
                         let currentStore = workoutStore.flatMap { $0.owner == owner ? $0 : nil }
                         NativeNutritionDetail(api: api, owner: owner, logs: currentStore?.logs,
                                               plannedWorkouts: currentStore?.nutritionPlannedWorkouts, initialDate: date,
+                                              onDateChange: { next in Task { await currentStore?.loadOlderHistory(weekOf: next) } },
                                               onBodyProfileSaved: { currentStore?.useSavedAnatomyVariant($0) })
+                            .task { await currentStore?.loadOlderHistory(weekOf: date) }
                     }
                 }
             }
@@ -707,7 +743,7 @@ struct NativeCoachView: View {
             Button(showOptions ? "收起对话选项" : "对话选项", systemImage: "slider.horizontal.3") {
                 editingMessage = false
                 showOptions.toggle()
-            }.disabled(session.busy || session.picture != nil || session.weightPrompt || guide?.step == .coachMenu)
+            }.disabled(session.busy || session.picture != nil || session.weightPrompt != nil || guide?.step == .coachMenu)
             if let onStartWorkout {
                 Button("开始训练", systemImage: "dumbbell", action: onStartWorkout)
                     .disabled(session.busy || guide?.step == .coachMenu)
@@ -752,7 +788,13 @@ struct NativeCoachView: View {
                         if !session.planDrafts.isEmpty { planPreview.transition(panelTransition) }
                         if let draft = session.mealDraft { mealPreview(draft).transition(panelTransition) }
                         if session.pendingDrink != nil || session.duplicateDrink != nil { drinkFollowup.transition(panelTransition) }
-                        if let error { message(Line(role: "error", content: error)).transition(panelTransition) }
+                        Group {
+                            if let error { message(Line(role: "error", content: error)).transition(panelTransition) }
+                            // 问卷答完后没生成成功：保留答案，可以直接再试。
+                            if session.guidedDraft != nil, !session.busy, !showGuide, !sendGuidedAfterClosing {
+                                coachPrimary("按刚才的选择重新生成") { submit(.guided) }
+                            }
+                        }
                         if session.busy {
                             ProgressView("教练正在回复").font(.footnote).tint(accent.fill)
                                 .padding(.vertical, 6).transition(.opacity)
@@ -775,6 +817,12 @@ struct NativeCoachView: View {
                 }
             }
             composer
+                .onChange(of: text) { session.unsentText = $0 }
+                .onChange(of: error) { if $0 == nil { session.sendError = nil } }
+                .onReceive(session.returned) {
+                    if cleanText.isEmpty { text = session.unsentText }
+                    error = session.sendError
+                }
         }
     }
 
@@ -796,7 +844,8 @@ struct NativeCoachView: View {
         session.recommendationQuery = nil
         session.textMealPendingDate = nil; session.textMealPendingReceiptID = nil
         session.textMealHistoryStart = 0; session.isTextMealDraft = false
-        clearMealPhoto(); planMode = false; session.weightPrompt = false; session.pendingWeight = nil; guidedDraft = nil
+        clearMealPhoto(); planMode = false; session.planDays = nil; session.weightPrompt = nil; session.pendingWeight = nil
+        session.guidedDraft = nil; session.proteinEditor = nil; session.awaitsMealAnswer = false
         includePlans = false; showOptions = false; copiedReply = nil; editingMessage = false
         session.pendingDrink = nil; session.duplicateDrink = nil; session.drinkOptions = []; session.lastDrink = nil
         session.pendingProteinPhotoPrompt = nil
@@ -1031,8 +1080,7 @@ struct NativeCoachView: View {
                         }
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(accent.fill)
-                        .buttonStyle(.spotterPress)
-                        .frame(minHeight: 44)
+                        .buttonStyle(.spotterTextPress)
                         .accessibilityIdentifier("coach-catalogue-add-" + reference.key)
                     }
                 }
@@ -1118,12 +1166,12 @@ struct NativeCoachView: View {
                     Text("喝的是哪一款？").font(.subheadline.weight(.semibold))
                     ForEach(session.drinkOptions) { option in
                         Button(option.name) { Task { await recordDrink(selectDrink(option, for: pendingDrink)) } }
-                            .buttonStyle(.spotterPress).frame(minHeight: 38)
+                            .buttonStyle(.spotterTextPress)
                     }
                 } else if error != nil {
                     coachPrimary("重试记录") { Task { await recordDrink(pendingDrink) } }
                 }
-                Button("取消这次记录") { clearDrink() }.font(.footnote).buttonStyle(.spotterPress)
+                Button("取消这次记录") { clearDrink() }.font(.footnote).buttonStyle(.spotterTextPress)
             }
             if let duplicateDrink = session.duplicateDrink {
                 coachPrimary("刚喝了另一杯，继续记") {
@@ -1162,7 +1210,7 @@ struct NativeCoachView: View {
                 .transition(panelTransition)
             }
             Button("问答定制训练计划") { openGuide() }
-                .buttonStyle(.spotterPress).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .buttonStyle(.spotterTextPress).frame(maxWidth: .infinity, alignment: .leading)
                 .disabled(hasReachedLimit)
         }
         .font(.footnote).padding(11).coachPanel()
@@ -1174,7 +1222,7 @@ struct NativeCoachView: View {
             if showsSuggestions && !(compact && showsAgentInvitationCard) {
                 suggestedReplies.transition(panelTransition)
             }
-            if let picture = session.picture, let image = UIImage(data: picture) {
+            if session.picture != nil, let image = session.picturePreview {
                 HStack(spacing: 9) {
                     Image(uiImage: image).resizable().scaledToFill().frame(width: 42, height: 42)
                         .clipShape(RoundedRectangle(cornerRadius: 9))
@@ -1195,12 +1243,12 @@ struct NativeCoachView: View {
                     }.buttonStyle(.spotterPress).disabled(session.busy).accessibilityLabel("移除照片")
                 }
                 .font(.footnote).padding(5).coachPanel().transition(panelTransition)
-            } else if planMode || session.weightPrompt {
+            } else if planMode || session.weightPrompt != nil {
                 HStack {
-                    Text(session.weightPrompt ? "记录体重" : "正在调整训练草稿")
+                    Text(session.weightPrompt != nil ? "记录体重" : session.planDrafts.isEmpty ? "正在排训练计划" : "正在调整训练草稿")
                     Spacer()
-                    Button("取消") { planMode = false; session.weightPrompt = false }
-                        .buttonStyle(.spotterPress).disabled(session.busy)
+                    Button("取消") { planMode = false; session.weightPrompt = nil }
+                        .buttonStyle(.spotterTextPress).disabled(session.busy)
                 }.font(.footnote).foregroundStyle(CoachColors.muted).padding(.horizontal, 4)
                     .transition(panelTransition)
             }
@@ -1223,8 +1271,8 @@ struct NativeCoachView: View {
                     Text(message).font(.caption2).foregroundStyle(CoachColors.muted)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
-                    Button("刷新额度") { Task { await refreshQuota() } }
-                        .font(.caption2.weight(.semibold)).buttonStyle(.spotterPress)
+                    Button("刷新额度") { Task { await refreshQuota(reporting: true) } }
+                        .font(.caption2.weight(.semibold)).buttonStyle(.spotterTextPress)
                 }
                 .transition(.opacity)
             }
@@ -1233,7 +1281,7 @@ struct NativeCoachView: View {
         .animation(controlMotion, value: showsOptions)
         .animation(controlMotion, value: showsContextChip)
         .animation(controlMotion, value: session.picture != nil)
-        .animation(controlMotion, value: planMode || session.weightPrompt)
+        .animation(controlMotion, value: planMode || session.weightPrompt != nil)
         .animation(controlMotion, value: hasReachedLimit)
     }
 
@@ -1241,10 +1289,12 @@ struct NativeCoachView: View {
         let menu = Menu {
             Button("拍照", systemImage: "camera") {
                 editingMessage = false
-                camera = true
+                guard canAddMealPhoto() else { return }
+                openCamera()
             }.disabled(!canUseCamera)
             Button("相册", systemImage: "photo.on.rectangle") {
                 editingMessage = false
+                guard canAddMealPhoto() else { return }
                 showPhotoPicker = true
             }
         } label: {
@@ -1309,6 +1359,7 @@ struct NativeCoachView: View {
                 if !session.planDrafts.isEmpty {
                     suggestion("调整这份计划", icon: "slider.horizontal.3") {
                         planMode = true
+                        session.awaitsMealAnswer = false
                         editingMessage = true
                     }
                     suggestion("重新定制计划", icon: "calendar") { openGuide() }
@@ -1336,7 +1387,7 @@ struct NativeCoachView: View {
                     suggestion("生成训练计划", icon: "calendar") { openGuide() }
                     suggestion("看本周训练统计", icon: "chart.bar") { Task { await trainingStats() } }
                     if session.textMealLoggingEnabled == true {
-                        suggestion("记一餐", icon: "fork.knife") { text = "帮我记"; editingMessage = true }
+                        suggestion("记一餐", icon: "fork.knife") { text = "帮我记这顿："; editingMessage = true }
                     }
                     suggestion("记体重", icon: "scalemass") { askWeight() }
                     suggestion("拍照记饮食", icon: "camera") { showPhotoHelp() }
@@ -1382,10 +1433,10 @@ struct NativeCoachView: View {
         if session.picture != nil {
             return session.photoMealHistory.isEmpty ? "例如一碗粥、一杯牛奶" : "回复教练，继续这餐…"
         }
-        if session.textMealPendingDate != nil { return "继续补充这餐…" }
+        if awaitsMealAnswer { return "继续补充这餐…" }
         if session.pendingDrink != nil { return "补充这一杯的信息…" }
-        if session.weightPrompt { return "例如 80.5 kg" }
-        if planMode { return "想怎么调整这份草稿？" }
+        if session.weightPrompt != nil { return "例如 80.5 kg" }
+        if planMode { return session.planDrafts.isEmpty ? "回答教练，继续排计划…" : "想怎么调整这份草稿？" }
         return "问问 Spotter 教练…"
     }
 
@@ -1397,16 +1448,34 @@ struct NativeCoachView: View {
     }
 
     private func showPhotoHelp() {
-        guard !session.isTextMealDraft else { return }
+        guard canAddMealPhoto() else { return }
         session.lines += [Line(role: "local-user", content: "拍照记饮食"),
                   Line(role: "meal", content: "用输入栏旁的加号拍照或选照片。写下食物和份量后，可以识别并记餐。")]
-        if canUseCamera { camera = true } else { showPhotoPicker = true }
+        if canUseCamera { openCamera() } else { showPhotoPicker = true }
+    }
+
+    /// 相机权限被关掉时系统只给黑屏，所以先检查，再改用相册。
+    private func openCamera() {
+        Task {
+            if await AVCaptureDevice.requestAccess(for: .video) {
+                camera = true
+            } else {
+                error = "没有相机权限。可在 iPhone「设置 → 训练搭子」里允许使用相机，或从相册选择照片。"
+                showPhotoPicker = true
+            }
+        }
     }
 
     private func askWeight() {
         session.lines += [Line(role: "local-user", content: "记体重"),
-                  Line(role: "local", content: "今天体重是多少？可以输入 kg 或 lb。")]
-        session.weightPrompt = true
+                  Line(role: "local", content: "今天体重是多少？直接写 80.5 就按 kg 记，用磅或斤时请写上单位。")]
+        session.weightPrompt = NativeCoachWeight.Pending(assumeKg: true)
+        editingMessage = true
+    }
+
+    private func answerWeight(_ input: String, _ reply: String) {
+        text = ""; error = nil
+        session.lines += [Line(role: "local-user", content: input), Line(role: "local", content: reply)]
         editingMessage = true
     }
 
@@ -1431,7 +1500,7 @@ struct NativeCoachView: View {
             }
             return
         }
-        if session.picture == nil, !session.weightPrompt,
+        if session.picture == nil, session.weightPrompt == nil,
            let receipt = latestMealReceipt,
            addsReportedMeal || repeatedMealSupplement(input) || ["就这些", "没有了", "没别的"].contains(shortReply) {
             text = ""
@@ -1464,11 +1533,16 @@ struct NativeCoachView: View {
                 error = "请选择喝的是哪一款蛋白粉。"
                 return
             }
-            var continued = drink
-            if input != "重试" { continued.text += "，" + input }
-            let next = continued
-            Task { await recordDrink(next) }
-            return
+            if input == "重试" || NativeCoachDrinkRequest.addsDetail(input) {
+                var continued = drink
+                if input != "重试" { continued.text += "，" + input }
+                let next = continued
+                Task { await recordDrink(next) }
+                return
+            }
+            // 换了话题：放下这一杯，按平常的方式处理这句话。
+            session.pendingDrink = nil
+            error = nil
         }
         if isProteinRecipeCommand(input) {
             Task { await handleProteinRecipeCommand(input) }
@@ -1485,23 +1559,46 @@ struct NativeCoachView: View {
                 }
             }
             let next = drink
-            Task { await recordDrink(next) }
+            Task {
+                if await recordDrink(next), session.pendingDrink == nil, NativeCoachDrinkRequest.leavesOut(input) {
+                    session.lines.append(Line(role: "local", content: "这条消息只记了蛋白粉。体重和其他吃的请单独再发一次。"))
+                }
+            }
             return
         }
-        let weightPrefix = "^(?:(?:帮我|我要|请)\\s*)?(?:记录|记下|记一下|记)\\s*(?:我(?:的)?\\s*)?(?:今天的?\\s*)?体重\\s*[：:=]?\\s*"
-        if let range = input.range(of: weightPrefix, options: .regularExpression) {
-            text = String(input[range.upperBound...])
-            if cleanText.isEmpty { askWeight() } else { session.weightPrompt = true; Task { await recordWeight() } }
-        } else if session.weightPrompt {
-            if ["取消", "不记了", "算了"].contains(input) {
-                session.weightPrompt = false; session.pendingWeight = nil; text = ""
-                session.lines.append(Line(role: "local", content: "已取消这次体重记录。"))
-            } else { Task { await recordWeight() } }
-        } else if ["看本周训练统计", "看训练统计", "本周训练统计", "查看本周训练统计"].contains(input) {
+        switch NativeCoachWeight.read(input, pending: session.weightPrompt, today: spotterDay()) {
+        case .ask(let question, let pending):
+            answerWeight(input, question)
+            session.weightPrompt = pending
+            return
+        case .cancel(let message):
+            answerWeight(input, message)
+            session.weightPrompt = nil; session.pendingWeight = nil
+            return
+        case .record(let kg, let date, let dayOffset):
+            let day = date ?? spotterDay(Calendar.current.date(byAdding: .day, value: dayOffset ?? 0, to: .now) ?? .now)
+            guard day <= spotterDay() else {
+                answerWeight(input, NativeCoachWeight.datesFromNowOn)
+                session.weightPrompt = NativeCoachWeight.Pending(dateRequired: true)
+                return
+            }
+            Task {
+                guard await recordWeight(kg, on: day) else { return }
+                let food = "[吃喝]了(?![^,，。;；]*(?:[称测]|[前后]))|(?:[早午晚][餐饭]|加餐)\\s*(?:是|:|：|吃|喝)"
+                if input.range(of: food, options: .regularExpression) != nil {
+                    session.lines.append(Line(role: "local", content: "这条消息只记了体重，吃喝的还没记。请单独再发一次，例如「早餐吃了两个鸡蛋」。"))
+                }
+            }
+            return
+        case .pass(let clearsPending):
+            // 换了话题：放下体重，按平常的方式处理这句话。
+            if clearsPending { session.weightPrompt = nil; session.pendingWeight = nil }
+        }
+        if ["看本周训练统计", "看训练统计", "本周训练统计", "查看本周训练统计"].contains(input) {
             text = ""; Task { await trainingStats() }
         } else if input == "拍照记饮食" || (session.textMealLoggingEnabled == false && ["记饮食", "记录饮食"].contains(input)) {
             text = ""; showPhotoHelp()
-        } else if !planMode, session.mealDraft == nil, session.textMealPendingDate == nil,
+        } else if !planMode, session.mealDraft == nil, !awaitsMealAnswer,
                   let workoutStore, workoutStore.owner == owner,
                   let query = NativeCoachRecommendationQuery.parse(input,
                       refining: session.lines.last?.recommendations == nil ? nil : session.recommendationQuery,
@@ -1510,7 +1607,34 @@ struct NativeCoachView: View {
         } else if !planMode && input.range(of: "^(?:(?:帮我|请|给我|我要|我想)\\s*)*(?:生成|制定|定制|起草)(?:一个|一份)?(?:训练|健身)?计划[。！!？? ]*$", options: .regularExpression) != nil {
             text = ""
             openGuide()
-        } else { submit(planMode || !session.planDrafts.isEmpty && asksToRevisePlan(input) ? .plan : .chat) }
+        } else {
+            let asksPlan = NativeCoachPlanRequest.matches(input)
+            let revises = !session.planDrafts.isEmpty && asksToRevisePlan(input)
+            // 已有草稿时，写明要计划才重新排，「明天练腿」不会顶掉没保存的草稿。
+            let startsPlan = !planMode && !revises && asksPlan && (session.planDrafts.isEmpty
+                || input.range(of: "计划|方案|日程|训练表|plan|program|routine", options: [.regularExpression, .caseInsensitive]) != nil)
+            let meal = planMode && awaitsMealAnswer && !asksPlan
+                || session.textMealLoggingEnabled != false
+                && NativeCoachPlanRequest.reportsMeal(input, answeringPlan: planMode && !asksPlan)
+            let plans = !meal && (planMode || startsPlan || revises)
+            submit(plans ? .plan : .chat, fresh: plans && startsPlan)
+        }
+    }
+
+    /// 旁白读出这次请求新增的回复。出错时另外读错误。
+    private func announceResult(_ busy: Bool) {
+        if busy {
+            beforeRequest = (session.lines.count, session.mealDraft != nil)
+            return
+        }
+        guard error == nil else { return }
+        var spoken = session.lines.dropFirst(beforeRequest.lines).filter { $0.role != "user" && $0.role != "local-user" }
+            .compactMap { line -> String? in
+                guard line.content.isEmpty else { return line.content }
+                return line.receipt == nil ? nil : "已记入饮食"
+            }
+        if !beforeRequest.mealDraft, session.mealDraft != nil { spoken.append("餐食估算好了，请核对后记入") }
+        spotterAnnounce(spoken.joined(separator: "。"))
     }
 
     private var latestMealReceipt: MealReceipt? {
@@ -1539,8 +1663,8 @@ struct NativeCoachView: View {
     }
 
     private func productHelpReply(to input: String) -> String? {
-        guard !input.isEmpty, session.picture == nil, !session.weightPrompt,
-              !session.isTextMealDraft, session.mealDraft == nil, session.textMealPendingDate == nil,
+        guard !input.isEmpty, session.picture == nil,
+              !session.isTextMealDraft, session.mealDraft == nil, !awaitsMealAnswer,
               session.pendingDrink == nil, session.pendingProteinPhotoPrompt == nil,
               !isProteinRecipeCommand(input), !isDrinkCommand(input) else { return nil }
         let previous: String?
@@ -1579,6 +1703,19 @@ struct NativeCoachView: View {
                 } else { results = [] }
             }
             if Task.isCancelled { return }
+            // 本机没听懂的动作问题（「推荐多重」「不伤膝盖的」）交给教练回答，不说动作库里没有。
+            if results.isEmpty, query.subject == .exercise, query.name != nil, query.excluded.isEmpty,
+               NativeCoachConsent.isAllowed(owner: owner), session.quota?.limitMessage == nil,
+               cleanText.isEmpty, session.lines.last?.role == "local-user" {
+                text = input
+                if cleanText == input {
+                    // send 会重新写入这句话。
+                    session.lines.removeLast()
+                    session.busy = false
+                    await send(.chat)
+                    return
+                }
+            }
             session.recommendationQuery = query
             let summary: String
             if results.isEmpty {
@@ -1599,11 +1736,7 @@ struct NativeCoachView: View {
     }
 
     private func isDrinkCommand(_ input: String) -> Bool {
-        let command = input.precomposedStringWithCompatibilityMapping
-        let noLogging = "[？?]|要不要|是否|怎么|如何|在哪|几杯|多少|可以吗|好吗|吗[。！!]?$|不想喝|没喝|不喝|别记|不要记|不用记|已经记|喝过了吗|仓库|入库"
-        return command.range(of: noLogging, options: .regularExpression) == nil &&
-            command.range(of: "喝(?:了|完了)|饮用(?:了)?|记(?:录|一下|入)?|帮我加", options: .regularExpression) != nil &&
-            command.range(of: "蛋白粉|乳清|\\bwhey\\b", options: [.regularExpression, .caseInsensitive]) != nil
+        NativeCoachDrinkRequest.matches(input, mealLogging: session.textMealLoggingEnabled != false)
     }
 
     private func isProteinRecipeCommand(_ input: String) -> Bool {
@@ -1781,7 +1914,7 @@ struct NativeCoachView: View {
     private func asksToRevisePlan(_ input: String) -> Bool {
         let note = input.precomposedStringWithCompatibilityMapping.lowercased()
         guard note.range(of: "^(先不|暂时不|不|别|不用|为什么|怎么|如何|怎样|what|why|how)", options: .regularExpression) == nil else { return false }
-        return note.range(of: "^(?:(?:请|能不能|可以|麻烦|帮我|给我|我想|我希望|想|把|将|这(?:次|个|份|套)(?:训练|计划|动作)?)[，, ]*)*(?:.*(?:换(?:成|为)|改(?:成|为|到)|替换|移到)|改一下|调整|取消|去掉|删掉|去除|加上|新增|增加|减掉|减少|缩短|延长|挪到|简单一点|轻松一点|短一点|change\\b|swap\\b|replace\\b|remove\\b|add\\b|adjust\\b|make it\\b|move\\b)", options: .regularExpression) != nil
+        return note.range(of: "^(?:(?:请|能不能|可以|麻烦|帮我|给我|我想|我希望|想|把|将|这(?:次|个|份|套)(?:训练|计划|动作)?)[，, ]*)*(?:.*(?:换(?:成|为)|改(?:成|为|到)|替换|[移挪]到|(?:推迟|提前)到|去掉)|改一下|调整|取消|去掉|删掉|去除|加上|新增|增加|减掉|减少|缩短|延长|挪到|简单一点|轻松一点|短一点|再(?:少|多|轻|短|长|重)一点|change\\b|swap\\b|replace\\b|remove\\b|add\\b|adjust\\b|make it\\b|move\\b)", options: .regularExpression) != nil
     }
 
     private func trainingStats() async {
@@ -1804,29 +1937,26 @@ struct NativeCoachView: View {
         } catch { self.error = error.localizedDescription }
     }
 
-    private func recordWeight() async {
-        let input = cleanText.lowercased()
-        let pounds = input.hasSuffix("lb") || input.hasSuffix("磅")
-        let numeric = input.replacingOccurrences(of: "(kg|lb|公斤|磅)$", with: "", options: .regularExpression)
-            .trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")
-        guard let weight = Double(numeric), weight.isFinite else { error = "请输入体重数字，可选 kg 或 lb。"; return }
-        let kg = ((pounds ? weight * 0.45359237 : weight) * 100).rounded() / 100
-        guard (10...700).contains(kg) else { error = "请核对体重或单位。"; return }
-        guard !session.busy else { return }
+    @discardableResult
+    private func recordWeight(_ kg: Double, on date: String) async -> Bool {
+        guard !session.busy else { return false }
         session.busy = true
         error = nil
         defer { session.busy = false }
-        let date = spotterDay()
         let id = session.pendingWeight.flatMap { $0.date == date && $0.kg == kg ? $0.id : nil } ?? UUID().uuidString.lowercased()
         session.pendingWeight = (id, date, kg)
         do {
             try await api.spotterSend("/api/library", body: ["action": "save", "expectedOwner": owner,
                 "data": ["kind": "nutrition", "id": id, "date": date, "entry": ["type": "weight", "kg": kg]]])
             session.lines += [Line(role: "local-user", content: cleanText),
-                      Line(role: "status", content: "已记录体重 \(kg.formatted(.number.precision(.fractionLength(0...2)))) kg。")]
-            text = ""; session.weightPrompt = false; editingMessage = false; session.pendingWeight = nil
+                      Line(role: "status", content: "已记录\(date == spotterDay() ? "" : " \(date) 的")体重 \(kg.formatted(.number.precision(.fractionLength(0...2)))) kg。")]
+            text = ""; session.weightPrompt = nil; editingMessage = false; session.pendingWeight = nil
             NotificationCenter.default.post(name: .spotterNativeNutritionUpdated, object: nil)
-        } catch { self.error = error.localizedDescription }
+            return true
+        } catch {
+            self.error = error.localizedDescription
+            return false
+        }
     }
 
     private var planPreview: some View {
@@ -1836,9 +1966,10 @@ struct NativeCoachView: View {
             coachPrimary("保存到我的训练计划") { Task { await savePlans() } }
             Button("在对话中调整草稿") {
                 planMode = true
+                session.awaitsMealAnswer = false
                 editingMessage = true
             }
-            .font(.footnote.weight(.semibold)).buttonStyle(.spotterPress).frame(minHeight: 44).disabled(session.busy || hasReachedLimit)
+            .font(.footnote.weight(.semibold)).buttonStyle(.spotterTextPress).disabled(session.busy || hasReachedLimit)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14).coachPanel()
@@ -1893,12 +2024,17 @@ struct NativeCoachView: View {
                 Text("\(session.mealDate) · \(meal)").font(.footnote).foregroundStyle(CoachColors.muted)
                 HStack(spacing: 12) {
                     coachPrimary("重试记录") { Task { await retryMeal(draft) } }
-                    Button("关闭重试", action: discardTextMealRetry).buttonStyle(.spotterPress).disabled(session.busy)
+                    Button("关闭重试", action: discardTextMealRetry).buttonStyle(.spotterTextPress).disabled(session.busy)
                 }
             } else {
                 SpotterMenuPicker("餐次", selection: mealSelection, options: mealOptions)
                     .disabled(session.busy)
-                coachPrimary("添加到\(meal)") { Task { await retryMeal(draft) } }
+                HStack(spacing: 12) {
+                    coachPrimary("添加到\(meal)") { Task { await retryMeal(draft) } }
+                    Button("不记这餐", action: discardPhotoMeal)
+                        .font(.footnote.weight(.semibold))
+                        .buttonStyle(.spotterTextPress).disabled(session.busy)
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1962,8 +2098,15 @@ struct NativeCoachView: View {
 
     private static let sharingDisabledMessage = "可在对话上方或「设置 → AI 教练」开启 AI 数据授权。"
 
-    private func refreshQuota(ifUnknown: Bool = false) async {
-        guard let result = try? await api.spotterRead("/api/ai-coach", as: QuotaResponse.self), !Task.isCancelled else { return }
+    private func refreshQuota(ifUnknown: Bool = false, reporting: Bool = false) async {
+        if reporting { error = nil }
+        let result: QuotaResponse
+        do { result = try await api.spotterRead("/api/ai-coach", as: QuotaResponse.self) }
+        catch {
+            if reporting, !Task.isCancelled { self.error = error.localizedDescription }
+            return
+        }
+        guard !Task.isCancelled else { return }
         session.textMealLoggingEnabled = result.mealLoggingEnabled == true
         session.mealReceiptContextEnabled = result.mealReceiptContextEnabled == true
         if let next = result.quota, !ifUnknown || session.quota == nil { session.quota = next }
@@ -1980,17 +2123,22 @@ struct NativeCoachView: View {
         return false
     }
 
-    private func submit(_ kind: RequestKind) {
+    private func submit(_ kind: RequestKind, fresh: Bool = false) {
         guard !session.busy, !cleanText.isEmpty || kind == .photo || kind == .guided, canSendConversation() else { return }
+        if kind == .chat || kind == .plan, cleanText.utf16.count > 4000 {
+            error = "一条消息最多 4000 个字符，现在有 \(cleanText.utf16.count) 个。请分成几条发送。已有的计划可以在「训练 → 添加计划」粘贴导入。"
+            return
+        }
         editingMessage = false
         guard NativeCoachConsent.isAllowed(owner: owner) else {
             error = Self.sharingDisabledMessage
             return
         }
-        Task { await send(kind) }
+        Task { await send(kind, fresh: fresh) }
     }
 
-    private func send(_ kind: RequestKind) async {
+    /// `fresh`：已有草稿时重新排一份，不是改旧草稿。
+    private func send(_ kind: RequestKind, fresh: Bool = false) async {
         guard !session.busy, NativeCoachConsent.isAllowed(owner: owner), canSendConversation() else { return }
         session.busy = true
         error = nil
@@ -1999,8 +2147,8 @@ struct NativeCoachView: View {
             await recognize()
             return
         }
-        let selection = kind == .guided ? guidedDraft : nil
-        let user = Line(role: "user", content: selection == nil ? String(cleanText.prefix(4000)) : "请根据我选择的条件起草训练计划。")
+        let selection = kind == .guided ? session.guidedDraft : nil
+        let user = Line(role: "user", content: selection == nil ? cleanText : "请根据我选择的条件起草训练计划。")
         guard !user.content.isEmpty else { return }
         let messageIndex = session.lines.count
         let mealAnchorDate = session.textMealPendingDate ?? spotterDay()
@@ -2028,7 +2176,9 @@ struct NativeCoachView: View {
         session.lines.append(Line(role: "local-user", content: user.content))
         text = ""
         do {
-            let attachingPlans = selection == nil && includePlans
+            let revisesDraft = kind == .plan && !fresh && !session.planDrafts.isEmpty
+            // 改草稿时用草稿自己的日期范围，不附日历，和网页一样。
+            let attachingPlans = selection == nil && includePlans && !revisesDraft
             var request: [String: Any] = [
                 "expectedOwner": owner, "intent": kind == .chat ? "chat" : "draft",
                 "model": "haiku", "date": selection?.date ?? (attachingPlans ? spotterDay(contextDate) : spotterDay()),
@@ -2046,27 +2196,44 @@ struct NativeCoachView: View {
             }
             if attachingPlans { request["contextRange"] = contextRange }
             if let selection { request["guided"] = selection.values; request["draftDays"] = selection.days }
-            if kind == .plan && !session.planDrafts.isEmpty {
+            if kind == .plan, !revisesDraft {
+                // 服务器默认只排一周。说了几周或下周，就放宽日期范围；接着回答教练时沿用。
+                session.planDays = NativeCoachPlanRequest.draftDays(in: user.content, earlier: planMode ? session.planDays : nil)
+                if let days = session.planDays { request["draftDays"] = days }
+            }
+            if revisesDraft {
                 request["priorDraft"] = ["plans": session.planDrafts.map(\.data)]
                 let dates = session.planDrafts.map(\.date).compactMap { nativePlanDate($0) }.sorted()
-                if let first = dates.first, let last = dates.last, attachingPlans == false {
-                    request["date"] = spotterDay(first)
-                    request["draftDays"] = min(28, max(7, 1 + (Calendar.current.dateComponents([.day], from: first, to: last).day ?? 0)))
+                if let first = dates.first, let last = dates.last {
+                    // 服务器只接受这段日期。从今天算起放得下就从今天开始，这样能把第一堂提前；结尾至少留满一周，也能往后挪。
+                    let calendar = Calendar.current
+                    let today = calendar.startOfDay(for: .now)
+                    let end = max(last, calendar.date(byAdding: .day, value: 6, to: first) ?? last)
+                    let days = { (start: Date) in 1 + (calendar.dateComponents([.day], from: start, to: end).day ?? 0) }
+                    let start = today < first && days(today) <= 28 ? today : first
+                    request["date"] = spotterDay(start)
+                    request["draftDays"] = min(28, max(7, days(start)))
                 }
             }
             let result = try await api.spotterSend("/api/ai-coach", body: request)
             let response = try JSONDecoder().decode(ChatResponse.self, from: result)
             if let next = response.quota { session.quota = next }
             session.lines[messageIndex] = user
-            planMode = false
-            guidedDraft = nil
+            let object = try JSONSerialization.jsonObject(with: result) as? [String: Any]
+            let plans = (object?["draft"] as? [String: Any])?["plans"] as? [[String: Any]]
+            // 教练反问时留在计划对话里，下一句接着排。普通回答照旧退出，免得之后的记餐也被当成改计划。
+            // 途中记的餐食走普通对话，不结束没排完的计划。
+            if kind != .chat { planMode = kind == .plan && plans == nil && response.reply.range(of: "[?？]", options: .regularExpression) != nil }
+            // 重新排的计划到了，或教练先反问，才放下旧草稿。
+            if fresh, plans != nil || planMode { session.planDrafts = [] }
+            if plans != nil || kind != .guided { session.guidedDraft = nil }
             if kind == .chat, let action = response.mealAction {
                 try await applyTextMeal(action, reply: response.reply, anchorDate: mealAnchorDate, savedMealID: savedMealID)
                 return
             }
+            session.awaitsMealAnswer = false
             session.lines.append(Line(role: "assistant", content: response.reply))
-            let object = try JSONSerialization.jsonObject(with: result) as? [String: Any]
-            if let draft = object?["draft"] as? [String: Any], let plans = draft["plans"] as? [[String: Any]] {
+            if let plans {
                 let revised = plans.compactMap(PlanDraft.init(data:))
                 if kind == .plan && !session.planDrafts.isEmpty {
                     let old = Set(session.planDrafts.map { $0.date + $0.title })
@@ -2077,11 +2244,24 @@ struct NativeCoachView: View {
                 }
                 session.planDrafts = revised
             }
-        } catch { await showRequestFailure(error) }
+        } catch {
+            // 没发出去的话放回输入栏，不用重新打字。问卷的答案留着，可以直接重新生成。
+            if selection != nil {
+                session.sendError = error.localizedDescription
+                session.returned.send()
+            } else if session.lines.indices.contains(messageIndex), session.lines[messageIndex].role == "local-user" {
+                session.lines.remove(at: messageIndex)
+                if session.unsentText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { session.unsentText = user.content }
+                session.sendError = error.localizedDescription
+                session.returned.send()
+            }
+            await showRequestFailure(error)
+        }
     }
 
     private func applyTextMeal(_ action: ChatResponse.MealAction, reply: String, anchorDate: String, savedMealID: String?) async throws {
         session.textMealPendingDate = action.kind == .needs ? anchorDate : nil
+        session.awaitsMealAnswer = action.kind == .needs
         session.textMealPendingReceiptID = action.kind == .needs ? savedMealID : nil
         switch action.kind {
         case .needs:
@@ -2108,6 +2288,14 @@ struct NativeCoachView: View {
         }
     }
 
+    private func discardPhotoMeal() {
+        session.mealDraft = nil
+        session.mealEstimate = nil
+        session.meal = nil
+        error = nil
+        session.lines.append(Line(role: "local", content: "这餐不再重试。可以在饮食日记核对有没有记上。"))
+    }
+
     private func discardTextMealRetry() {
         session.mealDraft = nil
         session.mealEstimate = nil
@@ -2121,8 +2309,17 @@ struct NativeCoachView: View {
                                   mealConversationReply: "这餐尚未确认保存，已关闭重试。"))
     }
 
+    /// 上一餐还没保存时，新照片会把它顶掉，先说明怎么处理。拍照记录页换照片本来就要替换草稿，照旧放行。
+    private func canAddMealPhoto() -> Bool {
+        guard !isNutritionPhoto, session.mealDraft != nil else { return true }
+        error = session.isTextMealDraft
+            ? "上一餐还没确认保存。先点「重试记录」或「关闭重试」，再添加照片。"
+            : "上一餐还没保存。先点「添加到\(meal)」或「不记这餐」，再添加照片。"
+        return false
+    }
+
     private func attachMealPhoto(_ jpeg: Data) {
-        guard !session.isTextMealDraft else { return }
+        guard canAddMealPhoto() else { photoChoice = nil; return }
         session.textMealPendingDate = nil
         session.textMealPendingReceiptID = nil
         if isNutritionPhoto {
@@ -2130,8 +2327,8 @@ struct NativeCoachView: View {
             session.mealEstimate = nil
             session.photoMealHistory = []
             session.lines = []
-            session.picturePreview = UIImage(data: jpeg)
         }
+        session.picturePreview = UIImage(data: jpeg)
         if session.picture == nil {
             session.photoDay = nutritionDate ?? spotterDay()
             session.meal = entryMeal
@@ -2272,13 +2469,13 @@ struct NativeCoachView: View {
                     editor.mixerName = "牛奶"
                 }
             }
-            proteinPhotoNotes = notes
-            proteinPhotoLogsDrink = proteinDiaryIntent(notes) == .record
+            session.proteinPhotoNotes = notes
+            session.proteinPhotoLogsDrink = proteinDiaryIntent(notes) == .record
             if let needs = answer.needs, !needs.isEmpty {
                 session.lines.append(Line(role: "meal", content: needs.joined(separator: "\n")))
             }
-            proteinPhotoID = UUID().uuidString.lowercased()
-            proteinEditor = editor
+            session.proteinPhotoID = UUID().uuidString.lowercased()
+            session.proteinEditor = editor
             session.pendingProteinPhotoPrompt = nil
             session.lines.append(Line(role: "local-user", content: "照片 · " + notes))
             clearMealPhoto()
@@ -2287,10 +2484,10 @@ struct NativeCoachView: View {
     }
 
     private func saveProteinRecipe(_ product: NativeJSON, makeDefault: Bool) async -> String? {
-        let id = proteinPhotoID
-        let notes = proteinPhotoNotes
+        let id = session.proteinPhotoID
+        let notes = session.proteinPhotoNotes
         do {
-            let productID = try await commitProteinRecipe(product, makeDefault: makeDefault, operationID: id)
+            let productID = try await commitProteinRecipe(product, makeDefault: makeDefault, operationID: id, reviewed: true)
             await finishProteinRecipe(notes: notes, id: id, productID: productID)
             return nil
         } catch {
@@ -2299,7 +2496,22 @@ struct NativeCoachView: View {
         }
     }
 
-    private func commitProteinRecipe(_ product: NativeJSON, makeDefault: Bool, operationID: String) async throws -> String {
+    /// 仓库里已有完整的同款配方时，服务器保留原配方。读一次仓库，确认这次核对的数值有没有写进去。
+    private func keptOldRecipe(_ product: NativeJSON, id: String) async -> Bool {
+        guard let data = try? await api.request("/api/library", method: "GET", json: nil, for: owner),
+              let rows = try? JSONDecoder().decode(NativeJSON.self, from: data)["rows"].array,
+              let saved = rows.first(where: { $0["kind"].string == "protein-warehouse" })?["products"].array
+                  .first(where: { $0["id"].string == id }) else { return false }
+        let differs: (NativeJSON, NativeJSON) -> Bool = { abs($0.number - $1.number) > 0.01 }
+        return differs(saved["scoopGrams"], product["scoopGrams"]) || differs(saved["cupMl"], product["cupMl"])
+            || ["calories", "protein", "carbs", "fat"].contains {
+                differs(saved["powder"][$0], product["powder"][$0])
+                    || differs(saved["mixer"]["per100ml"][$0], product["mixer"]["per100ml"][$0])
+            }
+    }
+
+    private func commitProteinRecipe(_ product: NativeJSON, makeDefault: Bool, operationID: String,
+                                     reviewed: Bool = false) async throws -> String {
         let body = NativeJSON.object(["expectedOwner": .string(owner), "product": product, "addToWarehouse": .bool(true),
                                       "setTrainingDefault": .bool(makeDefault), "records": .array([])])
         let response = try await api.request("/api/coach-protein", method: "POST", json: JSONEncoder().encode(body), for: owner)
@@ -2308,9 +2520,11 @@ struct NativeCoachView: View {
         let warehouse = receipt["warehouse"].string
         guard UUID(uuidString: productID) != nil, ["added", "existing"].contains(warehouse) else { throw NativeAPIError.invalidResponse }
         let name = product["name"].string
-        var steps: [ProteinOperationReceipt.Step] = [
-            .init(area: .warehouse, result: .saved, detail: warehouse == "added" ? "已加入「\(name)」。" : "已确认仓库中的「\(name)」。")
-        ]
+        let kept = reviewed && warehouse == "existing" ? await keptOldRecipe(product, id: productID) : false
+        let detail: String
+        if kept { detail = "仓库已有「\(name)」，这次填写的数值没有写入，仍用原配方。要更新请点「查看仓库」，再点「编辑配方」。" }
+        else { detail = warehouse == "added" ? "已加入「\(name)」。" : "已确认仓库中的「\(name)」。" }
+        var steps: [ProteinOperationReceipt.Step] = [.init(area: .warehouse, result: kept ? .skipped : .saved, detail: detail)]
         if makeDefault {
             let done = receipt["defaultProductId"].string == productID
             steps.append(.init(area: .trainingDefault, result: done ? .saved : .failed,
@@ -2459,6 +2673,15 @@ struct NativeCoachView: View {
         let confirmation: String
         let save: (MealReceipt) async -> String?
 
+        /// 与服务器相同的范围，发出前先检查，提示才能说明哪里要改。
+        private var valid: Bool {
+            let draft = receipt.draft
+            return (1...100).contains(draft.name.trimmingCharacters(in: .whitespacesAndNewlines).utf16.count) &&
+                (0...30_000).contains(draft.calories) &&
+                [draft.protein, draft.carbs, draft.fat].allSatisfy { (0...20_000).contains($0) } &&
+                (draft.grams.map { (0.1...3_000).contains($0) } ?? true)
+        }
+
         init(receipt: MealReceipt, title: String = "编辑饮食记录", confirmation: String = "保存",
              save: @escaping (MealReceipt) async -> String?) {
             _receipt = State(initialValue: receipt)
@@ -2481,7 +2704,7 @@ struct NativeCoachView: View {
                         TextField("碳水 g", value: $receipt.draft.carbs, format: .number).keyboardType(.decimalPad)
                         TextField("脂肪 g", value: $receipt.draft.fat, format: .number).keyboardType(.decimalPad)
                     }
-                    if let error { Text(error).foregroundStyle(.red) }
+                    if let error { Text(error).foregroundStyle(SpotterPalette.danger) }
                 }
                 .navigationTitle(title)
                 .navigationBarTitleDisplayMode(.inline)
@@ -2489,6 +2712,10 @@ struct NativeCoachView: View {
                     ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() }.disabled(busy) }
                     ToolbarItem(placement: .confirmationAction) {
                         Button(busy ? "保存中…" : confirmation) {
+                            guard valid else {
+                                error = "请核对：名称最多 100 字，重量 0.1 到 3000 克（不清楚可留空），热量最多 30000 千卡，蛋白质、碳水和脂肪各最多 20000 克。"
+                                return
+                            }
                             Task {
                                 busy = true
                                 error = await save(receipt)
@@ -2515,7 +2742,8 @@ struct NativeCoachView: View {
                     "items": batch.map { ["id": $0.id, "data": $0.data] }
                 ])
             }
-            session.planDrafts = []; session.lines.append(Line(role: "status", content: "训练计划已保存。")); error = nil
+            session.planDrafts = []; planMode = false
+            session.lines.append(Line(role: "status", content: "训练计划已保存。")); error = nil
         } catch { self.error = error.localizedDescription }
     }
 }
@@ -2575,6 +2803,7 @@ private struct NativePlanQuestions: View {
     @Environment(\.spotterAccent) private var accent
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @Environment(\.spotterReduceMotion) private var reduceMotion
+    @AccessibilityFocusState private var focusesTitle: Bool
     @State private var goal: String
     @State private var venue = "gym"
     @State private var frequency = 3
@@ -2685,6 +2914,7 @@ private struct NativePlanQuestions: View {
                             VStack(alignment: .leading, spacing: 5) {
                                 Text("第 \(step + 1) 步 · \(labels[step])").font(.caption.weight(.semibold)).foregroundStyle(accent.fill)
                                 Text(titles[step]).font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                                    .accessibilityFocused($focusesTitle)
                                 Text(details[step]).font(.subheadline).foregroundStyle(CoachColors.muted)
                             }
                             Spacer(minLength: 0)
@@ -2707,6 +2937,8 @@ private struct NativePlanQuestions: View {
                 }
                 .onChange(of: step) { _ in
                     scroll.scrollTo("guide-top", anchor: .top)
+                    // 旁白的焦点留在「下一步」上，再点一下就会跳过没听到的一步。
+                    focusesTitle = true
                 }
             }
             footer
@@ -2773,7 +3005,7 @@ private struct NativePlanQuestions: View {
             if loadingCatalogue { ProgressView("正在读取动作库…") }
             if catalogueError {
                 Button("重新读取动作库") { Task { await loadCatalogue() } }
-                    .buttonStyle(.spotterPress).foregroundStyle(SpotterPalette.accent)
+                    .buttonStyle(.spotterTextPress).foregroundStyle(SpotterPalette.accent)
                     .transition(.opacity)
             }
             ForEach(presets) { preset in
@@ -2862,7 +3094,7 @@ private struct NativePlanQuestions: View {
                 }
             }
             if frequency * weeks > 12 {
-                Text("每份草稿最多 12 堂，请减少周数或每周次数。").font(.caption).foregroundStyle(.red).transition(.opacity)
+                Text("每份草稿最多 12 堂，请减少周数或每周次数。").font(.caption).foregroundStyle(SpotterPalette.danger).transition(.opacity)
             }
         }.padding(12).guidePanel()
             .animation(stepMotion, value: frequency * weeks > 12)
@@ -3177,7 +3409,11 @@ struct NativeFoodCamera: UIViewControllerRepresentable {
         func imagePickerControllerDidCancel(_ picker: UIImagePickerController) { complete(nil) }
         func imagePickerController(_ picker: UIImagePickerController,
                                    didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
-            complete((info[.originalImage] as? UIImage)?.jpegData(compressionQuality: 0.9))
+            guard let image = info[.originalImage] as? UIImage else { complete(nil); return }
+            picker.view.isUserInteractionEnabled = false
+            Task { @MainActor [complete] in
+                complete(await Task.detached(priority: .userInitiated) { image.jpegData(compressionQuality: 0.9) }.value)
+            }
         }
     }
 }

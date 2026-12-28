@@ -11,7 +11,6 @@ struct NativeFocusedWorkoutSetView<ExerciseMenu: View, SetTimer: View>: View {
     let previousUnit: String?
     let showTempo: Bool
     let showEffort: Bool
-    let isBusy: Bool
     let onSelect: (SetPosition) -> Void
     let onEdit: (String, Bool, Double) -> Void
     let onAdjust: (String, Bool, Double) -> Void
@@ -75,6 +74,7 @@ struct NativeFocusedWorkoutSetView<ExerciseMenu: View, SetTimer: View>: View {
                 }
                 .fixedSize(horizontal: true, vertical: false)
             }
+            Text(prescription(move)).font(.footnote.weight(.semibold)).foregroundStyle(SpotterPalette.muted)
             if !move["cue"].string.isEmpty {
                 Text(move["cue"].string).font(.footnote).foregroundStyle(SpotterPalette.muted)
             }
@@ -112,7 +112,7 @@ struct NativeFocusedWorkoutSetView<ExerciseMenu: View, SetTimer: View>: View {
             .foregroundStyle(SpotterPalette.muted)
             .contentShape(Rectangle())
         }
-        .disabled(isBusy || moves.count == 1)
+        .disabled(moves.count == 1)
         .accessibilityLabel("选择动作，当前第 \(position.move + 1) 个，共 \(moves.count) 个")
         .accessibilityIdentifier("workout-focus-move-picker")
     }
@@ -124,7 +124,7 @@ struct NativeFocusedWorkoutSetView<ExerciseMenu: View, SetTimer: View>: View {
                 .contentShape(Circle())
         }
         .buttonStyle(.spotterPress)
-        .disabled(isBusy || !session.plan.exercises.indices.contains(position.move + offset))
+        .disabled(!session.plan.exercises.indices.contains(position.move + offset))
         .accessibilityLabel(label)
     }
 
@@ -143,7 +143,7 @@ struct NativeFocusedWorkoutSetView<ExerciseMenu: View, SetTimer: View>: View {
                 ScrollView(.horizontal) {
                     HStack(spacing: 5) {
                         ForEach(rows.indices, id: \.self) { row in
-                            setPickerButton(row, done: rows[row]["done"].bool)
+                            setPickerButton(row, done: rows[row]["done"].bool, kind: rows[row]["kind"].string)
                                 .id(row)
                         }
                     }
@@ -160,17 +160,20 @@ struct NativeFocusedWorkoutSetView<ExerciseMenu: View, SetTimer: View>: View {
                     .contentShape(Circle())
             }
             .buttonStyle(.spotterPress)
-            .disabled(rows.count >= 30 || isBusy)
+            .disabled(rows.count >= 30)
             .accessibilityLabel("增加一组")
             .accessibilityIdentifier("workout-focus-add-set")
         }
     }
 
-    private func setPickerButton(_ row: Int, done: Bool) -> some View {
+    private func setPickerButton(_ row: Int, done: Bool, kind: String) -> some View {
         let selected = row == position.row
+        let mark = kind == "warmup" ? "热身" : kind == "drop" ? "递减" : ""
         return Button { onSelect(.init(move: position.move, row: row)) } label: {
-            Text("\(row + 1)")
-                .font(.subheadline.weight(.semibold)).monospacedDigit()
+            VStack(spacing: 0) {
+                Text("\(row + 1)").font(.subheadline.weight(.semibold)).monospacedDigit()
+                if !mark.isEmpty { Text(mark).font(.system(size: 9, weight: .medium)) }
+            }
                 .foregroundStyle(selected || done ? accent.tint : SpotterPalette.muted)
                 .frame(width: 44, height: 44)
                 .background(selected ? accent.selection : SpotterPalette.background, in: RoundedRectangle(cornerRadius: 12))
@@ -190,9 +193,8 @@ struct NativeFocusedWorkoutSetView<ExerciseMenu: View, SetTimer: View>: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.spotterPress)
-        .disabled(isBusy)
         .accessibilityLabel("第 \(row + 1) 组")
-        .accessibilityValue(done ? "已完成" : "待完成")
+        .accessibilityValue((mark.isEmpty ? "" : mark + "组，") + (done ? "已完成" : "待完成"))
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("workout-focus-set-\(position.move)-\(row)")
     }
@@ -245,11 +247,11 @@ struct NativeFocusedWorkoutSetView<ExerciseMenu: View, SetTimer: View>: View {
                     .lineLimit(1).minimumScaleFactor(0.75)
             }
             HStack(spacing: 0) {
-                adjustButton("减少\(title)", symbol: "minus", enabled: value > 0) {
+                adjustButton("减少\(title)", value: value, symbol: "minus", enabled: value > 0) {
                     onAdjust(key, right, -step)
                 }
                 Rectangle().fill(SpotterPalette.line).frame(width: 1, height: 18).accessibilityHidden(true)
-                adjustButton("增加\(title)", symbol: "plus", enabled: value < limit) {
+                adjustButton("增加\(title)", value: value, symbol: "plus", enabled: value < limit) {
                     onAdjust(key, right, step)
                 }
             }
@@ -266,10 +268,9 @@ struct NativeFocusedWorkoutSetView<ExerciseMenu: View, SetTimer: View>: View {
                 }
         }
         .overlay { shape.strokeBorder(SpotterPalette.line).allowsHitTesting(false) }
-        .disabled(isBusy)
     }
 
-    private func adjustButton(_ label: String, symbol: String, enabled: Bool, action: @escaping () -> Void) -> some View {
+    private func adjustButton(_ label: String, value: Double, symbol: String, enabled: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol).font(.subheadline.weight(.semibold))
                 .frame(maxWidth: .infinity, minHeight: 44)
@@ -278,11 +279,12 @@ struct NativeFocusedWorkoutSetView<ExerciseMenu: View, SetTimer: View>: View {
         .buttonStyle(.spotterPress)
         .disabled(!enabled)
         .accessibilityLabel(label)
+        .accessibilityValue(value.formatted())
     }
 
     private func effortButton(line: NativeJSON) -> some View {
         let value = line["rpe"].number
-        return Button { onEdit("rpe", false, value == 0 ? 8 : value) } label: {
+        return Button { onEdit("rpe", false, value) } label: {
             HStack(spacing: 6) {
                 Label("RPE", systemImage: "speedometer")
                     .font(.subheadline.weight(.semibold))
@@ -297,7 +299,6 @@ struct NativeFocusedWorkoutSetView<ExerciseMenu: View, SetTimer: View>: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.spotterPress)
-        .disabled(isBusy)
         .accessibilityIdentifier("workout-focus-rpe")
     }
 }
@@ -307,7 +308,6 @@ struct NativeFocusedWorkoutRestView: View {
     @Environment(\.spotterInteractionMotion) private var motion
     let session: NativeWorkoutSession
     let next: NativeWorkoutSession.SetPosition?
-    let isBusy: Bool
     let onAdjust: (Int) -> Void
     let onTick: (Int) -> Void
 
@@ -338,7 +338,6 @@ struct NativeFocusedWorkoutRestView: View {
                     }
                     if let next { NativeFocusedWorkoutNextSet(session: session, position: next) }
                 }
-                .disabled(isBusy)
                 .onAppear { onTick(rest.remainingSeconds) }
                 .onChange(of: rest.remainingSeconds) { onTick($0) }
                 .accessibilityElement(children: .contain)

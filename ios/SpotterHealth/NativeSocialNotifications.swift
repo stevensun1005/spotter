@@ -26,10 +26,17 @@ struct NativeSocialNotification: Decodable, Identifiable, Equatable {
 
     var symbol: String { kind == .buddyReminder ? "bell.badge" : "dumbbell" }
 
-    var timeLabel: String {
-        let date = try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(createdAt)
-        let fallback = try? Date.ISO8601FormatStyle().parse(createdAt)
-        return (date ?? fallback)?.formatted(date: .abbreviated, time: .shortened) ?? ""
+    var timeLabel: String { created?.formatted(date: .abbreviated, time: .shortened) ?? "" }
+
+    /// 打开对方资料时看哪一天。服务器没给训练日期时，用通知当天。提醒训练看今天。
+    var day: String? {
+        if let date { return date }
+        return kind == .friendWorkout ? created.map { spotterDay($0) } : nil
+    }
+
+    private var created: Date? {
+        (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(createdAt))
+            ?? (try? Date.ISO8601FormatStyle().parse(createdAt))
     }
 }
 
@@ -73,7 +80,7 @@ final class NativeSocialNotifications: ObservableObject {
     private var refreshSequence = 0
     private var acceptedSequence = 0
     private var refreshing = 0
-    private var fetched = false
+    private(set) var fetched = false
     private var token: String?
     private var registeredToken: String?
     private var registeringToken: String?
@@ -361,6 +368,8 @@ final class SpotterNotificationDelegate: NSObject, UIApplicationDelegate, UNUser
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+        // 训练提醒是本地通知，没有 notificationId。App 开着时也要显示，否则当天这条就没了。
+        if notification.request.identifier.hasPrefix("spotter.training.reminder.") { return [.banner, .sound, .list] }
         guard let id = notification.request.content.userInfo["notificationId"] as? String,
               await NativeSocialNotifications.shared.shouldPresentPush(id: id) else { return [] }
         return [.banner, .sound, .list]
@@ -389,12 +398,14 @@ struct NativeNotificationInbox: View {
             ScrollView {
                 LazyVStack(spacing: 9) {
                     if notifications.belongs(to: owner), let error = notifications.error {
-                        Text(error).font(.footnote).foregroundStyle(.red)
+                        Text(error).font(.footnote).foregroundStyle(SpotterPalette.danger)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     if items.isEmpty {
-                        if notifications.loading { ProgressView("正在读取通知…") }
-                        else {
+                        if notifications.loading || (!notifications.fetched && notifications.error == nil) { ProgressView("正在读取通知…") }
+                        else if !notifications.fetched {
+                            Button("重试") { Task { await notifications.refresh() } }.buttonStyle(.spotterControl)
+                        } else {
                             Label("还没有训练通知", systemImage: "bell.slash")
                                 .font(.subheadline).foregroundStyle(SpotterPalette.muted)
                                 .frame(maxWidth: .infinity, minHeight: 84)
@@ -669,7 +680,7 @@ struct NativeSocialReportSheet: View {
             Text("请写清发生了什么。不要填写密码、访问码等敏感信息。")
             Spacer(minLength: 4)
             Text("\(cleanDetails.unicodeScalars.count)/\(NativeSocialSafety.detailsLimit)").monospacedDigit()
-                .foregroundStyle(validLength ? SpotterPalette.muted : .red)
+                .foregroundStyle(validLength ? SpotterPalette.muted : SpotterPalette.danger)
         }.font(.footnote).foregroundStyle(SpotterPalette.muted)
         Toggle(isOn: $alsoBlock) {
             VStack(alignment: .leading, spacing: 4) {
@@ -679,7 +690,7 @@ struct NativeSocialReportSheet: View {
         }
         .tint(SpotterPalette.accent).padding(12).spotterCard(radius: 12).disabled(busy)
         if let problem {
-            Text(problem).font(.footnote).foregroundStyle(.red).frame(maxWidth: .infinity, alignment: .leading)
+            Text(problem).font(.footnote).foregroundStyle(SpotterPalette.danger).frame(maxWidth: .infinity, alignment: .leading)
         }
         Text("举报会交给训练搭子团队核实处理。对方不会知道是谁举报的。")
             .font(.footnote).foregroundStyle(SpotterPalette.muted)
@@ -728,7 +739,7 @@ struct NativeSocialBlockList: View {
                 Text("被拉黑的人搜不到你，无法向你发送好友或搭子申请，也看不到你的记录。解除拉黑不会恢复原来的好友关系，需要重新添加。")
                     .font(.footnote).foregroundStyle(SpotterPalette.muted)
                 if let problem {
-                    Text(problem).font(.footnote).foregroundStyle(.red).frame(maxWidth: .infinity, alignment: .leading)
+                    Text(problem).font(.footnote).foregroundStyle(SpotterPalette.danger).frame(maxWidth: .infinity, alignment: .leading)
                 }
                 if let people {
                     if people.isEmpty {

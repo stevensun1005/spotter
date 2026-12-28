@@ -109,6 +109,13 @@ enum SpotterPalette {
     static let deep = color(0x18251d)
     static let ink = adaptive(0x1b2820, 0xe7eee9)
     static let muted = adaptive(0x59675e, 0xa6b4a9)
+    /// 出错和删除的文字。系统红在浅色底上的小字对比度只有 3.2，看不清。
+    static let danger = adaptive(0xb3261e, 0xff9b93)
+    static let caution = adaptive(0x8a4b00, 0xffb866)
+    /// 三大营养素。深色底上换浅色，数字才看得清。
+    static let carbs = adaptive(0x6a57b8, 0xb3a5f0)
+    static let protein = adaptive(0xa9521f, 0xf0a47a)
+    static let fat = adaptive(0xb04457, 0xf29aa8)
     static let line = adaptive(0xe0e7dd, 0x39463d)
     static let wash = adaptive(0xeaf3df, 0x26332a)
     static let lilac = adaptive(0xeeeafb, 0x373049)
@@ -222,6 +229,23 @@ struct SpotterPressButtonStyle: ButtonStyle {
     }
 }
 
+/// 只有文字或小图标的按钮用这个样式。在按钮外面加 frame 只会占位置，点按范围仍是文字那么大。
+struct SpotterTextPressButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(enabled ? 1 : 0.54)
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
+            .spotterPressFeedback(configuration.isPressed)
+    }
+}
+
+extension ButtonStyle where Self == SpotterTextPressButtonStyle {
+    static var spotterTextPress: Self { .init() }
+}
+
 extension ButtonStyle where Self == SpotterPressButtonStyle {
     static var spotterPress: Self { .init() }
     static var spotterGlassPress: Self { .init(usesNativeGlass: true) }
@@ -292,6 +316,7 @@ struct NativeSpotterApp: View {
                 if account.profile == nil {
                     clearTrainingLiveActivity()
                     if #available(iOS 17.0, *) {
+                        NativeWatchHeartRate.shared.updateWorkout(context: nil, snapshot: nil)
                         NativeWatchHeartRate.shared.updateTrainingCatalog(.init(binding: nil, options: []))
                     }
                 }
@@ -341,8 +366,9 @@ struct NativeSpotterApp: View {
     }
 
     private func retryLockedRestore() {
-        guard account.isSessionLocked, account.profile == nil, !account.isBusy else { return }
-        Task { await account.restore() }
+        let locked = account.isSessionLocked && account.profile == nil
+        guard locked || account.needsReconnect, !account.isBusy else { return }
+        Task { await account.restore(quietly: !locked) }
     }
 
     private func clearTrainingLiveActivity() {
@@ -380,6 +406,13 @@ private enum NativeWidgetDestination: Equatable {
     var opensWorkout: Bool {
         switch self {
         case .training, .trainingLaunch, .scheduledWorkout: true
+        default: false
+        }
+    }
+
+    var opensNutrition: Bool {
+        switch self {
+        case .nutrition, .frequentMeals, .water, .nutritionPhoto, .nutritionEstimate: true
         default: false
         }
     }
@@ -475,10 +508,17 @@ private enum NativeTrainingWidgetBridge {
         let partner = knownOverview
             ? buddy(store, day: day, weekDays: weekDays, checkedInDates: checkedInDates)
             : previous?.buddy
+        // 今天已经同步过时，搭子沿用今天的内容，这个标记也一起沿用。
+        let trainingPending: Bool? = knownOverview ? nil : previous == nil ? true : previous?.trainingPending
+        // 当天只读到饮食、训练还没同步时，周报、全年和本周圆环沿用上一份还有效的内容。
+        let sameWeek = previous ?? (result?.weekStart == firstDay ? result : nil)
         let weekly = knownOverview
             ? trainingWeek(logs, weekStart: weekStart, calendar: calendar)
-            : previous?.weekly
-        let year = store.widgetYear(endingAt: now) ?? previous?.year
+            : sameWeek?.weekly
+        let firstYearDay = SpotterWidgetSnapshot.yearDays(endingOn: day).compactMap { $0 }.first ?? day
+        let year = store.widgetYear(endingAt: now) ?? previous?.year ?? result?.year.map { saved in
+            SpotterWidgetSnapshot.Year(dailyMinutes: saved.dailyMinutes.filter { $0.key >= firstYearDay && $0.key <= day })
+        }
         let plan = store.todayPendingPlans.first ?? store.nextPlan(after: day)
         let active = store.active.flatMap { entry -> SpotterWidgetSnapshot.Active? in
             guard entry.owner == store.owner, let session = entry.session else { return nil }
@@ -487,23 +527,42 @@ private enum NativeTrainingWidgetBridge {
         }
         let progressWeek = knownOverview || nutritionWeek.payload(containing: now) != nil
             ? weekProgress(store, nutritionWeek: nutritionWeek, weekDays: weekDays, logs: logs,
-                           today: day, hasTrainingOverview: knownOverview, previous: previous?.progressWeek)
-            : previous?.progressWeek
+                           today: day, hasTrainingOverview: knownOverview, previous: sameWeek?.progressWeek)
+            : sameWeek?.progressWeek
+        let nextWorkout = widgetWorkout(plan)
+        let laterWorkout = widgetWorkout(plan.flatMap { store.nextPlan(after: $0.day) })
+        // 新的一天还没同步成功时，保留昨天的内容和日期，只更新计划和正在进行的训练。
+        // 小组件会标明内容的日期，不会显示成没有搭子或没有记录。
+        if !knownOverview, let result, result.day < day, nutrition == nil {
+            // 今天的训练已经在本机打卡时也要更新，否则小组件还会让人开始练完的计划。
+            guard plan != nil || active != nil || result.activeWorkout != nil || checkedInDates.contains(day) else { return }
+            let kept = SpotterWidgetSnapshot(
+                updatedAt: now, day: result.day, todayCompleted: result.todayCompleted,
+                weekStart: result.weekStart, weekCheckins: result.weekCheckins,
+                nextWorkout: nextWorkout, activeWorkout: active, buddy: result.buddy, nutrition: result.nutrition,
+                weekly: result.weekly, year: result.year, progressWeek: result.progressWeek, laterWorkout: laterWorkout
+            )
+            if SpotterWidgetStore.shared.write(kept) { reload(previous: result, current: kept) }
+            return
+        }
         guard knownOverview || previous != nil || nutrition != nil || active != nil || plan != nil else { return }
 
         let snapshot = SpotterWidgetSnapshot(
             updatedAt: now, day: day,
             todayCompleted: min(10_000, logs.filter { $0.day == day }.count),
             weekStart: firstDay, weekCheckins: weekDays.map(checkedInDates.contains),
-            nextWorkout: plan.flatMap { item in
-                guard SpotterWidgetSnapshot.isDayKey(item.day) else { return nil }
-                let id = SpotterWidgetSnapshot.isEntryID(item.id) ? item.id : nil
-                return .init(title: item.displayTitle, day: item.day, minutes: item.durationMinutes, planID: id)
-            },
+            nextWorkout: nextWorkout,
             activeWorkout: active,
-            buddy: partner, nutrition: nutrition, weekly: weekly, year: year, progressWeek: progressWeek
+            buddy: partner, nutrition: nutrition, weekly: weekly, year: year, progressWeek: progressWeek,
+            laterWorkout: laterWorkout, trainingPending: trainingPending
         )
         if SpotterWidgetStore.shared.write(snapshot) { reload(previous: previous, current: snapshot) }
+    }
+
+    private static func widgetWorkout(_ entry: NativeWorkoutEntry?) -> SpotterWidgetSnapshot.Workout? {
+        guard let entry, SpotterWidgetSnapshot.isDayKey(entry.day) else { return nil }
+        return .init(title: entry.displayTitle, day: entry.day, minutes: entry.durationMinutes,
+                     planID: SpotterWidgetSnapshot.isEntryID(entry.id) ? entry.id : nil)
     }
 
     private static func weekProgress(_ store: NativeWorkoutStore, nutritionWeek: NativeNutritionWeek,
@@ -590,8 +649,8 @@ private enum NativeTrainingWidgetBridge {
         guard let previous else { reload(); return }
         var kinds: [String] = []
         if previous.activeWorkout != current.activeWorkout || previous.nextWorkout != current.nextWorkout ||
-            previous.todayCompleted != current.todayCompleted { kinds.append(SpotterWidgetStore.widgetKind) }
-        if previous.buddy != current.buddy { kinds.append(SpotterWidgetStore.buddyKind) }
+            previous.laterWorkout != current.laterWorkout || previous.todayCompleted != current.todayCompleted { kinds.append(SpotterWidgetStore.widgetKind) }
+        if previous.buddy != current.buddy || previous.trainingPending != current.trainingPending { kinds.append(SpotterWidgetStore.buddyKind) }
         if previous.nutrition != current.nutrition { kinds.append(SpotterWidgetStore.nutritionKind) }
         if previous.progressWeek != current.progressWeek { kinds.append(SpotterWidgetStore.progressWeekKind) }
         if previous.weekly != current.weekly { kinds.append(SpotterWidgetStore.weeklyKind) }
@@ -667,6 +726,7 @@ private struct NativeSignIn: View {
             .id(colorScheme)
             .frame(height: providerHeight)
             .frame(maxWidth: .infinity)
+            .opacity(account.providerStatus.apple.enabled ? 1 : 0.4)
             if !account.providerStatus.apple.enabled { providerUnavailable("Apple") }
             googleSignIn
             if !account.providerStatus.google.enabled { providerUnavailable("Google") }
@@ -698,11 +758,24 @@ private struct NativeSignIn: View {
             if let error = account.errorMessage {
                 Label(error, systemImage: "exclamationmark.circle")
                     .font(.footnote)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(SpotterPalette.danger)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityIdentifier("spotter-login-error")
+                    .onAppear { spotterAnnounce(error) }
+                    .onChange(of: error) { spotterAnnounce($0) }
             }
-            if account.isBusy { ProgressView("正在登录").font(.footnote) }
+            if let notice = account.notice {
+                Text(notice).font(.footnote).foregroundStyle(SpotterPalette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if account.isBusy {
+                ProgressView(account.isSigningOut ? "正在退出" : account.needsReconnect ? "正在连接" : "正在登录").font(.footnote)
+            } else if account.needsReconnect {
+                Button("重新连接") { Task { await account.restore(quietly: true) } }
+                    .font(.footnote.weight(.semibold)).foregroundStyle(accent.tint)
+                    .buttonStyle(.spotterTextPress)
+            }
         }
         .padding(.horizontal, 16)
         .padding(.top, 16)
@@ -731,7 +804,8 @@ private struct NativeSignIn: View {
     }
 
     private func providerUnavailable(_ provider: String) -> some View {
-        Text("\(provider) 登录暂不可用")
+        // 没连上服务器时还不知道能不能用，不能说成不可用。
+        Text(account.needsReconnect ? "连上网络后可以用 \(provider) 登录" : "\(provider) 登录暂不可用")
             .font(.caption)
             .foregroundStyle(SpotterPalette.muted)
     }
@@ -817,6 +891,7 @@ private struct NativeAppleSignInButton: UIViewRepresentable {
     func updateUIView(_ button: ASAuthorizationAppleIDButton, context: Context) {
         context.coordinator.action = action
         button.isEnabled = enabled
+        if enabled { button.accessibilityTraits.remove(.notEnabled) } else { button.accessibilityTraits.insert(.notEnabled) }
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(action: action) }
@@ -850,12 +925,16 @@ struct NativeSupportLinks: View {
         HStack(spacing: 6) {
             if let privacy = URL(string: AppConfiguration.defaultOrigin + "/privacy"),
                let support = URL(string: AppConfiguration.defaultOrigin + "/support") {
-                Link("隐私说明", destination: privacy)
-                Text("·").foregroundStyle(SpotterPalette.muted)
-                Link("应用支持", destination: support)
+                Link(destination: privacy) { label("隐私说明") }
+                Text("·").foregroundStyle(SpotterPalette.muted).accessibilityHidden(true)
+                Link(destination: support) { label("应用支持") }
             }
         }
         .font(.subheadline)
+    }
+
+    private func label(_ title: String) -> some View {
+        Text(title).frame(minHeight: 44).contentShape(Rectangle())
     }
 }
 
@@ -920,11 +999,18 @@ private struct NativeSpotterTabs: View {
     /// 各标签页的导航栈。自绘底栏再点一次当前标签时，用它退回该标签的首页。
     @State private var tabStacks = NativeTabStacks()
     @State private var showCoach = false
+    /// 正在为锁屏活动、小组件或通知收起当前页面。
+    @State private var closingForLink = false
+    /// 欢迎页、设置或饮食详情还盖在上面，包括正在收起的那一小会儿。这时弹不出别的页面。
+    @State private var coverOnScreen = false
+    @State private var waitingForPage = false
     @State private var launchAfterCoach = false
     @State private var coachPresentationActive = false
     @State private var coachUsesMainWindow = false
     @State private var coachDetent = Self.compactCoachDetent
     @State private var showSettings = false
+    /// 设置停在首页，没有进到下一层。
+    @State private var settingsAtRoot = false
     @State private var showPlanImport = false
     @State private var showPrograms = false
     @State private var showNutrition = false
@@ -955,6 +1041,7 @@ private struct NativeSpotterTabs: View {
     @State private var friendsRevision = 0
     @State private var widgetStatsRequest: NativeWidgetStatsRequest?
     @State private var widgetNutritionEntry: NativeNutritionWidgetEntry?
+    @State private var widgetNutritionRequest: NativeNutritionWidgetRequest?
     @State private var widgetBuddyRequest: NativeWidgetBuddyDay?
     @State private var widgetPlanRequest: (id: String, day: String)?
     @State private var widgetHomeWorkoutFocus: NativeHomeWorkoutFocus?
@@ -1033,9 +1120,12 @@ private struct NativeSpotterTabs: View {
             if available == true {
                 avatars.refreshVisible()
                 Task { await remarks.refresh() }
+                // 没有网络时打开过 App，登录方式还没读到，「设置 → 账号」会一直显示不能绑定。
+                if account.needsReconnect { Task { await account.restore(quietly: true) } }
             }
         }
         .onAppear {
+            workouts.settleIdleClock()
             refreshLiveActivity()
             if !didFinishWelcome && guideStep == nil && !beginGuideAfterWelcome {
                 showWelcome = true
@@ -1049,6 +1139,8 @@ private struct NativeSpotterTabs: View {
             do {
                 try await Task.sleep(for: .milliseconds(250))
                 refreshWidget()
+                // 计划载入或变化后，手表上的可选训练一起更新。训练中补读到更早的记录时，「上次」也要重发。
+                if workouts.active != nil { updateWatchWorkout() } else { updateWatchTrainingCatalog() }
             } catch {}
         }
         .onChange(of: workouts.active) { _ in refreshWidget() }
@@ -1068,6 +1160,7 @@ private struct NativeSpotterTabs: View {
         }
         .onChange(of: scenePhase) { phase in
             if phase == .active {
+                workouts.settleIdleClock()
                 refreshHomeDate()
                 Task {
                     async let overview: Void = refreshHome()
@@ -1075,7 +1168,7 @@ private struct NativeSpotterTabs: View {
                     await overview
                 }
             }
-            if phase == .background { refreshWidget() }
+            if phase == .background { refreshWidget(); updateWatchTrainingCatalog() }
             refreshLiveActivity()
         }
         .onChange(of: workouts.active) { _ in
@@ -1083,6 +1176,7 @@ private struct NativeSpotterTabs: View {
             refreshLiveActivity()
         }
         .onChange(of: workouts.activeSetCountdown) { _ in updateWatchWorkout() }
+        .onChange(of: workouts.watchHistoryRevision) { _ in updateWatchWorkout() }
         .task { updateWatchWorkout() }
         .onReceive(liveHeartRateUpdates) { _ in refreshLiveActivity() }
         .onChange(of: showsTrainingLiveActivity) { _ in refreshLiveActivity() }
@@ -1124,7 +1218,7 @@ private struct NativeSpotterTabs: View {
             Task { await syncWorkoutHealthSummaries() }
         }
         .task(id: reminderSchedule) {
-            guard scenePhase == .active else { return }
+            // 锁屏时在手表上练完也要更新，否则练完了还会提醒。
             await NativeTrainingNotifications.shared.schedule(reminderSchedule)
         }
         .task(id: restAlert) {
@@ -1141,6 +1235,8 @@ private struct NativeSpotterTabs: View {
             coachPanel
         }
         .fullScreenCover(isPresented: $showSettings, onDismiss: {
+            closingForLink = false
+            coverOnScreen = false
             if replayWelcomeAfterSettings {
                 replayWelcomeAfterSettings = false
                 showWelcome = true
@@ -1167,7 +1263,10 @@ private struct NativeSpotterTabs: View {
                                    replayWelcomeAfterSettings = true
                                    showSettings = false
                                })
+                    .onAppear { settingsAtRoot = true }
+                    .onDisappear { settingsAtRoot = false }
             }
+            .onAppear { coverOnScreen = true }
         }
         .sheet(isPresented: $showPlanImport) {
             NavigationStack {
@@ -1184,15 +1283,22 @@ private struct NativeSpotterTabs: View {
                 .presentationDragIndicator(.visible)
         }
         .fullScreenCover(isPresented: $showNutrition, onDismiss: {
+            closingForLink = false
+            coverOnScreen = false
             widgetNutritionEntry = nil
+            widgetNutritionRequest = nil
             nutritionUsesHomeDate = false
         }) {
             NativeNutritionDetail(api: account.api, owner: owner, logs: workouts.logs,
                                   plannedWorkouts: workouts.nutritionPlannedWorkouts, initialDate: nutritionDetailDate,
-                                  initialWidgetEntry: widgetNutritionEntry, week: nutritionWeek, onDateChange: { date in
+                                  initialWidgetEntry: widgetNutritionEntry, widgetRequest: $widgetNutritionRequest,
+                                  week: nutritionWeek, onDateChange: { date in
                 nutritionDetailDate = date
                 if nutritionUsesHomeDate { selectHomeDate(date) }
             }, onBodyProfileSaved: workouts.useSavedAnatomyVariant)
+            .onAppear { coverOnScreen = true }
+            // 从小组件等入口打开时，首页不会跟着换日期，较早的训练在这里读取。
+            .task(id: nutritionHistoryKey) { await workouts.loadOlderHistory(weekOf: nutritionDetailDate) }
         }
         .sheet(isPresented: $showRest, onDismiss: { Task { await workouts.load() } }) {
             NativeRestSchedule(api: account.api, owner: owner)
@@ -1209,6 +1315,7 @@ private struct NativeSpotterTabs: View {
                                  scheduled: workouts.todayPendingPlans, startPlan: { queueTrainingLaunch(.plan($0)) },
                                  recordNutrition: showsNutrition ? { queueTrainingLaunch(.nutrition(homeDate)) } : nil,
                                  templates: workouts.libraryRows.filter { $0["kind"].string == "template" && !$0["id"].string.isEmpty },
+                                 templatesLoaded: workouts.libraryLoaded,
                                  startTemplate: { queueTrainingLaunch(.template($0)) },
                                  guidePreview: guideStep == .workoutLaunch)
                 .presentationDetents([.medium, .large])
@@ -1226,7 +1333,10 @@ private struct NativeSpotterTabs: View {
             NavigationStack { NativeWorkoutDetailView(store: workouts, entry: entry, showsClose: true) }
                 .presentationDragIndicator(.visible)
         }
-        .fullScreenCover(isPresented: $showWelcome, onDismiss: startGuideIfRequested) {
+        .fullScreenCover(isPresented: $showWelcome, onDismiss: {
+            coverOnScreen = false
+            startGuideIfRequested()
+        }) {
             NativeWelcomeView(permissionOnboarding: permissionOnboarding, begin: {
                 beginGuideAfterWelcome = true
                 showWelcome = false
@@ -1235,6 +1345,7 @@ private struct NativeSpotterTabs: View {
                 showWelcome = false
             })
             .interactiveDismissDisabled()
+            .onAppear { coverOnScreen = true }
         }
         .modifier(NativePermissionReminder(controller: permissionOnboarding,
                                            canPresent: isAvailableForWidget && !showActiveWorkout && workouts.active == nil))
@@ -1262,7 +1373,7 @@ private struct NativeSpotterTabs: View {
                 }
             }
         }
-        .alert("搭子督练", isPresented: Binding(
+        .alert("给搭子打气", isPresented: Binding(
             get: { widgetCheerMessage != nil },
             set: { if !$0 { widgetCheerMessage = nil } }
         )) { Button("好", role: .cancel) {} } message: { Text(widgetCheerMessage ?? "") }
@@ -1290,8 +1401,10 @@ private struct NativeSpotterTabs: View {
     }
 
     private func stageSocialNotification() {
+        if !showActiveWorkout, socialNotifications.belongs(to: owner), socialNotifications.requestedItem != nil { closeCoverForLink() }
         guard isAvailableForWidget, !showActiveWorkout, socialNotifications.belongs(to: owner),
               let item = socialNotifications.requestedItem else { return }
+        if pageCoverIsUp { waitForPage(); return }
         if showsFriends { selected = .friends }
         else {
             socialNotifications.clearRequest(item.id)
@@ -1302,6 +1415,8 @@ private struct NativeSpotterTabs: View {
     private var today: some View {
         var view = NativeWorkoutView(store: workouts, openWorkout: openActiveWorkout)
         view.openSettings = { showSettings = true }
+        view.canRestoreDraft = isAvailableForWidget && !showActiveWorkout && finishedWorkout == nil
+            && widgetDestination == nil && widgetPlanRequest == nil && inboundInvite == nil
         view.homeDate = Binding(get: { homeDate }, set: selectHomeDate)
         view.homeWorkoutFocus = $widgetHomeWorkoutFocus
         view.openAllPlans = { selected = .training }
@@ -1357,8 +1472,12 @@ private struct NativeSpotterTabs: View {
     }
 
     private var reminderSchedule: NativeTrainingNotifications.Schedule {
+        // 正在练的计划不再提醒。暂停后离开的仍然提醒。
+        let training: String? = workouts.active?.session?.isRunning == true ? workouts.active?.data["planId"].string : nil
         let days = reminderEnabled
-            ? Set(workouts.plans.lazy.filter { $0.owner == owner && !workouts.hasCompletedPlan(id: $0.id) }.map(\.day))
+            ? Set(workouts.plans.lazy.filter {
+                $0.owner == owner && $0.id != training && !workouts.hasCompletedPlan(id: $0.id)
+            }.map(\.day))
             : []
         return .init(enabled: reminderEnabled, time: reminderMinute, days: days, active: scenePhase == .active)
     }
@@ -1541,7 +1660,7 @@ private struct NativeSpotterTabs: View {
     }
 
     private var isAvailableForWidget: Bool {
-        didFinishWelcome && guideStep == nil &&
+        didFinishWelcome && guideStep == nil && !closingForLink && !coverOnScreen &&
         !showWelcome && !coachPresentationActive && !showSettings && !showPlanImport && !showPrograms &&
         !showNutrition && !showRest && !showBody && !showTrainingLaunch &&
         workoutReceipt == nil && inboundInviteConfirmation == nil &&
@@ -1549,8 +1668,21 @@ private struct NativeSpotterTabs: View {
     }
 
     private func stageWidgetDestination() {
+        if showNutrition, didFinishWelcome, guideStep == nil, let destination = widgetDestination, destination.opensNutrition {
+            // 饮食详情已经打开：交给这一页处理，否则要等它关闭才会弹出。
+            if coachPresentationActive {
+                closeCoverForLink()
+                return
+            }
+            widgetDestination = nil
+            widgetNutritionRequest = .init(entry: nutritionWidgetEntry(destination))
+            return
+        }
+        if widgetDestination != nil { closeCoverForLink() }
         guard isAvailableForWidget, let destination = widgetDestination else { return }
+        if pageCoverIsUp { waitForPage(); return }
         if showActiveWorkout, !destination.opensWorkout {
+            if workoutSheetIsUp { waitForPage(); return }
             showActiveWorkout = false
             return
         }
@@ -1587,14 +1719,71 @@ private struct NativeSpotterTabs: View {
         case .nutrition, .frequentMeals, .water, .nutritionPhoto, .nutritionEstimate:
             nutritionDetailDate = .now
             nutritionUsesHomeDate = false
-            switch destination {
-            case .frequentMeals: widgetNutritionEntry = .frequentMeals
-            case .nutritionPhoto: widgetNutritionEntry = .photo
-            case .nutritionEstimate: widgetNutritionEntry = .goalEstimate
-            case .water(let day) where day == spotterDay(): widgetNutritionEntry = .water
-            default: widgetNutritionEntry = nil
-            }
+            widgetNutritionEntry = nutritionWidgetEntry(destination)
             showNutrition = true
+        }
+    }
+
+    /// 从锁屏活动、小组件或通知点进来时，先收起教练、饮食详情或设置，再打开目标页面。
+    /// 上面还叠着表单、相机或选择器，或者设置已经进到下一层时不收，避免丢掉没保存的内容，等那一页关闭后再打开。
+    private func closeCoverForLink() {
+        guard didFinishWelcome, guideStep == nil, !closingForLink else { return }
+        let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
+        guard !windows.contains(where: { $0.rootViewController?.presentedViewController?.presentedViewController != nil }) else { return }
+        if coachPresentationActive {
+            showCoach = false
+            return
+        }
+        guard showSettings ? settingsAtRoot : showNutrition else { return }
+        // 页面完全收起后才能打开下一页，中间这段时间先不接。
+        closingForLink = true
+        showNutrition = false
+        showSettings = false
+        Task {
+            try? await Task.sleep(for: .seconds(1))
+            closingForLink = false
+            if !showNutrition && !showSettings && !showWelcome { coverOnScreen = false }
+        }
+    }
+
+    /// 计划编辑等由各页面自己打开的表单和确认框，不在 isAvailableForWidget 里，直接看窗口上有没有弹层。
+    private var pageCoverIsUp: Bool {
+        !showActiveWorkout && UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
+            .contains { $0.rootViewController?.presentedViewController != nil }
+    }
+
+    /// 训练页上面还开着训练设置、完成训练这类表单时不收起训练页，免得丢掉刚填的内容。
+    private var workoutSheetIsUp: Bool {
+        showActiveWorkout && UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
+            .contains { $0.rootViewController?.presentedViewController?.presentedViewController != nil }
+    }
+
+    /// 等弹层完全收起再打开链接，否则训练会在编辑页后面开始计时。
+    private func waitForPage() {
+        guard !waitingForPage else { return }
+        waitingForPage = true
+        Task {
+            while pageCoverIsUp || workoutSheetIsUp, account.profile?.id == owner { try? await Task.sleep(for: .milliseconds(300)) }
+            waitingForPage = false
+            guard account.profile?.id == owner else { return }
+            stageInvite()
+            stageWidgetDestination()
+            stageSocialNotification()
+        }
+    }
+
+    private var nutritionHistoryKey: String {
+        let first = SpotterWeekDateStrip.dates(containing: nutritionDetailDate).first ?? nutritionDetailDate
+        return spotterDay(first) + (workouts.recentHistoryStart ?? "")
+    }
+
+    private func nutritionWidgetEntry(_ destination: NativeWidgetDestination) -> NativeNutritionWidgetEntry? {
+        switch destination {
+        case .frequentMeals: return .frequentMeals
+        case .nutritionPhoto: return .photo
+        case .nutritionEstimate: return .goalEstimate
+        case .water(let day) where day == spotterDay(): return .water
+        default: return nil
         }
     }
 
@@ -1622,6 +1811,11 @@ private struct NativeSpotterTabs: View {
         guard account.profile?.id == owner, isAvailableForWidget, selected == .today,
               spotterDay(homeDate) == request.day, request.day == spotterDay(),
               let plan = workouts.todayPendingPlans.first(where: { $0.id == request.id }) else { return }
+        if pageCoverIsUp {
+            // 交回给链接流程，等编辑页关闭后再开始。
+            widgetDestination = .scheduledWorkout(id: request.id, day: request.day)
+            return
+        }
         workouts.startScheduled(plan)
         openActiveWorkout()
     }
@@ -1642,7 +1836,9 @@ private struct NativeSpotterTabs: View {
     }
 
     private func stageInvite() {
+        if inboundInvite != nil, !showActiveWorkout, !inviteBusy { closeCoverForLink() }
         guard let code = inboundInvite, isAvailableForWidget, !showActiveWorkout, !inviteBusy else { return }
+        if pageCoverIsUp { waitForPage(); return }
         inboundInvite = nil
         inboundInviteConfirmation = code
     }
@@ -1701,6 +1897,8 @@ private struct NativeSpotterTabs: View {
             startWorkoutFromCoach()
         }
         stageInvite()
+        stageWidgetDestination()
+        stageSocialNotification()
         Task { await workouts.load() }
     }
 
@@ -1713,26 +1911,23 @@ private struct NativeSpotterTabs: View {
     }
 
     private var floatingCoachContent: some View {
-        Color.clear
-            .overlay(alignment: .bottomTrailing) {
-                if !coachPresentationActive {
-                    coachButton
-                        .background { NativeCoachOverlayTouchTarget() }
-                        .padding(.trailing, 14)
-                        .padding(.bottom, coachBottomPadding)
-                }
-            }
-            .sheet(isPresented: coachPresentation(inMainWindow: false), onDismiss: coachClosed) { coachPanel }
-            .foregroundStyle(SpotterPalette.ink)
-            .tint(accent.tint)
-            .environment(\.spotterAccent, accent)
-            .environment(\.spotterReduceMotion, reduceMotion)
-            .environment(\.colorScheme, surroundingColorScheme)
-            .environment(\.spotterAccountPreferences, trainingPreferences)
-            .environmentObject(avatars)
-            .environmentObject(remarks)
-            .environmentObject(socialNotifications)
-            .dynamicTypeSize(largerText ? max(systemTextSize, .xxLarge) : systemTextSize)
+        NativeCoachButtonPlace(shown: !coachPresentationActive) {
+            coachButton
+                .background { NativeCoachOverlayTouchTarget() }
+                .padding(.trailing, 14)
+                .padding(.bottom, coachBottomPadding)
+        }
+        .sheet(isPresented: coachPresentation(inMainWindow: false), onDismiss: coachClosed) { coachPanel }
+        .foregroundStyle(SpotterPalette.ink)
+        .tint(accent.tint)
+        .environment(\.spotterAccent, accent)
+        .environment(\.spotterReduceMotion, reduceMotion)
+        .environment(\.colorScheme, surroundingColorScheme)
+        .environment(\.spotterAccountPreferences, trainingPreferences)
+        .environmentObject(avatars)
+        .environmentObject(remarks)
+        .environmentObject(socialNotifications)
+        .dynamicTypeSize(largerText ? max(systemTextSize, .xxLarge) : systemTextSize)
     }
 
     private var coachBottomPadding: CGFloat {
@@ -1935,7 +2130,7 @@ private struct NativeSpotterTabs: View {
         case .stats:
             NativeSpotterStats(store: workouts, api: account.api, owner: owner, widgetStatsRequest: $widgetStatsRequest)
         case .friends:
-            NativeFriends(api: account.api, owner: owner, buddySearchRequest: buddySearchRequest,
+            NativeFriends(api: account.api, owner: owner, buddySearchRequest: $buddySearchRequest,
                           widgetBuddyRequest: $widgetBuddyRequest,
                           notificationRequest: active && isAvailableForWidget && socialNotifications.belongs(to: owner)
                               ? socialNotifications.requestedItem : nil,
@@ -2056,6 +2251,38 @@ private struct NativeFloatingDock: View {
         .accessibilityIdentifier("spotter-dock-play")
         .padding(.horizontal, 3)
         .nativeGuideTarget(.workoutLaunch)
+    }
+}
+
+extension Notification.Name {
+    /// 训练页自己画的数字键盘打开或收起，`object` 是布尔值。
+    static let spotterWorkoutKeypad = Notification.Name("spotter.workout.keypad")
+}
+
+/// 键盘弹出时收起教练按钮：表单里正在填的数字靠右，按钮会盖住它，也容易误点。训练页的数字键盘不会发系统通知，单独告诉它。
+@MainActor
+private struct NativeCoachButtonPlace<Content: View>: View {
+    let shown: Bool
+    @ViewBuilder let content: () -> Content
+    @State private var typing = false
+    @State private var workoutKeypad = false
+
+    var body: some View {
+        Color.clear
+            .overlay(alignment: .bottomTrailing) { if shown && !typing && !workoutKeypad { content() } }
+            .onReceive(NotificationCenter.default.publisher(for: .spotterWorkoutKeypad)) { note in
+                let open = (note.object as? Bool) == true
+                if workoutKeypad != open { workoutKeypad = open }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { note in
+                // 接了实体键盘时只有一条快捷栏，不用收起。
+                let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect
+                let covers = (frame?.height ?? 0) > 120
+                if typing != covers { typing = covers }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+                if typing { typing = false }
+            }
     }
 }
 
@@ -2376,12 +2603,20 @@ final class NativeTrainingNotifications {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = .current
         let now = Date()
+        let needsCalendar = Calendar.current.identifier != .gregorian
         let dates: [(String, DateComponents)] = schedule.days.sorted().compactMap { day in
             let fields = day.split(separator: "-").compactMap { Int($0) }
             guard fields.count == 3, let date = calendar.date(from: .init(
                 year: fields[0], month: fields[1], day: fields[2], hour: schedule.time / 60, minute: schedule.time % 60
             )), date > now else { return nil }
-            return (prefix + day + "." + String(schedule.time), calendar.dateComponents([.year, .month, .day, .hour, .minute], from: date))
+            var id = prefix + day + "." + String(schedule.time)
+            var parts = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: date)
+            if needsCalendar {
+                // 不写明公历时，系统按手机的日历解读年份，用佛历或日本历的手机永远收不到提醒。
+                parts.calendar = calendar
+                id += ".gregorian." + calendar.timeZone.identifier
+            }
+            return (id, parts)
         }
         let upcoming = dates.prefix(28)
         let identifiers = Set(upcoming.map { $0.0 })

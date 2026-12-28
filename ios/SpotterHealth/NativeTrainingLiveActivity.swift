@@ -134,7 +134,7 @@ final class NativeTrainingLiveActivity: ObservableObject {
             if #available(iOS 16.2, *) {
                 let current = activity.content.state
                 let next = activityState(state, preservingRecentHeartFrom: current)
-                if current != next { await activity.update(ActivityContent(state: next, staleDate: next.staleHeartDate)) }
+                if current != next { await activity.update(ActivityContent(state: next, staleDate: next.refreshDate)) }
             } else {
                 let next = stateWithoutHeart(state)
                 if activity.contentState != next { await activity.update(using: next) }
@@ -170,7 +170,7 @@ final class NativeTrainingLiveActivity: ObservableObject {
             let activity: Training
             if #available(iOS 16.2, *) {
                 let next = activityState(state, preservingRecentHeartFrom: nil)
-                activity = try Training.request(attributes: attributes, content: ActivityContent(state: next, staleDate: next.staleHeartDate))
+                activity = try Training.request(attributes: attributes, content: ActivityContent(state: next, staleDate: next.refreshDate))
             } else {
                 activity = try Training.request(attributes: attributes, contentState: stateWithoutHeart(state))
             }

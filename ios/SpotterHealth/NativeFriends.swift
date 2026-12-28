@@ -126,6 +126,7 @@ private struct SecondaryFriendEngagement: Decodable {
         }
     }
     let cheers: [Cheers]
+    let appointments: [Appointment]?
 }
 
 private func friendPath(_ query: [URLQueryItem]) -> String {
@@ -213,7 +214,7 @@ struct NativeWidgetBuddyDay: Identifiable {
 struct NativeFriends: View {
     let api: NativeAPI
     let owner: String
-    let buddySearchRequest: Int
+    @Binding var buddySearchRequest: Int
     @Binding var widgetBuddyRequest: NativeWidgetBuddyDay?
     let notificationRequest: NativeSocialNotification?
     let openOwnLog: (@MainActor (String) -> Void)?
@@ -223,6 +224,7 @@ struct NativeFriends: View {
     @Environment(\.spotterAccent) private var accent
     @Environment(\.spotterInteractionMotion) private var motion
     @Environment(\.spotterGuide) private var guide
+    @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.scenePhase) private var scenePhase
     @EnvironmentObject private var notifications: NativeSocialNotifications
     @EnvironmentObject private var remarks: NativeSocialRemarks
@@ -244,12 +246,13 @@ struct NativeFriends: View {
     @State private var sharesBuddyNutrition = true
     @State private var pendingBuddyAcceptance: String?
     @State private var sharesAcceptedBuddyNutrition = true
-    @State private var handledBuddyRequest = 0
     @State private var code = ""
     @State private var search = ""
     @State private var results: [SearchPerson]?
     @State private var notice: String?
     @State private var error = false
+    /// 名单没读到。读到以后撤掉对应的红色提示，其他提示保留。
+    @State private var loadFailed = false
     @State private var busy = false
     @State private var engagement: SecondaryFriendEngagement?
     @State private var engagementError: String?
@@ -274,19 +277,21 @@ struct NativeFriends: View {
         let value: SecondaryFriendFeed.Day.Item.Cheer
     }
     private struct FriendDestination {
+        /// 每次打开都重建详情页，否则会留着上一位好友或上一天的内容和共享开关。
+        let id = UUID()
         let friend: SecondaryFriend
         let day: String?
     }
 
     init(api: NativeAPI, owner: String, initialPage: NativeFriendsPage = .contacts, initialBuddySearch: Bool = false,
-         buddySearchRequest: Int = 0, widgetBuddyRequest: Binding<NativeWidgetBuddyDay?> = .constant(nil),
+         buddySearchRequest: Binding<Int> = .constant(0), widgetBuddyRequest: Binding<NativeWidgetBuddyDay?> = .constant(nil),
          notificationRequest: NativeSocialNotification? = nil,
          openOwnLog: (@MainActor (String) -> Void)? = nil,
          openOwnLogDay: (@MainActor (String, String) -> Void)? = nil,
          refreshPlans: @escaping @MainActor () async -> Void) {
         self.api = api
         self.owner = owner
-        self.buddySearchRequest = buddySearchRequest
+        _buddySearchRequest = buddySearchRequest
         _widgetBuddyRequest = widgetBuddyRequest
         self.notificationRequest = notificationRequest
         self.openOwnLog = openOwnLog
@@ -301,7 +306,12 @@ struct NativeFriends: View {
     private var socialPath: String { "/api/friends?section=social&includeBuddy=1" }
     private var feedPath: String { "/api/friends?feed=2" }
     private var betaSocialDefaults: Bool { social?.betaSocialDefaults == true }
-    private var cleanedCode: String { code.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+    /// 粘贴邀请码、分享链接或整条消息都可以。
+    private var cleanedCode: String {
+        let value = code.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard let range = value.range(of: "(?<![a-f0-9])[a-f0-9]{32}(?![a-f0-9])", options: .regularExpression) else { return value }
+        return String(value[range])
+    }
 
     var body: some View {
         ScrollView {
@@ -325,6 +335,15 @@ struct NativeFriends: View {
         .task { await load() }
         .task(id: notificationRequest?.id) { await openRequestedNotification() }
         .task(id: widgetBuddyRequest?.id) { await openRequestedWidgetDay() }
+        // 好友详情还盖在上面时，换一天或换一位也马上打开。
+        .onChange(of: widgetBuddyRequest?.id) { id in
+            if id != nil { Task { await openRequestedWidgetDay() } }
+        }
+        // 点通知也一样。单参数 onChange 运行的是上一次 body 的闭包，要用传进来的值。
+        .onChange(of: notificationRequest) { item in
+            guard let item else { return }
+            Task { await openNotificationDestination(item) }
+        }
         .onAppear {
             isOnScreen = true
             presentRequestedBuddySearch()
@@ -359,7 +378,7 @@ struct NativeFriends: View {
             await refreshRemarks
         }
         .navigationDestination(isPresented: Binding(get: { notificationDestination != nil }, set: { if !$0 { notificationDestination = nil } })) {
-            if let destination = notificationDestination { friendDetail(destination.friend, day: destination.day) }
+            if let destination = notificationDestination { friendDetail(destination.friend, day: destination.day).id(destination.id) }
         }
         .sheet(isPresented: $showNotifications, onDismiss: {
             if let item = inboxSelection {
@@ -442,7 +461,7 @@ struct NativeFriends: View {
         notifications.clearRequest(item.id)
         if let actor = item.actorId, let friend = data?.friends.first(where: { $0.id == actor }) {
             page = .contacts
-            notificationDestination = FriendDestination(friend: friend, day: item.date)
+            notificationDestination = FriendDestination(friend: friend, day: item.day)
         } else {
             page = item.kind == .friendWorkout ? .feed : .contacts
         }
@@ -472,7 +491,7 @@ struct NativeFriends: View {
                 if !buddies.isEmpty { contactGroup("训练搭子", friends: buddies) }
                 if !ordinary.isEmpty { contactGroup("普通好友", friends: ordinary) }
                 if data.friends.isEmpty { SecondaryNotice(message: "添加好友后，可从联系人查看对方分享的每日记录。") }
-            } else if !error { ProgressView("正在读取好友…") }
+            } else if !loadFailed { ProgressView("正在读取好友…") }
             else { Button("重新读取") { Task { await load() } }.buttonStyle(SecondaryButtonStyle()) }
         }.animation(motion, value: data?.friends.map(\.id))
     }
@@ -522,6 +541,13 @@ struct NativeFriends: View {
         remarks.name(for: friend.id, fallback: friend.name)
     }
 
+    /// 搭子发来、还没回复的「约下次训练」。
+    private func hasNewInvitation(from friend: String) -> Bool {
+        engagement?.appointments?.contains {
+            $0.sender == friend && $0.recipient == owner && $0.status == "pending" && $0.date > .now
+        } == true
+    }
+
     private func friendLink(_ friend: SecondaryFriend) -> some View {
         NavigationLink { friendDetail(friend) } label: {
             HStack(spacing: 10) {
@@ -530,6 +556,7 @@ struct NativeFriends: View {
                     Text(displayName(friend)).font(.subheadline.weight(.semibold))
                     Text(friend.buddy ? "训练搭子" : "查看每日记录").font(.caption).foregroundStyle(SpotterPalette.muted)
                 }.frame(maxWidth: .infinity, alignment: .leading)
+                if friend.buddy, hasNewInvitation(from: friend.id) { SecondaryBadge(text: "有新邀约", green: true) }
                 if friend.checkedIn == true { SecondaryBadge(text: "已打卡", green: true) }
                 Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(SpotterPalette.muted).accessibilityHidden(true)
             }.padding(12).frame(minHeight: 58).contentShape(Rectangle())
@@ -797,7 +824,7 @@ struct NativeFriends: View {
                 Text("要单独调整对某个人的分享，在「联系人」打开对方资料。")
                     .font(.footnote).foregroundStyle(SpotterPalette.muted)
                     .fixedSize(horizontal: false, vertical: true)
-            } else if !error { ProgressView("正在读取朋友圈权限…") }
+            } else if !loadFailed { ProgressView("正在读取朋友圈权限…") }
             else { Button("重新读取") { Task { await load() } }.buttonStyle(SecondaryButtonStyle()) }
         }.padding(12).frame(maxWidth: .infinity, alignment: .leading).secondaryCard()
     }
@@ -875,23 +902,31 @@ struct NativeFriends: View {
             }
             if let results {
                 if results.isEmpty {
-                    SecondaryNotice(message: inviteKind == .buddy ? "暂无匹配用户。请核对用户名，或请对方开启用户名搜索。" : "暂无匹配用户。请核对用户名、请对方开启用户名搜索，或使用邀请码。")
+                    let hasBuddy = data?.friends.contains(where: \.buddy) == true
+                    SecondaryNotice(message: inviteKind == .buddy
+                        ? (hasBuddy ? "你已有训练搭子，每人同时只能有 1 位，所以搜不到其他人。要换搭子，先在搭子资料右上角「⋯」里解除。"
+                                    : "暂无匹配用户。请核对用户名，或请对方开启用户名搜索。对方已有搭子时也搜不到。")
+                        : "暂无匹配用户。请核对用户名、请对方开启用户名搜索，或使用邀请码。")
                 }
                 ForEach(results) { result in
                     let waiting = social?.outgoing.contains { $0.personId == result.id && $0.connectionKind == inviteKind } == true
                     let received = social?.incoming.contains { $0.personId == result.id && $0.connectionKind == inviteKind } == true
-                    HStack {
-                        avatar(result.name, id: data?.friends.contains(where: { $0.id == result.id }) == true ? result.id : nil)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(result.name).font(.subheadline.weight(.semibold))
-                            if let handle = result.handle { Text(handle).font(.caption.monospaced()).foregroundStyle(SpotterPalette.muted) }
+                    personRow {
+                        HStack {
+                            avatar(result.name, id: data?.friends.contains(where: { $0.id == result.id }) == true ? result.id : nil)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(result.name).font(.subheadline.weight(.semibold))
+                                if let handle = result.handle { Text(handle).font(.caption.monospaced()).foregroundStyle(SpotterPalette.muted) }
+                            }
+                            Spacer(minLength: 3)
                         }
-                        Spacer()
-                        Button(received ? "处理申请" : waiting ? "已申请" : "发送申请") {
-                            if received { open(.requests) }
-                            else { sendConnectionRequest(to: result) }
-                        }.buttonStyle(SecondaryButtonStyle()).disabled(busy || waiting || guide?.step == .buddySearch)
-                        if guide?.step != .buddySearch { safetyMenu(NativeSocialSafetyTarget(id: result.id, name: result.name)) }
+                        HStack(spacing: 5) {
+                            Button(received ? "处理申请" : waiting ? "已申请" : "发送申请") {
+                                if received { open(.requests) }
+                                else { sendConnectionRequest(to: result) }
+                            }.buttonStyle(SecondaryButtonStyle()).disabled(busy || waiting || guide?.step == .buddySearch)
+                            if guide?.step != .buddySearch { safetyMenu(NativeSocialSafetyTarget(id: result.id, name: result.name)) }
+                        }.fixedSize(horizontal: !stacksPeople, vertical: false)
                     }.padding(.vertical, 5)
                 }
             }
@@ -922,14 +957,14 @@ struct NativeFriends: View {
                 }
 
                 Button("停用邀请码") { Task { await mutateList(["action": "revoke"], confirmation: "邀请码已停用。") } }
-                    .buttonStyle(.spotterPress).foregroundStyle(SpotterPalette.accent).disabled(busy)
+                    .buttonStyle(.spotterTextPress).foregroundStyle(SpotterPalette.accent).disabled(busy)
             } else {
                 Button("生成邀请码") { Task { await mutateList(["action": "invite"], confirmation: "邀请码已生成。") } }
                     .buttonStyle(SecondaryButtonStyle(primary: true)).disabled(busy)
             }
             Divider()
             Text("对方的邀请码").font(.subheadline.weight(.semibold))
-            TextField("输入或粘贴好友邀请码", text: $code).textFieldStyle(.roundedBorder)
+            TextField("输入或粘贴好友邀请码、链接", text: $code).textFieldStyle(.roundedBorder)
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
             Button("添加为好友") { Task { await mutateList(["action": "join", "code": cleanedCode], confirmation: "好友已添加。") } }
                 .buttonStyle(SecondaryButtonStyle()).disabled(busy || cleanedCode.range(of: "^[a-f0-9]{32}$", options: .regularExpression) == nil)
@@ -942,8 +977,15 @@ struct NativeFriends: View {
                 if social.incoming.isEmpty && social.outgoing.isEmpty { SecondaryNotice(message: "还没有好友或搭子申请。") }
                 if !social.incoming.isEmpty { requestGroup("收到的申请", values: social.incoming, incoming: true) }
                 if !social.outgoing.isEmpty { requestGroup("发出的申请", values: social.outgoing, incoming: false) }
-            } else if !error { ProgressView("正在读取好友申请…") }
+            } else if !loadFailed { ProgressView("正在读取好友申请…") }
+            else { Button("重新读取") { Task { await load() } }.buttonStyle(SecondaryButtonStyle()) }
         }
+    }
+
+    /// 文字放大后，名字和按钮分成两行，免得名字被挤成一字一行。
+    private var stacksPeople: Bool { textSize >= .xxxLarge }
+    private var personRow: AnyLayout {
+        stacksPeople ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 7))
     }
 
     private func requestGroup(_ title: String, values: [SecondarySocial.Request], incoming: Bool) -> some View {
@@ -951,20 +993,22 @@ struct NativeFriends: View {
             ForEach(values) { request in
                 let confirmsBuddy = incoming && pendingBuddyAcceptance == request.id
                 VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 7) {
-                        avatar(request.name, id: data?.friends.contains(where: { $0.id == request.personId }) == true ? request.personId : nil)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(request.name).font(.subheadline.weight(.semibold))
-                            Text(request.connectionKind.requestTitle).font(.caption).foregroundStyle(SpotterPalette.muted)
+                    personRow {
+                        HStack(spacing: 7) {
+                            avatar(request.name, id: data?.friends.contains(where: { $0.id == request.personId }) == true ? request.personId : nil)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(request.name).font(.subheadline.weight(.semibold))
+                                Text(request.connectionKind.requestTitle).font(.caption).foregroundStyle(SpotterPalette.muted)
+                            }
+                            Spacer(minLength: 3)
                         }
-                        Spacer(minLength: 3)
                         if !confirmsBuddy {
                             HStack(spacing: 5) {
                                 if incoming { acceptRequestButton(request) }
                                 requestButton(incoming ? "拒绝" : "撤回", request: request, decision: incoming ? "decline" : "cancel",
                                               confirmation: incoming ? "已拒绝申请。" : "申请已撤回。")
                                 if incoming { safetyMenu(NativeSocialSafetyTarget(id: request.personId, name: request.name)) }
-                            }
+                            }.fixedSize(horizontal: !stacksPeople, vertical: false)
                         }
                     }
                     if confirmsBuddy {
@@ -1035,14 +1079,16 @@ struct NativeFriends: View {
     }
 
     private func presentRequestedBuddySearch() {
-        guard buddySearchRequest > handledBuddyRequest else { return }
-        handledBuddyRequest = buddySearchRequest
+        guard buddySearchRequest > 0 else { return }
+        // 用过就清掉。这一页重新建立时不能再自己打开一次。
+        buddySearchRequest = 0
         page = .contacts
         open(.invite, kind: .buddy)
     }
 
     private func closeDialog() { dialog = nil; notice = nil; error = false }
     private func report(_ text: String, failure: Bool = false) {
+        spotterAnnounce(text)
         withAnimation(motion) {
             notice = text
             error = failure
@@ -1065,16 +1111,23 @@ struct NativeFriends: View {
     }
 
     private func load(quiet: Bool = false) async {
+        if loadFailed, !quiet { loadFailed = false; notice = nil; error = false }
         async let contacts = api.spotterRead(listPath, as: SecondaryFriendList.self)
         async let preferences = api.spotterRead(socialPath, as: SecondarySocial.self)
         do {
             data = try await contacts
             social = try await preferences
             listLoadedAt = .now
+            if loadFailed { loadFailed = false; notice = nil; error = false }
+            if data?.friends.contains(where: \.buddy) == true { await loadEngagement() }
         }
-        catch is CancellationError { }
-        catch let reason as URLError where reason.code == .cancelled { }
-        catch { if !quiet { report(error.localizedDescription, failure: true) } }
+        catch is CancellationError { if data == nil || social == nil { loadFailed = true } }
+        catch let reason as URLError where reason.code == .cancelled { if data == nil || social == nil { loadFailed = true } }
+        catch {
+            guard !quiet else { return }
+            loadFailed = true
+            report(error.localizedDescription, failure: true)
+        }
     }
 
     private func cancelFeedLoad() {
@@ -1192,8 +1245,17 @@ struct NativeFriends: View {
                 await refreshPlans()
             }
             if body["action"] as? String == "social-preferences" { invalidateFeed() }
-            report(confirmation)
-        } catch { report(error.localizedDescription, failure: true) }
+            if body["action"] as? String == "request", let id = body["id"] as? String, let kind = body["kind"] as? String,
+               updated.incoming.contains(where: { $0.personId == id && $0.connectionKind.rawValue == kind }) {
+                report("对方已先向你发了申请，点「处理申请」接受。")
+            } else {
+                report(confirmation)
+            }
+        } catch {
+            report(error.localizedDescription, failure: true)
+            // 申请可能已在别处处理或撤回，换成最新的列表，提示保留。
+            if body["decision"] != nil { await load(quiet: true) }
+        }
     }
 
     private func inviteDate(_ value: String) -> Date? {
@@ -1229,8 +1291,9 @@ private struct SecondaryToggle: View {
     }
 }
 
+/// 好友详情和首页「搭子约你训练」共用。
 @MainActor
-private struct SecondaryBuddyAppointments: View {
+struct SecondaryBuddyAppointments: View {
     let api: NativeAPI
     let owner: String
     let buddyID: String
@@ -1288,7 +1351,8 @@ private struct SecondaryBuddyAppointments: View {
             TextField("地点或备注（选填）", text: $note)
                 .textFieldStyle(.roundedBorder)
                 .onChange(of: note) { value in
-                    if value.count > 180 { note = String(value.prefix(180)) }
+                    let next = value.limited(toUTF16: 180)
+                    if next != value { note = next }
                     requestID = UUID().uuidString.lowercased()
                 }
                 .disabled(busy)
@@ -1360,7 +1424,16 @@ private struct SecondaryBuddyAppointments: View {
                 requestID = UUID().uuidString.lowercased()
             }
             report(proposed ? "训练邀约已发出。" : "训练邀约已更新。")
-        } catch { report(error.localizedDescription, failure: true) }
+        } catch {
+            // 对方刚取消或已在别处处理：换成最新的列表，否则卡片一直停在「待确认」。
+            if !proposed, (error as? NativeAPIError)?.statusCode == 409,
+               let latest = try? await api.request(secondaryFriendEngagementPath, method: "GET", json: nil, for: owner),
+               (try? apply(latest)) != nil {
+                report("这条邀约刚在别处更新过，下面已换成最新状态。", failure: true)
+            } else {
+                report(error.localizedDescription, failure: true)
+            }
+        }
     }
 
     private func apply(_ data: Data) throws {
@@ -1372,6 +1445,7 @@ private struct SecondaryBuddyAppointments: View {
     }
 
     private func report(_ message: String, failure: Bool = false) {
+        spotterAnnounce(message)
         withAnimation(motion) {
             notice = message
             failed = failure
@@ -1400,6 +1474,7 @@ private struct SecondaryFriendDetail: View {
     @State private var saved: SecondaryFriend.Sharing?
     @State private var busy = false
     @State private var showRemove = false
+    @State private var showUnpair = false
     @State private var blockTarget: NativeSocialSafetyTarget?
     @State private var reportTarget: NativeSocialSafetyTarget?
     @State private var showDatePicker = false
@@ -1407,12 +1482,16 @@ private struct SecondaryFriendDetail: View {
     @State private var showAppointments = false
     @State private var loadError: String?
     @State private var actionError: String?
+    /// 从右上角菜单解除或删除失败的原因，固定在页面顶部。
+    @State private var removalError: String?
     @State private var loadRevision = 0
     @State private var reminderSending = false
     @State private var reminderError: String?
     @State private var reminderSent = false
 
     private static let firstDay = SecondaryDate.parse("1900-01-01") ?? .distantPast
+    private let ahead: Date
+    private var lastDay: Date { max(SecondaryDate.today, ahead) }
     private var remark: String? { remarks.remark(for: friend.id) }
     private var displayName: String { remark ?? friend.name }
     private var safetyTarget: NativeSocialSafetyTarget { NativeSocialSafetyTarget(id: friend.id, name: displayName) }
@@ -1435,7 +1514,10 @@ private struct SecondaryFriendDetail: View {
         self.changed = changed
         let today = SecondaryDate.today
         let day = initialDay.flatMap(SecondaryDate.parse) ?? today
-        _date = State(initialValue: min(today, max(Self.firstDay, day)))
+        // 好友在更早的时区时，通知里的训练日期可能比这里早一天到。
+        let latest = max(today, min(SecondaryDate.shift(today, 1), day))
+        ahead = latest
+        _date = State(initialValue: min(latest, max(Self.firstDay, day)))
         _sharing = State(initialValue: friend.sharing)
         _saved = State(initialValue: friend.sharing)
     }
@@ -1456,11 +1538,20 @@ private struct SecondaryFriendDetail: View {
                 if let actionError { SecondaryNotice(message: actionError, warning: true) }
             }.secondaryPage()
         }.background(SpotterPalette.background)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if let removalError {
+                    SecondaryNotice(message: removalError, warning: true)
+                        .padding(.horizontal, 14).padding(.vertical, 8)
+                        .background(SpotterPalette.background)
+                }
+            }
             .navigationTitle(friend.buddy ? "训练搭子" : "好友").navigationBarTitleDisplayMode(.inline).toolbar(.visible, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     SpotterMenu {
-                        if !friend.buddy {
+                        if friend.buddy {
+                            Button("解除搭子", systemImage: "person.2.slash", role: .destructive) { showUnpair = true }
+                        } else {
                             Button("删除好友", systemImage: "person.crop.circle.badge.minus", role: .destructive) {
                                 showRemove = true
                             }
@@ -1482,7 +1573,7 @@ private struct SecondaryFriendDetail: View {
             }
             .task(id: "\(spotterDay(date)):\(loadRevision)") { await load() }
             .sheet(isPresented: $showDatePicker) {
-                SecondaryFriendDateSheet(day: date, firstDay: Self.firstDay, apply: selectDay)
+                SecondaryFriendDateSheet(day: date, firstDay: Self.firstDay, lastDay: lastDay, apply: selectDay)
             }
             .sheet(isPresented: $showRemarkEditor) {
                 SecondaryFriendRemarkEditor(remarks: remarks, friendID: friend.id, nickname: friend.name)
@@ -1494,6 +1585,32 @@ private struct SecondaryFriendDetail: View {
                 Button("确认删除", role: .destructive) { Task { await mutate(["action": "remove", "id": friend.id], remove: true) } }
                 Button("取消", role: .cancel) {}
             } message: { Text("删除后，你和\(displayName)的好友关系会解除，好友页的分享也会停止。") }
+            .alert("解除搭子关系？", isPresented: $showUnpair) {
+                Button("确认解除", role: .destructive) { Task { await unpair() } }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("解除后，你和\(displayName)不再是搭子，搭子身份带来的训练和饮食访问会结束。如果你们也互加了好友，原有的好友分享设置仍然适用。")
+            }
+    }
+
+    private struct PairState: Decodable { let room: NativeJSON? }
+
+    private func unpair() async {
+        guard !busy else { return }
+        busy = true
+        removalError = nil
+        defer { busy = false }
+        do {
+            let data = try await api.request("/api/workout?scope=overview", method: "GET", json: nil, for: owner)
+            let room = try JSONDecoder().decode(PairState.self, from: data).room ?? .null
+            // 已在别处解除或换了搭子时，只重读名单。
+            if room["partner"]["id"].string == friend.id {
+                let body = ["action": "disconnect", "partner": friend.id, "connection": room["connectionId"].string]
+                _ = try await api.request("/api/workout", method: "POST", json: JSONEncoder().encode(body), for: owner)
+            }
+            await changed()
+            dismiss()
+        } catch { removalError = error.localizedDescription }
     }
 
     private var profileCard: some View {
@@ -1595,7 +1712,7 @@ private struct SecondaryFriendDetail: View {
             .buttonStyle(.spotterPress)
             .accessibilityLabel("好友记录日期")
             .accessibilityValue(dayLabel)
-            dayStep(1, name: "后一天", symbol: "chevron.right", disabled: date >= SecondaryDate.today)
+            dayStep(1, name: "后一天", symbol: "chevron.right", disabled: date >= lastDay)
         }
         .padding(2)
         .background(accent.selection.opacity(0.6), in: RoundedRectangle(cornerRadius: 13))
@@ -1660,12 +1777,11 @@ private struct SecondaryFriendDetail: View {
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(exercise["name"].string).font(.subheadline.weight(.semibold))
                                     ForEach(Array(exercise["sets"].array.enumerated()), id: \.offset) { index, set in
-                                        let seconds = Int(set["seconds"].number)
                                         let unit = exercise["unit"].string
-                                        Text("\(index + 1) 组 · \(statNumber(set["weight"].number)) \(unit) × \(Int(set["reps"].number)) 次" + (seconds > 0 ? " · \(seconds) 秒" : ""))
+                                        Text("第 \(index + 1) 组 · \(setSummary(set, unit: unit))")
                                             .font(.caption).foregroundStyle(SpotterPalette.muted)
                                         if case .object = set["right"] {
-                                            Text("右侧 · \(statNumber(set["right"]["weight"].number)) \(unit) × \(Int(set["right"]["reps"].number)) 次")
+                                            Text("右侧 · \(setSummary(set["right"], unit: unit))")
                                                 .font(.caption).foregroundStyle(SpotterPalette.muted)
                                         }
                                     }
@@ -1760,6 +1876,14 @@ private struct SecondaryFriendDetail: View {
         }
     }
 
+    /// 计时动作写秒数，自重动作不写 0 kg。
+    private func setSummary(_ set: NativeJSON, unit: String) -> String {
+        let weight = set["weight"].number, seconds = Int(set["seconds"].number)
+        let load = weight > 0 ? "\(statNumber(weight)) \(unit)" : ""
+        if seconds > 0 { return load.isEmpty ? "\(seconds) 秒" : "\(load) · \(seconds) 秒" }
+        return (load.isEmpty ? "" : load + " × ") + "\(Int(set["reps"].number)) 次"
+    }
+
     private func activityNote(_ title: String, symbol: String) -> some View {
         Label(title, systemImage: symbol)
             .font(.footnote).foregroundStyle(SpotterPalette.muted)
@@ -1767,9 +1891,12 @@ private struct SecondaryFriendDetail: View {
     }
 
     private func workoutHeader(_ workout: NativeJSON) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        let minutes = Int(workout["minutes"].number), sets = Int(workout["sets"].number)
+        let summary = [minutes > 0 ? "\(minutes) 分钟" : nil, sets > 0 ? "\(sets) 组" : nil]
+            .compactMap { $0 }.joined(separator: " · ")
+        return VStack(alignment: .leading, spacing: 4) {
             Text(workout["title"].string).font(.subheadline.weight(.semibold)).foregroundStyle(SpotterPalette.ink)
-            Text("\(Int(workout["minutes"].number)) 分钟 · \(Int(workout["sets"].number)) 组").font(.caption).foregroundStyle(SpotterPalette.muted)
+            if !summary.isEmpty { Text(summary).font(.caption).foregroundStyle(SpotterPalette.muted) }
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -1785,12 +1912,6 @@ private struct SecondaryFriendDetail: View {
                     SecondaryToggle(title: "饮食详情", detail: value.nutrition ? "餐次、食物、克数和营养" : "先开启饮食记录状态", value: shareValue(\.nutritionDetails))
                         .disabled(!value.nutrition)
                 }
-                Button {
-                    Task { await mutate(["action": "share", "id": friend.id, "sharing": value.body]) }
-                } label: {
-                    Text("保存分享范围").frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.spotterPrimaryControl).disabled(busy || value == saved)
             }
             .padding(.horizontal, 5).padding(.bottom, 4)
             .disabled(busy)
@@ -1799,7 +1920,7 @@ private struct SecondaryFriendDetail: View {
                 SecondaryTile(icon: "lock", color: secondaryLilac, size: 32)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("我共享的内容").font(.subheadline.weight(.semibold))
-                    Text(value == saved ? sharingSummary(saved ?? value) : "有未保存的改动")
+                    Text(value == saved ? sharingSummary(value) : "正在保存…")
                         .font(.caption).foregroundStyle(SpotterPalette.muted)
                 }
             }.padding(.vertical, 5)
@@ -1816,10 +1937,15 @@ private struct SecondaryFriendDetail: View {
 
     private func shareValue(_ key: WritableKeyPath<SecondaryFriend.Sharing, Bool>) -> Binding<Bool> {
         Binding(get: { sharing?[keyPath: key] ?? false }, set: { next in
-            guard var new = sharing else { return }
+            guard !busy, var new = sharing else { return }
             new[keyPath: key] = next
             if key == \.nutrition && (friend.buddy || !next) { new.nutritionDetails = next }
             sharing = new
+            // 切换后马上保存。没保存成功就恢复原来的开关，避免误以为已经关掉。
+            Task {
+                await mutate(["action": "share", "id": friend.id, "sharing": new.body])
+                if actionError != nil { sharing = saved }
+            }
         })
     }
 
@@ -1841,6 +1967,7 @@ private struct SecondaryFriendDetail: View {
         guard !busy else { return }
         busy = true
         actionError = nil
+        removalError = nil
         defer { busy = false }
         do {
             let response = try await api.spotterSend(listPath, body: body)
@@ -1854,7 +1981,9 @@ private struct SecondaryFriendDetail: View {
             }
             await changed()
             if remove { dismiss() }
-        } catch { actionError = error.localizedDescription }
+        } catch {
+            if remove { removalError = error.localizedDescription } else { actionError = error.localizedDescription }
+        }
     }
 }
 
@@ -1900,13 +2029,13 @@ private struct SecondaryFriendRemarkEditor: View {
                         Text("备注仅你可见。清空后显示对方昵称。")
                         Spacer(minLength: 4)
                         Text("\(length)/\(NativeSocialRemarks.maximumLength)").monospacedDigit()
-                            .foregroundStyle(validLength ? SpotterPalette.muted : .red)
+                            .foregroundStyle(validLength ? SpotterPalette.muted : SpotterPalette.danger)
                     }.font(.footnote).foregroundStyle(SpotterPalette.muted)
                     if !singleLine { SecondaryNotice(message: "备注请写在一行内。", warning: true) }
                     if let problem { SecondaryNotice(message: problem, warning: true) }
                     if !previous.isEmpty {
                         Button("移除备注", role: .destructive) { Task { await save("") } }
-                            .buttonStyle(.spotterPress).foregroundStyle(.red).frame(minHeight: 44).disabled(busy)
+                            .buttonStyle(.spotterTextPress).foregroundStyle(SpotterPalette.danger).disabled(busy)
                     }
                 }.padding(14).secondaryCard().padding(14)
             }
@@ -1942,12 +2071,13 @@ private struct SecondaryFriendDateSheet: View {
     @Environment(\.spotterAccent) private var accent
     @State var day: Date
     let firstDay: Date
+    let lastDay: Date
     let apply: (Date) -> Void
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                DatePicker("好友记录日期", selection: $day, in: firstDay...SecondaryDate.today, displayedComponents: .date)
+                DatePicker("好友记录日期", selection: $day, in: firstDay...lastDay, displayedComponents: .date)
                     .datePickerStyle(.graphical).labelsHidden()
                     .environment(\.calendar, SecondaryDate.calendar)
                     .environment(\.locale, Locale(identifier: "zh_CN"))
