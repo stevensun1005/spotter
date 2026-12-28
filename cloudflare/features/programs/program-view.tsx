@@ -2,28 +2,33 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CalendarDays, CalendarPlus, Check, ChevronLeft, ClipboardList, Copy, Download, Dumbbell, Pencil, Plus, RefreshCw, Settings2, SlidersHorizontal, Trash2, Upload } from "lucide-react";
-import { Dialog } from "@/shared/ui";
+import { ClientError } from "@/shared/client";
+import { sameJson } from "@/shared/same-json";
+import { DateInput, Dialog } from "@/shared/ui";
+import { useUnsaved } from "@/shared/unsaved";
 import { offsetDate, shortDate } from "@/shared/dates";
 import { cleanPlan, type Plan } from "@/features/plans/model";
+import { planProblem } from "@/features/plans/plan-problem";
+import { useBackStep } from "@/features/navigation/page-history";
 import { PlanFields } from "@/features/plans/plan-fields";
-import { copyProgramWeek } from "./builder";
+import { copyProgram, copyProgramWeek, moveProgram, progressesWeight } from "./builder";
 import { programSchema, type CoachingRules, type Program, type ProgramPreview, type ProgramRecord } from "./model";
 import { CoachingRulesForm, CreateProgram, programError, type ProgramTemplate } from "./program-form";
 import { ProgramPreviewDialog } from "./program-preview";
 
 const emptyRules: CoachingRules = { principles: "", progression: "", equipment: "", avoid: [] };
-type Modal = "create" | "import" | "rules" | "copy" | "adjust" | "remove" | "leave" | null;
+type Modal = "create" | "import" | "rules" | "details" | "copy" | "adjust" | "remove" | "leave" | null;
 type ProgramsResponse = { programs: ProgramRecord[]; rules: { rules: CoachingRules; revision: string | null } };
 
-async function request<T>(body?: unknown, signal?: AbortSignal): Promise<T> {
+async function request<T>(body?: unknown): Promise<T> {
   const response = await fetch("/api/programs", {
-    method: body ? "POST" : "GET", cache: "no-store", signal: signal ?? AbortSignal.timeout(20_000),
+    method: body ? "POST" : "GET", cache: "no-store", signal: AbortSignal.timeout(20_000),
     ...(body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
   });
   const result: unknown = await response.json().catch(() => null);
   if (!response.ok) {
     const message = result && typeof result === "object" && "error" in result && typeof result.error === "string" ? result.error : "训练周期暂时无法读取或保存，请稍后重试。";
-    throw new Error(message);
+    throw new ClientError(response.status, message);
   }
   if (!result || typeof result !== "object" || Array.isArray(result)) throw new Error("无法读取周期结果，请确认已登录后重试。");
   return result as T;
@@ -42,6 +47,7 @@ export function ProgramView({ enabled, active = true, today, templates, saved }:
   const [loading, setLoading] = useState(enabled);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [outdated, setOutdated] = useState(false);
   const [notice, setNotice] = useState("");
   const [modal, setModal] = useState<Modal>(null);
   const [work, setWork] = useState<ProgramRecord | null>(null);
@@ -49,31 +55,30 @@ export function ProgramView({ enabled, active = true, today, templates, saved }:
   const [week, setWeek] = useState(1);
   const [editSession, setEditSession] = useState<string | null>(null);
   const [preview, setPreview] = useState<ProgramPreview | null>(null);
-  const previouslyActive = useRef(active);
+  const wasOpen = useRef(false);
 
-  const load = useCallback(async (signal?: AbortSignal) => {
+  const load = useCallback(async () => {
     if (!enabled) return;
     setLoading(true); setError("");
     try {
-      const data = await request<ProgramsResponse>(undefined, signal);
-      if (signal?.aborted) return;
+      const data = await request<ProgramsResponse>();
       if (!Array.isArray(data.programs) || !data.rules || !Array.isArray(data.rules.rules?.avoid)) throw new Error("无法读取周期结果，请确认已登录后重试。");
       setPrograms(data.programs); setRules(data.rules.rules); setRulesRevision(data.rules.revision);
-    } catch (reason) { if (!signal?.aborted) setError(programError(reason)); }
-    finally { if (!signal?.aborted) setLoading(false); }
+    } catch (reason) { setError(programError(reason)); }
+    finally { setLoading(false); }
   }, [enabled]);
 
   useEffect(() => {
-    const abort = new AbortController();
-    if (enabled) void load(abort.signal);
-    else { setPrograms([]); setWork(null); setRules(emptyRules); setModal(null); setPreview(null); }
-    return () => abort.abort();
-  }, [enabled, load]);
+    if (enabled) return;
+    setPrograms([]); setWork(null); setRules(emptyRules); setModal(null); setPreview(null);
+  }, [enabled]);
 
+  // The view is mounted while hidden. It reads the server only once it is opened.
   useEffect(() => {
-    const entered = active && !previouslyActive.current;
-    previouslyActive.current = active;
-    if (entered && enabled && !dirty) void load();
+    const open = active && enabled;
+    const entered = open && !wasOpen.current;
+    wasOpen.current = open;
+    if (entered && !dirty) void load();
   }, [active, dirty, enabled, load]);
 
   useEffect(() => {
@@ -85,7 +90,7 @@ export function ProgramView({ enabled, active = true, today, templates, saved }:
 
   function keep(record: ProgramRecord) {
     setPrograms((current) => [record, ...current.filter((item) => item.id !== record.id)]);
-    setWork(record); setDirty(false);
+    setWork(record); setDirty(false); setOutdated(false);
   }
 
   async function store(program: Program, revision: string | null) {
@@ -98,7 +103,14 @@ export function ProgramView({ enabled, active = true, today, templates, saved }:
   async function act(action: () => Promise<void>) {
     setBusy(true); setError(""); setNotice("");
     try { await action(); }
-    catch (reason) { setError(programError(reason)); }
+    catch (reason) {
+      if (reason instanceof ClientError && (reason.status === 409 || reason.status === 404) && work) {
+        // The copy in this editor can never be saved again. Read the list so the current one can be opened.
+        await load();
+        setOutdated(true);
+      }
+      setError(programError(reason));
+    }
     finally { setBusy(false); }
   }
 
@@ -128,8 +140,10 @@ export function ProgramView({ enabled, active = true, today, templates, saved }:
 
   function leave() {
     if (dirty) { setModal("leave"); return; }
-    setWork(null); setNotice(""); setError("");
+    setWork(null); setNotice(""); setError(""); setOutdated(false);
   }
+
+  useBackStep(Boolean(work), leave);
 
   function exportProgram() {
     if (!work) return;
@@ -147,14 +161,30 @@ export function ProgramView({ enabled, active = true, today, templates, saved }:
   const currentSessions = work?.sessions.filter((item) => item.week === week).sort((a, b) => a.day - b.day) ?? [];
   const phase = work?.phases.find((item) => week >= item.fromWeek && week <= item.toWeek);
   const edited = work?.sessions.find((item) => item.id === editSession);
+  const latest = work && programs.find((item) => item.id === work.id);
+
+  // Shown beside the save buttons: below a long week they would be off screen.
+  const messages = <>
+    {error && <p className="inline-error" role="alert">{error}</p>}
+    {work && outdated && <div className="program-toolbar">
+      <button className="button outline small" type="button" disabled={busy} onClick={() => void act(async () => {
+        const copy = copyProgram(valueOf(work));
+        await store({ ...copy, title: copy.title.slice(0, 95) + "（副本）" }, null);
+        setNotice("已另存为新的周期草稿，原来的周期没有改动。");
+      })}><Copy size={15} />把我的修改另存为新周期</button>
+      {latest && <button className="button outline small" type="button" disabled={busy} onClick={() => { setWork(structuredClone(latest)); setDirty(false); setOutdated(false); setError(""); }}><RefreshCw size={15} />打开最新版本</button>}
+    </div>}
+    {notice && <p className="program-notice" role="status">{notice}</p>}
+  </>;
 
   return <div className="program-workspace">
     {work ? <>
       <section className="card program-editor-heading">
         <div><button className="text-button" type="button" disabled={busy} onClick={leave}><ChevronLeft size={16} />全部周期</button><h2>{work.title}</h2><p className="muted">{work.startDate} 开始 · {work.weeks} 周 · {work.sessions.length} 节训练</p></div>
-        <div className="program-toolbar"><button className="button outline small" type="button" disabled={busy || !dirty} onClick={() => void act(async () => { await store(valueOf(work), work.revision); setNotice("周期草稿已保存，尚未写入日历。"); })}><Check size={16} />保存草稿</button>
+        <div className="program-toolbar"><button className="button outline small" type="button" disabled={busy} onClick={() => setModal("details")}><CalendarDays size={16} />名称与开始日期</button><button className="button outline small" type="button" disabled={busy || !dirty} onClick={() => void act(async () => { await store(valueOf(work), work.revision); setNotice("周期草稿已保存，尚未写入日历。"); })}><Check size={16} />保存草稿</button>
           <button className="button primary small" type="button" disabled={busy} onClick={() => void act(refreshPreview)}><CalendarPlus size={17} />{dirty ? "保存并预览排期" : "预览排入日历"}</button></div>
       </section>
+      {messages}
       {dirty && <p className="program-unsaved">当前有未保存修改，离开页面前请保存草稿。保存草稿不会改变已排入日历的训练。</p>}
       <div className="program-week-tabs" role="group" aria-label="周期周次">{Array.from({ length: work.weeks }, (_, index) => index + 1).map((number) =>
         <button key={number} aria-pressed={week === number} type="button" onClick={() => setWeek(number)}>第 {number} 周</button>)}</div>
@@ -178,6 +208,7 @@ export function ProgramView({ enabled, active = true, today, templates, saved }:
       </div></div>
       <section className="card program-intro"><div><h3>把一周训练，安排成完整周期</h3><p>选择每周训练日、复用个人模板，再逐周调整。你自己的 AI Agent 也可使用授权接口起草计划，网页负责预览、编辑和保存。</p></div><span className="program-intro-mark" aria-hidden="true"><CalendarDays size={29} /></span></section>
       <div className="section-head"><p className="muted">{programs.length} 个私人周期</p><button className="button subtle small" type="button" disabled={busy || loading} onClick={() => void load()}><RefreshCw size={15} />刷新</button></div>
+      {messages}
       {loading && <p className="muted" role="status">正在读取训练周期…</p>}
       {!loading && !programs.length && !error && <section className="card program-empty"><span className="tile mint"><ClipboardList size={25} /></span><h3>还没有训练周期</h3><p>可以先做 4 周、每周 3 节的草稿，再按自己的安排调整。</p><button className="button primary" type="button" onClick={() => setModal("create")}><Plus size={17} />创建第一个周期</button></section>}
       <div className="program-list">{programs.map((item) => <article className="card program-card" key={item.id}>
@@ -187,35 +218,56 @@ export function ProgramView({ enabled, active = true, today, templates, saved }:
         <div><button className="button outline small" type="button" onClick={() => { setWork(structuredClone(item)); setWeek(1); setDirty(false); setError(""); setNotice(""); }}><Pencil size={16} />打开周期</button></div>
       </article>)}</div>
     </>}
-    {error && <p className="inline-error" role="alert">{error}</p>}
-    {notice && <p className="program-notice" role="status">{notice}</p>}
 
     {modal === "create" && <CreateProgram today={today} templates={templates} close={() => setModal(null)} save={async (program) => { await store(program, null); setModal(null); setWeek(1); }} />}
     {modal === "import" && <ImportProgramForm close={() => setModal(null)} save={async (program) => { await store(program, null); setModal(null); setWeek(1); }} />}
     {modal === "rules" && <CoachingRulesForm value={rules} close={() => setModal(null)} save={async (next) => {
-      const data = await request<{ rules: CoachingRules; revision: string }>({ action: "rules", rules: next, revision: rulesRevision });
+      const data = await request<{ rules: CoachingRules; revision: string }>({ action: "rules", rules: next, revision: rulesRevision }).catch(async (reason) => {
+        if (!(reason instanceof ClientError) || reason.status !== 409) throw reason;
+        await load();
+        throw new Error("编排偏好刚在另一处改过。再点一次保存，会用这里的内容替换它；关闭窗口则保留那一份。");
+      });
       setRules(data.rules); setRulesRevision(data.revision); setModal(null); setNotice("编排偏好已保存，授权的 AI Agent 可以读取。");
     }} />}
     {edited && work && <SessionEditor value={edited.plan} close={() => setEditSession(null)} save={(plan) => {
       change({ ...valueOf(work), sessions: work.sessions.map((item) => item.id === edited.id ? { ...item, plan } : item) }); setEditSession(null);
     }} />}
+    {modal === "details" && work && <ProgramDetailsForm program={valueOf(work)} scheduled={Boolean(work.scheduledAt)} close={() => setModal(null)} apply={(program) => { change(program); setModal(null); }} />}
     {modal === "copy" && work && <CopyWeekForm program={valueOf(work)} week={week} close={() => setModal(null)} apply={(program) => { change(program); setModal(null); }} />}
     {modal === "adjust" && work && <AdjustProgramForm program={valueOf(work)} week={week} close={() => setModal(null)} apply={(program) => { change(program); setModal(null); }} />}
     {modal === "remove" && work && <Dialog title="移除训练周期" onClose={() => setModal(null)}><div className="dialog-body feature-stack"><p>移除「{work.title}」的周期草稿？已排入日历的计划和历史打卡仍会保留。</p>{error && <p className="inline-error" role="alert">{error}</p>}</div><div className="dialog-footer"><button className="button outline" type="button" disabled={busy} onClick={() => setModal(null)}>取消</button><button className="button primary" type="button" disabled={busy} onClick={() => void act(async () => {
       await request({ action: "remove", id: work.id, revision: work.revision }); setPrograms((current) => current.filter((item) => item.id !== work.id)); setWork(null); setModal(null); setDirty(false); setNotice("周期草稿已移除，日历计划和历史保留。");
     })}>确认移除</button></div></Dialog>}
-    {modal === "leave" && <Dialog title="保留当前修改？" onClose={() => setModal(null)}><div className="dialog-body"><p>当前周期有未保存的修改。返回后只保留上一次保存的草稿。</p></div><div className="dialog-footer"><button className="button outline" type="button" onClick={() => setModal(null)}>继续编辑</button><button className="button primary" type="button" onClick={() => { setModal(null); setWork(null); setDirty(false); }}>放弃修改并返回</button></div></Dialog>}
+    {modal === "leave" && <Dialog title="保留当前修改？" onClose={() => setModal(null)}><div className="dialog-body"><p>当前周期有未保存的修改。返回后只保留上一次保存的草稿。</p></div><div className="dialog-footer"><button className="button outline" type="button" onClick={() => setModal(null)}>继续编辑</button><button className="button primary" type="button" onClick={() => { setModal(null); setWork(null); setDirty(false); setOutdated(false); setError(""); }}>放弃修改并返回</button></div></Dialog>}
     {preview && <ProgramPreviewDialog value={preview} close={() => setPreview(null)} refresh={refreshPreview} commit={commitPreview} />}
   </div>;
 }
 
 function SessionEditor({ value, close, save }: { value: Plan; close: () => void; save: (plan: Plan) => void }) {
   const [plan, setPlan] = useState(() => ({ ...structuredClone(value), templateId: undefined, shared: false }));
+  const [opened] = useState(plan);
   const [error, setError] = useState("");
-  return <Dialog title={value.date + " · 编辑训练"} onClose={close} className="program-edit-dialog">
-    <form onSubmit={(event) => { event.preventDefault(); const checked = cleanPlan({ ...plan, date: value.date, shared: false }); if (!checked.success) { setError("请填写有效训练名称、动作或视频，并核对数值。"); return; } save(checked.data); }}>
-      <div className="dialog-body"><p className="program-notice" style={{ marginBottom: 14 }}>这里只修改周期草稿。日期由所在周次和训练日确定，保存并确认排期后才更新日历。</p><PlanFields template value={plan} change={(next) => setPlan({ ...next, templateId: undefined, shared: false })} />{error && <p className="inline-error" role="alert">{error}</p>}</div>
-      <div className="dialog-footer"><button className="button outline" type="button" onClick={close}>取消</button><button className="button primary"><Check size={17} />完成编辑</button></div>
+  const { leave, question } = useUnsaved({ close, changed: () => !sameJson(plan, opened) });
+  return <Dialog title={value.date + " · 编辑训练"} onClose={leave} className="program-edit-dialog">
+    <form onSubmit={(event) => { event.preventDefault(); const checked = cleanPlan({ ...plan, date: value.date, shared: false }); if (!checked.success) { setError(planProblem(plan, checked.error.issues)); return; } save(checked.data); }}>
+      <div className="dialog-body"><p className="program-notice" style={{ marginBottom: 14 }}>这里只修改周期草稿。日期由所在周次和训练日确定，保存并确认排期后才更新日历。</p><PlanFields template fixWeights value={plan} change={(next) => setPlan({ ...next, templateId: undefined, shared: false })} /></div>
+      <div className="dialog-footer">{error && <p className="dialog-notice inline-error" role="alert">{error}</p>}{question || <><button className="button outline" type="button" onClick={leave}>取消</button><button className="button primary"><Check size={17} />完成编辑</button></>}</div>
+    </form>
+  </Dialog>;
+}
+
+function ProgramDetailsForm({ program, scheduled, close, apply }: { program: Program; scheduled: boolean; close: () => void; apply: (program: Program) => void }) {
+  const [title, setTitle] = useState(program.title);
+  const [startDate, setStartDate] = useState(program.startDate);
+  const [error, setError] = useState("");
+  return <Dialog title="名称与开始日期" onClose={close}>
+    <form onSubmit={(event) => { event.preventDefault(); try { apply(moveProgram(program, title, startDate)); } catch (reason) { setError(programError(reason)); } }}>
+      <div className="dialog-body form-fields">
+        <label>周期名称<input required maxLength={100} value={title} onChange={(event) => setTitle(event.target.value)} /></label>
+        <label>第一周开始日期<DateInput required value={startDate} onDate={setStartDate} /></label>
+        <p className="muted">改开始日期后，每节训练按原来的周次和训练日一起移动。{scheduled ? "保存并确认排期后，日历上还没开始、没有单独改过内容的训练会移到新日期。" : ""}</p>
+        {error && <p className="inline-error" role="alert">{error}</p>}
+      </div><div className="dialog-footer"><button className="button outline" type="button" onClick={close}>取消</button><button className="button primary" disabled={!title.trim()}><Check size={17} />应用到草稿</button></div>
     </form>
   </Dialog>;
 }
@@ -250,17 +302,20 @@ function AdjustProgramForm({ program, week, close, apply }: { program: Program; 
         if (!weight.trim() || !reps.trim() || !Number.isFinite(weightValue) || !Number.isInteger(repsValue)) throw new Error("请填写有效数值。");
         const changed = { ...program, sessions: program.sessions.map((item) => item.week < from || item.week > to ? item : {
           ...item, plan: { ...item.plan, exercises: item.plan.exercises.map((move) => {
-            const nextWeight = move.weight > 0 ? Math.round((mode === "delta" ? move.weight + weightValue : move.weight * weightValue / 100) * 100) / 100 : 0;
+            const reweighted = weightValue !== (mode === "delta" ? 0 : 100) && progressesWeight(move);
+            const nextWeight = reweighted ? Math.round((mode === "delta" ? move.weight + weightValue : move.weight * weightValue / 100) * 100) / 100 : move.weight;
             const nextReps = move.seconds > 0 ? move.reps : move.reps > 0 ? move.reps + repsValue : 0;
             const nextMax = move.seconds > 0 ? move.repsMax : move.repsMax === undefined || nextReps === 0 ? undefined : move.repsMax + repsValue;
             if (nextWeight < 0 || nextWeight > 2000 || nextReps < 0 || nextReps > 999 || nextMax !== undefined && (nextMax < nextReps || nextMax > 999)) throw new Error("调整后部分动作超出有效范围，请缩小改动数值。");
-            return { ...move, ...(nextWeight !== move.weight ? { loadPercent: undefined } : {}), weight: nextWeight, reps: nextReps, repsMax: nextMax };
+            return { ...move, ...(nextWeight !== move.weight ? { loadPercent: undefined } : {}),
+              // Without this, starting the workout fills in the weight of the last check-in instead.
+              ...(reweighted && nextWeight > 0 ? { fixedLoad: true as const } : {}), weight: nextWeight, reps: nextReps, repsMax: nextMax };
           }) },
         }) };
         apply(changed);
       } catch (reason) { setError(programError(reason)); }
     }}>
-      <div className="dialog-body form-fields"><p className="muted">只调整选定周次的周期草稿。未知重量保持 0；计时动作不增加次数。</p>
+      <div className="dialog-body form-fields"><p className="muted">只调整选定周次的周期草稿。没填重量的动作和辅助动作的助力不变；计时动作不增加次数。</p>
         <div className="field-grid"><label>开始周<input type="number" min={1} max={program.weeks} value={from || ""} onChange={(event) => setFrom(Number(event.target.value))} /></label><label>结束周<input type="number" min={from || 1} max={program.weeks} value={to || ""} onChange={(event) => setTo(Number(event.target.value))} /></label></div>
         <label>重量调整方式<select value={mode} onChange={(event) => { const next = event.target.value as "delta" | "percent"; setMode(next); setWeight(next === "percent" ? "80" : "0"); }}><option value="delta">增加或减少固定重量</option><option value="percent">保留原重量的比例</option></select></label>
         <div className="field-grid"><label>{mode === "delta" ? "重量变化（动作原单位）" : "保留比例（%）"}<input required type="number" step="any" min={mode === "percent" ? 0 : -2000} max={mode === "percent" ? 200 : 2000} value={weight} onChange={(event) => setWeight(event.target.value)} /></label>
@@ -278,6 +333,7 @@ function ImportProgramForm({ close, save }: { close: () => void; save: (program:
   const [checked, setChecked] = useState<Program | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const { leave, question } = useUnsaved({ changed: () => Boolean(text.trim()), busy, close, text: "周期还没有保存，关闭会放弃粘贴的内容。" });
   function check() {
     setError(""); setChecked(null);
     try {
@@ -285,10 +341,11 @@ function ImportProgramForm({ close, save }: { close: () => void; save: (program:
       const file = JSON.parse(text);
       if (file?.format && (file.format !== "spotter-program" || file.version !== 1)) throw new Error("请选择 spotter-program v1 周期文件。");
       const program = programSchema.parse(file?.program ?? file);
-      setChecked(program);
+      // The new ids are chosen once, so a retry after a lost answer does not add a second program.
+      setChecked(copyProgram(program));
     } catch (reason) { setError(reason instanceof SyntaxError ? "无法读取 JSON，请检查内容是否完整。" : programError(reason)); }
   }
-  return <Dialog title="导入周期草稿" onClose={close} className="program-edit-dialog">
+  return <Dialog title="导入周期草稿" onClose={leave} className="program-edit-dialog">
     <div className="dialog-body feature-stack">
       <p className="muted">导入已导出的周期，或粘贴你的 AI Agent 生成的周期 JSON。会保存为新的私人草稿，核对排期后才写入日历。</p>
       <label className="form-fields">选择 JSON 文件<input type="file" accept=".json,application/json" onChange={(event) => {
@@ -302,14 +359,10 @@ function ImportProgramForm({ close, save }: { close: () => void; save: (program:
       {checked && <div className="program-notice"><strong>{checked.title}</strong><p>{checked.startDate} 开始 · {checked.weeks} 周 · {checked.sessions.length} 节训练。文件中的编排偏好保留在原文件，不覆盖你当前的偏好。</p></div>}
       {error && <p className="inline-error" role="alert">{error}</p>}
     </div>
-    <div className="dialog-footer"><button className="button outline" type="button" disabled={busy} onClick={close}>取消</button><button className="button primary" type="button" disabled={!checked || busy} onClick={() => {
+    <div className="dialog-footer">{question || <><button className="button outline" type="button" disabled={busy} onClick={leave}>取消</button><button className="button primary" type="button" disabled={!checked || busy} onClick={() => {
       if (!checked) return;
       setBusy(true); setError("");
-      const id = crypto.randomUUID();
-      const phaseIds = new Map(checked.phases.map((phase) => [phase.id, crypto.randomUUID()]));
-      const imported: Program = { ...checked, id, phases: checked.phases.map((phase) => ({ ...phase, id: phaseIds.get(phase.id)! })),
-        sessions: checked.sessions.map((item) => { const sessionId = crypto.randomUUID(); const phaseId = item.phaseId ? phaseIds.get(item.phaseId) : undefined; return { ...item, id: sessionId, phaseId, plan: { ...item.plan, programId: id, programSessionId: sessionId, phaseId, shared: false } }; }) };
-      void save(imported).catch((reason) => setError(programError(reason))).finally(() => setBusy(false));
-    }}><Upload size={16} />{busy ? "正在保存" : "保存为新周期草稿"}</button></div>
+      void save(checked).catch((reason) => setError(programError(reason))).finally(() => setBusy(false));
+    }}><Upload size={16} />{busy ? "正在保存" : "保存为新周期草稿"}</button></>}</div>
   </Dialog>;
 }

@@ -115,7 +115,7 @@ export function CoachSheet({ size, inlineOpen, mode, onModeChange, onResize, onC
   const resizeLabel = size === "full" ? "收起 AI 教练" : "展开 AI 教练";
   return <dialog ref={sheet} className="coach-sheet" data-size={size}
     aria-label={modal ? "AI 教练" : undefined} role={modal ? undefined : "presentation"}
-    onCancel={(event) => { if (modal) { event.preventDefault(); onClose(); } }}
+    onCancel={(event) => { if (modal && event.target === event.currentTarget) { event.preventDefault(); onClose(); } }}
     onPointerDown={(event) => {
       if (!event.isPrimary) return;
       backdropClick.current = false;

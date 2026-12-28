@@ -1,4 +1,5 @@
 import type { Session, SetLine } from "./model";
+import { convertWeight } from "./volume";
 
 export type NumberField = "weight" | "reps" | "seconds" | "rightWeight" | "rightReps" | "rpe";
 export type SetTarget = { move: number; row: number; field: NumberField };
@@ -49,7 +50,7 @@ export function copySetNumber(session: Session, target: SetTarget, direction: -1
 export function flipWeightUnit(session: Session, move: number) {
   const exercise = session.plan.exercises[move];
   const unit = exercise.unit === "kg" ? "lb" : "kg";
-  const convert = (weight: number) => Math.round((unit === "kg" ? weight * 0.45359237 : weight / 0.45359237) * 100) / 100;
+  const convert = (weight: number) => convertWeight(weight, exercise.unit, unit);
   const group = session.rows[move];
   if (convert(exercise.weight) > limits.weight || group.some((line) => convert(Math.max(line.weight, line.right?.weight ?? 0)) > limits.weight)) return session;
   return {
@@ -72,4 +73,10 @@ export function appendSet(session: Session, move: number, row: number) {
     plan: { ...session.plan, exercises: session.plan.exercises.map((item, i) => i === move ? { ...item, sets: group.length + 1 } : item) },
     rows: session.rows.map((rows, i) => i === move ? [...rows, added] : rows),
   };
+}
+
+/** Takes a move without completed sets out of the workout. */
+export function removeMove(session: Session, move: number): Session {
+  const kept = <T>(items: readonly T[]) => items.filter((_, index) => index !== move);
+  return { ...session, plan: { ...session.plan, exercises: kept(session.plan.exercises) }, rows: kept(session.rows) };
 }

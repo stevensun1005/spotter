@@ -35,7 +35,7 @@ const errorMessages: Record<Failure, string> = {
   "link-cancelled": "已取消绑定。",
   "link-expired": "当前登录已变更或绑定已过期，请重新操作。",
   "link-error": "绑定未完成，请重试。",
-  "link-conflict": "这个第三方账号已绑定到另一个训练搭子账号。",
+  "link-conflict": "这个登录方式已属于另一个训练搭子账号。想看那个账号里的记录，可以先退出，再用这个方式登录。两个账号的记录不会合并。",
   "link-already-bound": "当前账号已绑定此登录方式。",
 };
 

@@ -79,3 +79,11 @@
   .dialog.share-dialog { width: 100%; height: 100%; max-width: none; max-height: 100dvh; border: 0; border-radius: 0; }
   .share-dialog > .dialog-heading { padding-top: max(6px, env(safe-area-inset-top)); }
 }
+/* The poster and the paper around it stay light, so the controls here keep their light colours in the dark theme. */
+:root[data-spotter-theme="dark"] .share-dialog {
+  color-scheme: light; --card: #fff; --text: #1b2820; --muted: #59675e; --stroke: #e0e7dd; --mint: #eaf3df;
+  --soft: initial; --soft-on: initial; --ink: initial; --danger-ink: initial; --danger-soft: initial; --line: initial;
+  border-color: #dbd8ca; background: #fbf7ec; color: #2a2a2e;
+}
+:root[data-spotter-theme="dark"] .share-dialog .button.subtle { background: #f2f5ee; }
+:root[data-spotter-theme="dark"] .share-settings .button.subtle[aria-pressed=true] { background: #fbedb3; border-color: #ddc773; color: #3b3324; }

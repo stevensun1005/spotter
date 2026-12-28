@@ -289,7 +289,7 @@
 }
 .coach-composer-notice { color: var(--muted); font-size: .75rem; line-height: 1.4; overflow-wrap: anywhere; }
 .coach-composer-note .text-button { flex: none; min-height: 24px; }
-.coach-composer-notice.inline-error { color: #a63535; }
+.coach-composer-notice.inline-error { color: var(--danger-ink, #a63535); }
 
 @media (max-width: 370px) {
   .coach-home-task { min-height: 55px; padding: 8px; gap: 4px 6px; }

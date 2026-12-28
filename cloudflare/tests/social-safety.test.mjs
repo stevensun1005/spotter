@@ -170,6 +170,12 @@ test("pending requests in both directions disappear with a block", async (t) => 
   await block(db, alex, sam);
   assert.deepEqual((await socialState(db, alex.id, true)).incoming.map(({ personId }) => personId), [lee.id]);
   assert.deepEqual((await socialState(db, sam.id, true)).outgoing, []);
+  // A server without the block check may still store one. It is neither shown nor accepted.
+  db.sqlite.prepare("INSERT INTO friend_requests (first_id, second_id, id, sender, receiver, sender_name, receiver_name, created_at) VALUES (?, ?, 'old', ?, ?, 'Sam', 'Alex', ?)")
+    .run(alex.id, sam.id, sam.id, alex.id, today);
+  assert.deepEqual((await socialState(db, alex.id)).incoming.map(({ personId }) => personId), [lee.id]);
+  await changeSocial(db, alex, { action: "respond", id: "old", decision: "accept" });
+  assert.equal(count(db, "friend_links"), 0);
 });
 
 test("blocking a training buddy unpairs both people and a pair code cannot cross a block", async (t) => {

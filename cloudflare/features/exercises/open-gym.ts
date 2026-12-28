@@ -29,6 +29,9 @@ function catalogue() {
   return index;
 }
 
+/** Fetches the list before a page needs it. A failure stays quiet, because the page that needs it asks again. */
+export const prefetchCatalogue = () => catalogue().then(() => undefined, () => undefined);
+
 export function useCatalogue() {
   const [data, setData] = useState<Catalog>();
   const [error, setError] = useState("");

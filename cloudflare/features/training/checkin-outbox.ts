@@ -7,7 +7,8 @@ import { cardioMinutes, cardioSeconds } from "./cardio";
 export { checkinProblem } from "./model";
 
 type CheckinStorage = Pick<Storage, "length" | "key" | "getItem" | "setItem" | "removeItem">;
-export type QueuedCheckin = TrainingEntry & { kind: "log" };
+/** `rejected` holds the server's reason once it refused this check-in. It stays on the device until the user acts. */
+export type QueuedCheckin = TrainingEntry & { kind: "log"; rejected?: string };
 export type CheckinReceipt = Pick<QueuedCheckin, "data" | "updated">;
 export type CheckinUpload = { expectedOwner: string; id: string; data: Session };
 
@@ -42,7 +43,8 @@ function readQueued(storage: CheckinStorage, owner: string, id: string): QueuedC
     const item = JSON.parse(raw);
     if (item?.owner !== owner || item?.id !== id || item?.kind !== "log" || typeof item?.updated !== "string") return;
     const checked = sessionSchema.safeParse(item.data);
-    if (checked.success && !checkinProblem(checked.data)) return { owner, id, kind: "log", updated: item.updated, data: checked.data };
+    if (checked.success && !checkinProblem(checked.data)) return { owner, id, kind: "log", updated: item.updated, data: checked.data,
+      ...(typeof item.rejected === "string" && { rejected: item.rejected }) };
   } catch { /* A corrupted local record must not be uploaded. */ }
 }
 
@@ -69,6 +71,22 @@ export function queueCheckin(storage: CheckinStorage, owner: string, id: string,
   const item: QueuedCheckin = { ...receipt, owner, id, kind: "log" };
   storage.setItem(storageKey(owner, id), JSON.stringify(item));
   return item;
+}
+
+const statusOf = (reason: unknown) => (reason as { status?: unknown } | null)?.status;
+
+/** Sending the same content again cannot succeed. Everything else (offline, sign-in, server trouble) is worth another try. */
+export function checkinRejected(reason: unknown) {
+  return [400, 409, 413, 422].includes(statusOf(reason) as number);
+}
+
+export function setCheckinRejected(storage: CheckinStorage, owner: string, id: string, rejected: string | undefined) {
+  const item = readQueued(storage, owner, id);
+  if (item) storage.setItem(storageKey(owner, id), JSON.stringify({ ...item, rejected }));
+}
+
+export function discardCheckin(storage: CheckinStorage, owner: string, id: string) {
+  storage.removeItem(storageKey(owner, id));
 }
 
 export async function replayCheckin(

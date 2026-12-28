@@ -70,7 +70,7 @@
 
 每批最多 20 次训练，普通草稿请求不超过 500 KB。相同重试保留 `requestId`，不同内容用新 ID。响应包含 `id`、`revision`、ISO 时间、完整计划和日期冲突预览。网页可以编辑未提交草稿；Agent 修改后的新版本可使用新 requestId 起草。
 
-`GET /api/agent/drafts` 列出自己的草稿，`GET /api/agent/drafts?id=<UUID>` 返回预览。草稿有效期 30 天。网页编辑走浏览器会话和同源校验，保存时携带上次 `revision`，并返回新的 revision。
+`GET /api/agent/drafts` 列出自己的草稿，`GET /api/agent/drafts?id=<UUID>` 返回预览。草稿有效期 30 天，过期后不再列出。预览里 `status` 为 `blocked` 的训练带有 `reason`，写明是休息日，还是日历里的那一堂后来改过。用户以前删除过的训练可以重新起草。用户可在网页删除未排入的草稿，令牌不能删除。网页编辑走浏览器会话和同源校验，保存时携带上次 `revision`，并返回新的 revision。
 
 用户确认后，有 `plans:write` 的 Agent 才能调用 `POST /api/agent/commit`：
 
@@ -136,6 +136,8 @@ iPhone 和 Cloudflare 网页在本人动作详情中读取已保存的演示。�
 ### 直接添加记录
 
 先读取 `profileRef`。取得本次写入授权后，调用 `/api/agent/records` 或 `import_spotter_records`。单批使用一个 `scope`，填 `training`、`nutrition`、`body` 或 `templates`，带上 `confirmed: true`，并在 `backup` 中提供 1–20 条同类记录。照片由外部 Agent 自己识别时，将用户核对过的食物、份量和营养写成 `kind: "nutrition"` 的 `meal` 条目。`nutrition:write` 还可以调用 `add_spotter_foods` 新增常用食物。
+
+请求内容不符合结构时返回 400（MCP 为 `isError`），文字列出最多 5 处字段路径和可选值或上下限，不回显提交的内容。
 
 重试需复用 UUID，服务返回实际新增和跳过数量。已保存的条目按追加规则去重。计划和周期使用上述草稿及确认流程。可用请求结构见 `/api/agent/schema`。
 

@@ -6,6 +6,25 @@ import {
   Grid2X2, Info, Package, Palette, Ruler, Search, ShieldCheck, Sparkles, Speaker, Watch, Wrench, X,
 } from "lucide-react";
 
+/** The names of the switches and links on each page, as they are written there, so the search finds them. */
+const controls: Partial<Record<string, readonly string[]>> = {
+  account: ["绑定登录方式", "Apple 登录", "Google 登录", "身体档案", "立即同步", "搭子空间", "教练与学员", "第三方许可声明", "退出其他设备", "退出当前账号", "登录训练搭子"],
+  privacy: ["好友分享设置", "隐私政策", "删除账号"],
+  workout: ["默认组间休息（秒）", "热身组休息（秒）", "换动作休息（秒）", "新动作的默认组数", "新动作的默认次数", "训练布局", "训练页面动作演示",
+    "自动跳转到下一组", "完成后折叠动作", "训练时保持屏幕常亮", "训练细调", "显示蛋白粉打卡"],
+  advanced: ["显示下一组", "显示训练强度", "强度记法", "RPE", "RIR", "显示动作节奏"],
+  alerts: ["提示音", "震动提醒", "画面提示", "语音提醒", "还剩十秒时播报", "语速", "音高", "试播提醒"],
+  schedule: ["个人计划设置", "休息日", "训练周期", "我的计划与模板", "每周从哪一天开始", "每周打卡目标"],
+  reminders: ["每日训练提醒", "提醒时间"],
+  units: ["新动作重量单位", "重量调整步长", "1RM 估算公式", "动作库显示语言"],
+  equipment: ["当前器械配置", "添加健身房", "可用器械"],
+  appearance: ["主题", "强调色", "字号", "界面过渡动效", "显示近 7 天打卡", "显示添加计划捷径"],
+  modules: ["底栏功能", "好友与搭子"],
+  ai: ["AI 教练消息用量", "打开站内 AI 教练", "用自己的 AI", "AI 数据授权"],
+  data: ["导出备份", "导出表格", "恢复备份"],
+  about: ["加载网站最新版本", "帮助与支持", "源码和更新记录", "添加到主屏幕"],
+};
+
 const pages = {
   account: { title: "账号", description: "昵称、用户名、登录方式和退出当前账号", keywords: "账户 个人资料 显示名称 云端同步 身体数据 身体档案 性别 肌群图 登录 退出 搭子 教练 nickname username tag sync account sign out", icon: CircleUserRound, tone: "slate" },
   privacy: { title: "权限与隐私", description: "好友分享设置、隐私政策和删除账号", keywords: "删除 注销 数据 账号 搭子 好友 分享 privacy delete account", icon: ShieldCheck, tone: "indigo" },
@@ -62,16 +81,19 @@ export function SettingsHub({ page, open, close, name, cloud, account, children 
     previousPage.current = page;
   }, [page]);
   const query = search.toLowerCase().trim().split(/\s+/).filter(Boolean);
-  const results = (Object.keys(pages) as SettingsPage[]).filter((key) => {
+  const results = (Object.keys(pages) as SettingsPage[]).flatMap((key) => {
     const { title, description, keywords } = pages[key];
-    return query.every((term) => (title + " " + description + " " + keywords).toLowerCase().includes(term));
+    const names = controls[key] ?? [];
+    if (!query.every((term) => [title, description, keywords, ...names].join(" ").toLowerCase().includes(term))) return [];
+    const found = names.filter((name) => query.some((term) => name.toLowerCase().includes(term))).slice(0, 3);
+    return [{ key, detail: found.join("、") || undefined }];
   });
   const parent = page === "advanced" ? "workout" : page === "planImport" ? "schedule" : undefined;
-  function link(id: SettingsPage) {
+  function link(id: SettingsPage, detail?: string) {
     const { title, description, icon: Icon, tone } = pages[id];
     return <button type="button" key={id} className="settings-row" onClick={() => open(id)}>
       <span className="settings-icon" data-tone={tone}><Icon size={18} aria-hidden="true" /></span>
-      <span><strong>{title}</strong><small>{description}</small></span>
+      <span><strong>{title}</strong><small>{detail ?? description}</small></span>
       <ChevronRight className="settings-arrow" size={17} aria-hidden="true" />
     </button>;
   }
@@ -85,14 +107,14 @@ export function SettingsHub({ page, open, close, name, cloud, account, children 
         <input type="search" aria-label="搜索设置" placeholder="搜索设置" value={search} onChange={(event) => setSearch(event.target.value)} />
         {search && <button type="button" className="icon-button" aria-label="清除设置搜索" onClick={() => setSearch("")}><X size={15} aria-hidden="true" /></button>}
       </div>
-      {query.length ? results.length ? <SettingsRows title="搜索结果">{results.map(link)}</SettingsRows> :
+      {query.length ? results.length ? <SettingsRows title="搜索结果">{results.map(({ key, detail }) => link(key, detail))}</SettingsRows> :
         <p className="settings-empty" role="status">没有匹配的设置</p> : <>
         <button type="button" className="settings-account settings-row" onClick={() => open("account")}>
           <span className="settings-account-avatar" aria-hidden="true">{account ? Array.from(name.trim())[0]?.toUpperCase() || "我" : <CircleUserRound size={25} />}</span>
-          <span><strong>{account ? name : "登录训练搭子"}</strong><small>{cloud}</small></span>
+          <span><strong>{account ? name : "登录训练搭子"}</strong><small>{account ? "账号 · " + cloud : cloud}</small></span>
           <ChevronRight className="settings-arrow" size={18} aria-hidden="true" />
         </button>
-        {settingsGroups.map(({ title, ids }) => <SettingsRows key={ids[0]} title={title}>{ids.map(link)}</SettingsRows>)}
+        {settingsGroups.map(({ title, ids }) => <SettingsRows key={ids[0]} title={title}>{ids.map((id) => link(id))}</SettingsRows>)}
       </>}
     </>}
   </section>;

@@ -119,6 +119,17 @@ test("overdue standalone suggestions skip unavailable days without committing or
   assert.equal(read(b).data.date, date(26));
 });
 
+test("a batch with several rest days names all of them", async (t) => {
+  const { db, entry } = fixture(t);
+  await saveLibrary(owner, { kind: "schedule", values: { weekdays: [6], dates: [date("25")] } }, null);
+  const kept = id();
+  entry(kept, "plan", plan("原有计划", date("25")));
+  const items = [date("29"), date("27"), date("25"), date("25")].map((day, index) => ({ id: id(), data: plan("新计划" + index, day) }));
+  await assert.rejects(writePlans(db, owner, items, stamp, { skipExisting: true }),
+    (error) => error.status === 409 && error.message === "2026-11-25、2026-11-29 已设置为不安排训练。");
+  await assert.doesNotReject(writePlans(db, owner, [{ id: kept, data: plan("改名", date("25")), revision: stamp }], stamp, {}));
+});
+
 test("schedule or training changes invalidate a reviewed move and its final SQL write", async (t) => {
   const { db, entry, read } = fixture(t);
   const [first, next, programId] = Array.from({ length: 3 }, id);
@@ -159,6 +170,7 @@ test("ordinary stale plan writes and deletions preserve the latest data and reje
   await assert.rejects(writePlans(db, owner, [{ id: existing, data: original, revision: actual.updated }], stamp, {}), conflict);
   assert.deepEqual(read(existing).data, fresh);
   await deletePlan(db, owner, existing, actual.updated, stamp);
+  await deletePlan(db, owner, existing, actual.updated, stamp); // Sent again after a lost reply.
   assert.equal(read(existing).kind, "deleted-plan");
 });
 
@@ -174,7 +186,7 @@ test("scheduled import deduplicates, and revision import retains date, share and
   const update = plan("原训练", date(25), { minutes: 40, programId: id(), week: 2 });
   assert.deepEqual(await writePlans(db, owner, [{ id: first, data: update, revision: stamp }], stamp, { reviseExisting: true }), { revised: 1 });
   assert.deepEqual(read(first).data, { ...original, minutes: 40 });
-  await assert.rejects(writePlans(db, owner, [{ id: first, data: update, revision: stamp }], stamp, { reviseExisting: true }), conflict);
+  await assert.rejects(writePlans(db, owner, [{ id: first, data: { ...update, minutes: 50 }, revision: stamp }], stamp, { reviseExisting: true }), conflict);
 });
 
 test("template and schedule edits check revisions and stale template deletion does not freeze linked plans", async (t) => {
@@ -193,7 +205,21 @@ test("template and schedule edits check revisions and stale template deletion do
   assert.equal(read(linked).data.minutes, 40);
   const settings = { kind: "schedule", values: { dates: [date(25)], weekdays: [] } };
   const first = await saveLibrary(owner, settings, null);
-  await assert.rejects(saveLibrary(owner, settings, null), conflict);
-  await saveLibrary(owner, { ...settings, values: { dates: [date(26)], weekdays: [] } }, first);
+  const moved = { ...settings, values: { dates: [date(26)], weekdays: [] } };
+  await assert.rejects(saveLibrary(owner, moved, null), conflict);
+  await saveLibrary(owner, moved, first);
   await assert.rejects(saveLibrary(owner, settings, first), conflict);
+});
+
+test("editing the date of a started plan says why it was refused", async (t) => {
+  const { db, entry, read } = fixture(t);
+  const planId = id();
+  entry(planId, "plan", plan("上肢", date("25")));
+  entry(id(), "draft", { planId, date: date("25"), rows: [] });
+  const save = (data, revision = stamp) => writePlans(db, owner, [{ id: planId, data, revision }], "2026-11-24T13:00:00.000Z", {});
+  await assert.rejects(save(plan("上肢", date("26"))), (error) => conflict(error) && /保留原日期/.test(error.message));
+  await assert.rejects(save(plan("上肢", date("26")), "2026-11-20T00:00:00.000Z"), (error) => conflict(error) && /另一处变更/.test(error.message));
+  assert.equal(read(planId).data.date, date("25"));
+  await save(plan("上肢 A", date("25")));
+  assert.equal(read(planId).data.title, "上肢 A");
 });

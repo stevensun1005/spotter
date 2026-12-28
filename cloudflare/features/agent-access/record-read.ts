@@ -4,6 +4,8 @@ import { dateSchema, asDate, offsetDate } from "@/shared/dates";
 import { HttpError } from "@/server/http";
 import { libraryItem } from "@/features/library/model";
 import { planSchema } from "@/features/plans/model";
+import { resolvePlanTemplate } from "@/features/plans/template-link";
+import { ownTemplateJoin } from "@/features/plans/template-server";
 import { sessionSchema } from "@/features/training/model";
 import { recordReadScopes, type AgentPrincipal } from "./model";
 import { requireScope, verifyProfile } from "./store";
@@ -48,14 +50,17 @@ export function recordReaderTools(principal: AgentPrincipal) {
   } } }] : [];
 }
 
-type Row = { id: string; kind: string; payload: string; updated?: string };
+type Row = { id: string; kind: string; payload: string; updated?: string; template?: string | null };
 
 function project(row: Row, scope: Category) {
   const payload = JSON.parse(row.payload);
   if (scope === "training") {
     if (row.kind === "plan") {
       const plan = planSchema.safeParse(payload);
-      return plan.success ? { id: row.id, kind: row.kind, data: plan.data } : null;
+      if (!plan.success) return null;
+      // A plan linked to a template follows its edits, as the calendar shows it.
+      const template = row.template ? planSchema.safeParse(JSON.parse(row.template)) : undefined;
+      return { id: row.id, kind: row.kind, data: resolvePlanTemplate(plan.data, template?.success ? template.data : undefined) };
     }
     const workout = sessionSchema.safeParse(payload);
     if (!workout.success) return null;
@@ -75,14 +80,16 @@ export async function readAgentRecords(db: D1Database, principal: AgentPrincipal
   const { scope, profileRef, offset, limit } = input;
   requireScope(principal, recordReadScopes[scope]);
   await verifyProfile(principal.owner, profileRef);
-  const to = input.to ?? asDate(Date.now(), "UTC");
-  const from = input.from ?? offsetDate(to, -29);
+  // The owner's own date is unknown here. The latest date in use anywhere keeps their today in the range.
+  const to = input.to ?? asDate(Date.now() + 14 * 3_600_000, "UTC");
+  const from = input.from ?? offsetDate(to, -30);
 
   const owner = principal.owner;
   const read = scope === "training"
-    ? db.prepare("SELECT id, kind, payload FROM entries WHERE owner = ? AND kind IN ('plan', 'log') " +
-      "AND json_extract(payload, '$.date') BETWEEN ? AND ? ORDER BY json_extract(payload, '$.date') DESC, id LIMIT ? OFFSET ?")
-      .bind(owner, from, to, limit + 1, offset)
+    ? db.prepare("SELECT e.id, e.kind, e.payload, json_extract(t.payload, '$.plan') AS template FROM entries e" + ownTemplateJoin +
+      "WHERE e.owner = ? AND e.kind IN ('plan', 'log') AND json_extract(e.payload, '$.date') BETWEEN ? AND ? " +
+      "ORDER BY json_extract(e.payload, '$.date') DESC, e.id LIMIT ? OFFSET ?")
+      .bind(owner, owner, from, to, limit + 1, offset)
     : scope === "templates"
       ? db.prepare("SELECT id, kind, payload, updated FROM personal_library WHERE owner = ? AND kind = 'template' ORDER BY updated DESC, id LIMIT ? OFFSET ?")
         .bind(owner, limit + 1, offset)

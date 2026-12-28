@@ -1,5 +1,6 @@
 import trainingGuides from "./training-guides.json" with { type: "json" };
 import { guides } from "./catalog";
+import { commonMoveMuscles } from "./common-moves";
 import { parsePlanMove } from "./move-name";
 import type { CatalogEntry } from "./open-gym";
 
@@ -25,6 +26,8 @@ export function exerciseMuscles(name: string, catalogue?: CatalogEntry, personal
   if (catalogue && Object.keys(catalogue.muscles).length) return catalogue.muscles;
   if (catalogue?.target === "shins") return { tibialis: 100 };
   const original = guides[parsePlanMove(name).name];
+  // Plans that were typed, pasted or written by an AI use everyday names that the library does not have.
+  if (!original && !catalogue) return commonMoveMuscles(name);
   return Object.fromEntries<number>([
     ...(original?.secondary ?? []).map((key) => [baseMuscles[key], 40] as const),
     ...(original?.primary ?? []).map((key) => [baseMuscles[key], 100] as const),

@@ -2,6 +2,7 @@
 
 import { useState, type FormEvent } from "react";
 import { bodyProfileValues, type BodyProfile } from "./profile";
+import { errorText } from "@/shared/client";
 
 export const bodyNumber = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 2 });
 
@@ -37,7 +38,7 @@ export function BodyProfileForm({ profile, weightKg, weightDate, today, revision
       await save(values.data);
       setStatus("身体档案已保存到云端。");
     } catch (reason) {
-      setStatus(reason instanceof Error ? reason.message : "身体档案保存失败，请重试。");
+      setStatus(errorText(reason, "身体档案还没保存，请检查网络后重试。"));
     } finally { setBusy(false); }
   }
 
@@ -49,7 +50,7 @@ export function BodyProfileForm({ profile, weightKg, weightDate, today, revision
     </div>}
     <form className="form-fields" key={revision} onSubmit={submit}>
       <div className="field-grid">
-        <label>身高（cm）<input name="height" type="number" inputMode="decimal" min="50" max="280" step="0.1" defaultValue={profile?.heightCm} disabled={!enabled || busy} /></label>
+        <label>身高（cm）<input name="height" type="number" inputMode="decimal" min="50" max="280" step="any" defaultValue={profile?.heightCm} disabled={!enabled || busy} /></label>
         <label>年龄（岁）<input name="age" type="number" inputMode="numeric" min="1" max="130" step="1" defaultValue={profile?.age} disabled={!enabled || busy} /></label>
       </div>
       {profile?.ageAsOf && <small className="muted">年龄记录于 {profile.ageAsOf}</small>}

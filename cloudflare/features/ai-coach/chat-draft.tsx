@@ -10,6 +10,8 @@ type Props = {
   saved: boolean;
   busy: boolean;
   superseded?: boolean;
+  /** An earlier version is on the calendar, and saving this one takes its place. */
+  replaces?: boolean;
   onSave: () => void;
   onRevise: () => void;
   onAddToday?: (index: number) => void;
@@ -39,7 +41,7 @@ function Exercise({ move }: { move: Move }) {
   </li>;
 }
 
-export function ChatTrainingDraft({ draft, today, saved, busy, superseded, onSave, onRevise, onAddToday, addedToday, error }: Props) {
+export function ChatTrainingDraft({ draft, today, saved, busy, superseded, replaces, onSave, onRevise, onAddToday, addedToday, error }: Props) {
   const single = draft.length === 1;
   const scheduledToday = single && draft[0].date === today && Boolean(onAddToday);
 
@@ -61,7 +63,7 @@ export function ChatTrainingDraft({ draft, today, saved, busy, superseded, onSav
     <div className={styles.header}>
       <span className={styles.icon}><ClipboardList size={17} aria-hidden="true" /></span>
       <strong>训练草稿</strong>
-      <small className={styles.status} role="status">{draft.length} 节训练{saved ? " · 已保存到训练日历" : superseded ? " · 已有新版" : ""}</small>
+      <small className={styles.status} role="status">{draft.length} 节训练{superseded ? saved ? " · 已保存，已有新版" : " · 已有新版" : saved ? " · 已保存到训练日历" : ""}</small>
     </div>
     <div className={styles.sessions}>
       {draft.map((plan, index) => <details key={index} className={styles.session} open={single || undefined}>
@@ -86,10 +88,11 @@ export function ChatTrainingDraft({ draft, today, saved, busy, superseded, onSav
         </div>
       </details>)}
     </div>
+    {replaces && !saved && !superseded && <small>上一版已在日程里，保存后会换成这一版。已经开始或改过的训练会保留。</small>}
     {error && <small className="inline-error" role="alert">{error}</small>}
     {!superseded && <div className={styles.actions}>
       {!saved && !scheduledToday && <button className="button primary small" type="button" disabled={busy} onClick={onSave}>
-        {single ? "保存训练" : "保存整份计划"}
+        {replaces ? "保存并替换上一版" : single ? "保存训练" : "保存整份计划"}
       </button>}
       {single && addToday(0)}
       <button className="button outline small" type="button" disabled={busy} onClick={onRevise}>

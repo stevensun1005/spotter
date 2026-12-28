@@ -1,4 +1,5 @@
 import catalog from "../../shared/food-catalog.json" with { type: "json" };
+import { maxFoodGrams } from "./limits";
 
 export type Food = {
   id: string;
@@ -13,7 +14,7 @@ export type Food = {
   brand?: string;
 };
 
-export const maxFoodGrams = 3000;
+export { maxFoodGrams };
 
 type CatalogFood = (typeof catalog.foods)[number] & { en?: string; brand?: string; ref?: string };
 type CatalogSource = { title: string; url?: string };
@@ -114,4 +115,12 @@ export function scaleNutrition(per100g: Food["per100g"], grams: number): Food["p
     carbs: per100g.carbs * factor,
     fat: per100g.fat * factor,
   };
+}
+
+/** Whether a saved meal still holds the food's own numbers. Corrected or outdated numbers must stay as they were saved. */
+export function matchesFood(meal: Food["per100g"] & { grams?: number }, food: Food) {
+  if (meal.grams === undefined) return false;
+  const expected = scaleNutrition(food.per100g, meal.grams);
+  return (Object.keys(expected) as (keyof typeof expected)[]).every((key) =>
+    Math.abs(expected[key] - meal[key]) <= 0.02 + Math.abs(expected[key]) * 0.005);
 }

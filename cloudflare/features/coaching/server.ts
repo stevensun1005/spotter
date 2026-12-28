@@ -5,13 +5,13 @@ import { offsetDate } from "@/shared/dates";
 import { planSchema, type Plan } from "@/features/plans/model";
 import { resolvePlanTemplate, withoutTemplateLink } from "@/features/plans/template-link";
 import { programSchema, type Program, type ProgramCommitResult } from "@/features/programs/model";
-import { commitProgramImport, previewProgramImport, readProgram } from "@/features/programs/server";
+import { commitProgramImport, ownCycle, previewProgramImport, readProgram } from "@/features/programs/server";
 import { sessionSchema } from "@/features/training/model";
 import type { CoachingActor, CoachingActual, CoachingAssignment, CoachingAssignmentDetail, CoachingHome,
   CoachingLink, CoachingMutation, CoachingProgress, CoachingSession, CoachingSource, CoachingSourceDetail } from "./model";
 
 type LinkRow = { id: string; coach_id: string; coach_name: string; student_id: string; student_name: string;
-  share_details: number; created_at: string; ended_at: string | null };
+  share_details: number; created_at: string; ended_at: string | null; sent_count?: number };
 type AssignmentRow = {
   id: string; link_id: string; coach_id: string; student_id: string; request_hash: string; kind: "plan" | "program";
   payload: string; revision: string; program_id: string; note: string; status: CoachingAssignment["status"];
@@ -19,7 +19,7 @@ type AssignmentRow = {
   coach_name: string; student_name: string; share_details: number; link_ended_at: string | null;
 };
 type InviteRow = { coach_id: string; coach_name: string; code_hash: string; expires_at: string; claimed_by: string | null };
-type AssignmentMetadata = Pick<AssignmentRow, "id" | "link_id" | "coach_id" | "student_id" | "coach_name" | "student_name" | "kind" | "note" | "status" | "created_at" | "accepted_at" | "program_id"> & {
+type AssignmentMetadata = Pick<AssignmentRow, "id" | "link_id" | "coach_id" | "student_id" | "coach_name" | "student_name" | "kind" | "note" | "status" | "created_at" | "accepted_at" | "program_id" | "link_ended_at"> & {
   title: string; start_date: string; weeks: number; session_count: number;
 };
 const noAccess = () => new HttpError(403, "这项操作需要有效的教练与学员关系及相应身份。");
@@ -36,7 +36,8 @@ async function digest(value: string) {
 }
 function link(row: LinkRow): CoachingLink {
   return { id: row.id, coachId: row.coach_id, coachName: row.coach_name, studentId: row.student_id, studentName: row.student_name,
-    shareDetails: row.share_details === 1, createdAt: row.created_at, endedAt: row.ended_at };
+    shareDetails: row.share_details === 1, createdAt: row.created_at, endedAt: row.ended_at,
+    ...(row.sent_count === undefined ? {} : { sentCount: row.sent_count }) };
 }
 async function requireLink(db: D1Database, owner: string, id: string, role?: "coach" | "student") {
   const row = await db.prepare("SELECT * FROM coaching_links WHERE id = ? AND (coach_id = ? OR student_id = ?)").bind(id, owner, owner).first<LinkRow>();
@@ -65,41 +66,51 @@ async function sessions(db: D1Database, owner: string, row: AssignmentRow): Prom
     "AND a.status = 'accepted' AND e.kind IN ('draft','log') AND json_extract(e.payload, '$.planId') IN (SELECT value FROM json_each(?)) ORDER BY e.updated DESC, e.id DESC"
   ).bind(owner, row.id, owner, owner, ids).all<{ id: string; kind: string; plan_id: string; payload: string | null }>();
   const stored = await db.prepare(
-    "SELECT e.id, e.kind FROM entries e JOIN coaching_assignments a ON a.id = ? AND e.owner = a.student_id " +
+    "SELECT e.id, e.kind, json_extract(e.payload, '$.date') AS date FROM entries e JOIN coaching_assignments a ON a.id = ? AND e.owner = a.student_id " +
     "JOIN coaching_links l ON l.id = a.link_id WHERE (a.student_id = ? OR (a.coach_id = ? AND l.ended_at IS NULL)) " +
     "AND a.status = 'accepted' AND e.id IN (SELECT value FROM json_each(?))"
-  ).bind(row.id, owner, owner, ids).all<{ id: string; kind: string }>();
-  const removed = new Set(stored.results.filter((item) => item.kind !== "plan").map((item) => item.id));
+  ).bind(row.id, owner, owner, ids).all<{ id: string; kind: string; date: string | null }>();
+  const calendar = new Map(stored.results.map((item) => [item.id, item]));
   return program.sessions.map((item) => {
     const complete = results.find((value) => value.plan_id === item.id && value.kind === "log");
     const active = results.some((value) => value.plan_id === item.id && value.kind === "draft");
     let actual: CoachingActual | null = null;
+    let done: string | undefined;
     if (complete?.payload) {
       const parsed = sessionSchema.safeParse(JSON.parse(complete.payload));
       if (parsed.success) {
+        done = parsed.data.date;
         actual = { minutes: parsed.data.minutes, exercises: parsed.data.plan.exercises.map((move, index) => ({
           name: move.name, unit: move.unit,
           sets: parsed.data.rows[index].filter((line) => line.done).map(({ weight, reps, seconds, right, kind, rpe }) => ({ weight, reps, seconds, ...(right ? { right } : {}), ...(kind ? { kind } : {}), ...(rpe ? { rpe } : {}) })),
         })) };
       }
     }
-    return { id: item.id, title: item.plan.title, date: item.plan.date,
-      status: complete ? "completed" : active ? "inProgress" : removed.has(item.id) ? "removed" : "pending", actual };
+    const kept = calendar.get(item.id);
+    const kind = kept?.kind;
+    // The day of the check-in is shared together with its sets. Otherwise the day on the learner's calendar is shown.
+    return { id: item.id, title: item.plan.title, date: done ?? (kind === "plan" ? kept?.date : undefined) ?? item.plan.date,
+      // A session on one of the learner's rest days was never put on the calendar. That is not the same as one still to do.
+      status: complete ? "completed" : active ? "inProgress" : !kind ? "unscheduled" : kind === "plan" ? "pending" : "removed", actual };
   });
+}
+function progressOf(items: CoachingSession[]): CoachingProgress {
+  const count = (status: CoachingSession["status"]) => items.filter((item) => item.status === status).length;
+  return { total: items.length - count("unscheduled"), completed: count("completed"), inProgress: count("inProgress") };
 }
 async function summary(db: D1Database, owner: string, row: AssignmentRow, knownProgress?: CoachingProgress | null): Promise<CoachingAssignment> {
   const program = programOf(row);
   let progress: CoachingProgress | null = knownProgress ?? null;
   if (knownProgress === undefined && row.status === "accepted" && (ownAssignment(row, owner) || !row.link_ended_at)) {
-    const items = await sessions(db, owner, row);
-    progress = { total: items.length, completed: items.filter((item) => item.status === "completed").length, inProgress: items.filter((item) => item.status === "inProgress").length };
+    progress = progressOf(await sessions(db, owner, row));
   }
   return summaryMetadata(owner, { ...row, title: program.title, start_date: program.startDate, weeks: program.weeks, session_count: program.sessions.length }, progress);
 }
 function summaryMetadata(owner: string, row: AssignmentMetadata, progress: CoachingProgress | null): CoachingAssignment {
   return { id: row.id, linkId: row.link_id, viewerRole: row.student_id === owner ? "student" : "coach", title: row.title, note: row.note,
     coachName: row.coach_name, studentName: row.student_name, kind: row.kind, startDate: row.start_date, weeks: row.weeks,
-    sessionCount: row.session_count, status: row.status, createdAt: row.created_at, acceptedAt: row.accepted_at, programId: row.program_id, progress };
+    sessionCount: row.session_count, status: row.status, createdAt: row.created_at, acceptedAt: row.accepted_at, programId: row.program_id, progress,
+    relationshipActive: !row.link_ended_at };
 }
 
 function singleProgram(id: string, value: Plan): Program {
@@ -129,26 +140,33 @@ async function sourceList(db: D1Database, owner: string): Promise<CoachingSource
   const [plans, templates, programs] = await Promise.all([
     db.prepare("SELECT id, json_extract(payload,'$.title') AS title, json_extract(payload,'$.date') AS startDate, 1 AS weeks, 1 AS sessionCount FROM entries WHERE owner = ? AND kind = 'plan' ORDER BY updated DESC LIMIT 100").bind(owner).all<Omit<CoachingSource,"kind">>(),
     db.prepare("SELECT id, json_extract(payload,'$.plan.title') AS title, json_extract(payload,'$.plan.date') AS startDate, 1 AS weeks, 1 AS sessionCount FROM personal_library WHERE owner = ? AND kind = 'template' ORDER BY updated DESC LIMIT 100").bind(owner).all<Omit<CoachingSource,"kind">>(),
-    db.prepare("SELECT id, json_extract(payload,'$.title') AS title, json_extract(payload,'$.startDate') AS startDate, json_extract(payload,'$.weeks') AS weeks, json_array_length(payload,'$.sessions') AS sessionCount FROM training_programs WHERE owner = ? ORDER BY updated_at DESC LIMIT 100").bind(owner).all<Omit<CoachingSource,"kind">>(),
+    db.prepare("SELECT id, json_extract(payload,'$.title') AS title, json_extract(payload,'$.startDate') AS startDate, json_extract(payload,'$.weeks') AS weeks, json_array_length(payload,'$.sessions') AS sessionCount FROM training_programs WHERE owner = ? AND " + ownCycle + " ORDER BY updated_at DESC LIMIT 100").bind(owner).all<Omit<CoachingSource,"kind">>(),
   ]);
   return [...plans.results.map((row) => ({ ...row, kind: "plan" as const })), ...templates.results.map((row) => ({ ...row, kind: "template" as const })), ...programs.results.map((row) => ({ ...row, kind: "program" as const }))];
 }
 export async function coachingHome(db: D1Database, actor: CoachingActor): Promise<CoachingHome> {
   const [links, assignments, sources] = await Promise.all([
-    db.prepare("SELECT " + linkColumns + " FROM coaching_links l WHERE (l.coach_id = ? OR l.student_id = ?) AND l.ended_at IS NULL ORDER BY l.created_at DESC LIMIT 200").bind(actor.id, actor.id).all<LinkRow>(),
-    db.prepare("SELECT a.id,a.link_id,a.coach_id,a.student_id,a.kind,a.note,a.status,a.created_at,a.accepted_at,a.program_id," + relationshipNames + "," +
+    db.prepare("SELECT " + linkColumns + ", (SELECT COUNT(*) FROM coaching_assignments a WHERE a.coach_id = l.coach_id AND a.link_id = l.id) AS sent_count " +
+      "FROM coaching_links l WHERE (l.coach_id = ? OR l.student_id = ?) AND l.ended_at IS NULL ORDER BY l.created_at DESC LIMIT 200").bind(actor.id, actor.id).all<LinkRow>(),
+    db.prepare("SELECT a.id,a.link_id,a.coach_id,a.student_id,a.kind,a.note,a.status,a.created_at,a.accepted_at,a.program_id,l.ended_at AS link_ended_at," + relationshipNames + "," +
       "json_extract(a.payload,'$.title') AS title,json_extract(a.payload,'$.startDate') AS start_date,json_extract(a.payload,'$.weeks') AS weeks,json_array_length(a.payload,'$.sessions') AS session_count " +
-      "FROM coaching_assignments a JOIN coaching_links l ON l.id=a.link_id WHERE a.coach_id=? OR a.student_id=? ORDER BY a.created_at DESC LIMIT 100")
-      .bind(actor.id, actor.id).all<AssignmentMetadata>(),
+      "FROM coaching_assignments a JOIN coaching_links l ON l.id=a.link_id WHERE a.coach_id=? OR a.student_id=? " +
+      // A plan still waiting for this person's answer has no other place to be accepted, so it never drops off the list.
+      "ORDER BY (a.student_id=? AND a.status='pending') DESC,a.created_at DESC LIMIT 100")
+      .bind(actor.id, actor.id, actor.id).all<AssignmentMetadata>(),
     sourceList(db, actor.id),
   ]);
   const progress = await db.prepare(
-    "WITH session_state AS (SELECT a.id AS assignment_id, json_extract(s.value,'$.id') AS session_id, " +
-    "MAX(CASE WHEN e.kind='log' THEN 1 ELSE 0 END) AS completed, MAX(CASE WHEN e.kind='draft' THEN 1 ELSE 0 END) AS started " +
-    "FROM coaching_assignments a JOIN coaching_links l ON l.id=a.link_id JOIN json_each(a.payload,'$.sessions') s " +
-    "LEFT JOIN entries e ON e.owner=a.student_id AND e.kind IN ('log','draft') AND json_extract(e.payload,'$.planId')=json_extract(s.value,'$.id') " +
-    "WHERE a.id IN (SELECT value FROM json_each(?)) AND a.status='accepted' AND (a.student_id=? OR (a.coach_id=? AND l.ended_at IS NULL)) GROUP BY a.id,session_id) " +
-    "SELECT assignment_id, COUNT(*) AS total, SUM(completed) AS completed, SUM(CASE WHEN completed=0 AND started=1 THEN 1 ELSE 0 END) AS inProgress FROM session_state GROUP BY assignment_id"
+    // Each student's records are read once. Joining them per planned session read them again for every session.
+    "WITH visible AS (SELECT a.id,a.student_id,a.payload FROM coaching_assignments a JOIN coaching_links l ON l.id=a.link_id " +
+    "WHERE a.id IN (SELECT value FROM json_each(?)) AND a.status='accepted' AND (a.student_id=? OR (a.coach_id=? AND l.ended_at IS NULL))), " +
+    "planned AS (SELECT DISTINCT v.id AS assignment_id,v.student_id,json_extract(s.value,'$.id') AS session_id FROM visible v JOIN json_each(v.payload,'$.sessions') s), " +
+    "recorded AS MATERIALIZED (SELECT owner,json_extract(payload,'$.planId') AS plan_id,MAX(kind='log') AS completed,MAX(kind='draft') AS started " +
+    "FROM entries WHERE owner IN (SELECT student_id FROM visible) AND kind IN ('log','draft') GROUP BY owner,plan_id) " +
+    "SELECT p.assignment_id,SUM(e.id IS NOT NULL OR r.plan_id IS NOT NULL) AS total,SUM(COALESCE(r.completed,0)) AS completed,SUM(COALESCE(r.completed,0)=0 AND COALESCE(r.started,0)=1) AS inProgress " +
+    "FROM planned p LEFT JOIN recorded r ON r.owner=p.student_id AND r.plan_id=p.session_id " +
+    // Sessions that never reached the calendar are left out, as in the detail.
+    "LEFT JOIN entries e ON e.owner=p.student_id AND e.id=p.session_id GROUP BY p.assignment_id"
   ).bind(JSON.stringify(assignments.results.map((row) => row.id)), actor.id, actor.id).all<{ assignment_id: string } & CoachingProgress>();
   const counts = new Map(progress.results.map(({ assignment_id, ...value }) => [assignment_id, value]));
   return { viewerId: actor.id, links: links.results.map(link), assignments: assignments.results.map((item) => summaryMetadata(actor.id, item, counts.get(item.id) ?? null)), sources };
@@ -162,8 +180,11 @@ export async function coachingDetail(db: D1Database, owner: string, id: string):
   const consent = await db.prepare("SELECT a.feedback,a.feedback_at,l.share_details,l.ended_at FROM coaching_assignments a JOIN coaching_links l ON l.id=a.link_id WHERE a.id=? AND (a.student_id=? OR (a.coach_id=? AND l.ended_at IS NULL))")
     .bind(id, owner, owner).first<{ feedback: string | null; feedback_at: string | null; share_details: number; ended_at: string | null }>();
   if (!consent) throw noAccess();
-  if (row.coach_id === owner && consent.share_details !== 1) items.forEach((item) => { item.actual = null; });
-  const progress = row.status === "accepted" ? { total: items.length, completed: items.filter((item) => item.status === "completed").length, inProgress: items.filter((item) => item.status === "inProgress").length } : null;
+  if (row.coach_id === owner && consent.share_details !== 1) {
+    const planned = new Map(programOf(row).sessions.map(({ id, plan }) => [id, plan.date]));
+    items.forEach((item) => { if (item.actual) { item.actual = null; item.date = planned.get(item.id) ?? item.date; } });
+  }
+  const progress = row.status === "accepted" ? progressOf(items) : null;
   return { assignment: await summary(db, owner, row, progress), program: programOf(row), sessions: items,
     feedback: consent.feedback && consent.feedback_at ? { note: consent.feedback, updatedAt: consent.feedback_at } : null,
     detailsShared: consent.share_details === 1, relationshipActive: !consent.ended_at, result: row.result ? JSON.parse(row.result) : null };
@@ -186,7 +207,9 @@ function learnerCopy(source: Program, startDate: string): Program {
       const sessionId = crypto.randomUUID();
       const phaseId = session.phaseId ? phases.get(session.phaseId) : undefined;
       return { ...session, id: sessionId, phaseId, plan: { ...withoutTemplateLink(session.plan), shared: false,
-        date: offsetDate(startDate, (session.week - 1) * 7 + session.day - 1), week: session.week, day: session.day, programId: id, programSessionId: sessionId, phaseId } };
+        date: offsetDate(startDate, (session.week - 1) * 7 + session.day - 1), week: session.week, day: session.day, programId: id, programSessionId: sessionId, phaseId,
+        // The weight that the coach wrote is not replaced by the learner's last one. 0 means that the learner chooses.
+        exercises: session.plan.exercises.map((move) => move.weight > 0 && !move.loadPercent ? { ...move, fixedLoad: true as const } : move) } };
     }),
   });
 }
@@ -202,6 +225,10 @@ export async function changeCoaching(db: D1Database, actor: CoachingActor, input
   if (input.action === "revokeInvite") { await db.prepare("DELETE FROM coaching_invites WHERE coach_id = ?").bind(actor.id).run(); return { ok: true }; }
   if (input.action === "inspectInvite") { const row = await inspectInvite(db, actor.id, input.code); return { coachName: row.coach_name, expiresAt: row.expires_at }; }
   if (input.action === "join") {
+    // A retry after a lost answer finds the invitation claimed by the caller, with the connection still active.
+    const done = await db.prepare("SELECT " + linkColumns + " FROM coaching_links l JOIN coaching_invites i ON i.coach_id=l.coach_id " +
+      "AND i.claimed_by=l.student_id WHERE i.code_hash=? AND i.claimed_by=? AND l.ended_at IS NULL").bind(await digest(input.code), actor.id).first<LinkRow>();
+    if (done) return { link: link(done) };
     const invite = await inspectInvite(db, actor.id, input.code);
     const id = crypto.randomUUID();
     const nonce = crypto.randomUUID();

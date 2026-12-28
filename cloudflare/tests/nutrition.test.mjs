@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
+import { registerHooks } from "node:module";
 import { test } from "node:test";
-import { foods, maxFoodGrams, scaleNutrition, searchFoods } from "../features/nutrition/foods.ts";
+
+registerHooks({ resolve: (specifier, context, next) =>
+  next(specifier === "./limits" ? "./limits.ts" : specifier, context) });
+const { foods, maxFoodGrams, scaleNutrition, searchFoods } = await import("../features/nutrition/foods.ts");
 
 test("oat search distinguishes dry and cooked weights and scales each macro", () => {
   const [dry, cooked] = searchFoods("燕麦");

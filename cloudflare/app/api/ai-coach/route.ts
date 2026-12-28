@@ -29,5 +29,7 @@ export const GET = coachApi(async (owner) => json(await aiCoachConfig(owner)));
 
 export const POST = coachApi(async (owner, request) => {
   const input = await readJson(request, coachRequestSchema, 128_000);
-  return json(await coachReply(owner, input, request.signal));
+  // Browsers always send Sec-Fetch-Mode. The iPhone app does not, and needs the steps for its own screens.
+  const surface = request.headers.has("sec-fetch-mode") ? "web" : "ios";
+  return json(await coachReply(owner, input, request.signal, surface));
 });

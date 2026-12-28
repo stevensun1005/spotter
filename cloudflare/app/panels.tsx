@@ -4,4 +4,3 @@ export { isTraining as draftsOrLogs, type TrainingEntry as Log } from "@/shared/
 export { PlanFields } from "@/features/plans/plan-fields";
 export { cleanPlan } from "@/features/plans/model";
 export { History, LogDetail } from "@/features/history/history";
-export { Stats } from "@/features/stats/stats";

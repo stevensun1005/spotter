@@ -4,6 +4,9 @@ import type { LearnerOverview, LearnerPeriod, LessonEntry, LessonMutation } from
 
 const inaccessible = () => new HttpError(404, "找不到有效的学员关系。");
 
+/** One coach and one learner keep one ledger, also after they disconnected and connected again. */
+const pairedLinks = "SELECT o.id FROM active l JOIN coaching_links o ON o.coach_id = l.coach_id AND o.student_id = l.student_id";
+
 export async function learnerOverview(db: D1Database, coach: string, period: LearnerPeriod): Promise<LearnerOverview> {
   const { learner, from, to } = period;
   const [completed, ledger] = await Promise.all([
@@ -30,16 +33,16 @@ export async function learnerOverview(db: D1Database, coach: string, period: Lea
     `).bind(learner, coach, from, to).all<{ share_details: number; id: string | null; day: string | null; payload: string | null }>(),
     db.prepare(`
       WITH active AS (
-        SELECT id FROM coaching_links WHERE id = ? AND coach_id = ? AND ended_at IS NULL
+        SELECT id, coach_id, student_id FROM coaching_links WHERE id = ? AND coach_id = ? AND ended_at IS NULL
+      ), ledger AS (
+        SELECT * FROM coaching_lessons WHERE link_id IN (${pairedLinks})
       ), recent AS (
-        SELECT lesson.*, EXISTS(SELECT 1 FROM coaching_lessons r
-          WHERE r.link_id = lesson.link_id AND r.reverses = lesson.id) AS reversed
-        FROM active l JOIN coaching_lessons lesson ON lesson.link_id = l.id
-        ORDER BY lesson.created_at DESC, lesson.id DESC LIMIT 80
+        SELECT lesson.*, EXISTS(SELECT 1 FROM ledger r WHERE r.reverses = lesson.id) AS reversed
+        FROM ledger lesson ORDER BY lesson.created_at DESC, lesson.id DESC LIMIT 80
       )
       SELECT recent.id, recent.delta, recent.note, recent.reverses, recent.created_at AS createdAt, recent.reversed,
-        (SELECT COALESCE(SUM(delta), 0) FROM active l JOIN coaching_lessons lesson ON lesson.link_id = l.id) AS balance
-      FROM active LEFT JOIN recent ON recent.link_id = active.id
+        (SELECT COALESCE(SUM(delta), 0) FROM ledger) AS balance
+      FROM active LEFT JOIN recent ON TRUE
       ORDER BY recent.created_at DESC, recent.id DESC
     `).bind(learner, coach).all<Omit<LessonEntry, "reversed"> & { reversed: number; balance: number }>(),
   ]);
@@ -74,15 +77,18 @@ export async function recordLesson(db: D1Database, coach: string, input: LessonM
   const delta = input.change === "reverse" ? null : input.change === "credit" ? input.quantity : -input.quantity;
   const saved = await db.prepare(`
     WITH active AS (
-      SELECT id FROM coaching_links WHERE id = ? AND coach_id = ? AND ended_at IS NULL
+      SELECT id, coach_id, student_id FROM coaching_links WHERE id = ? AND coach_id = ? AND ended_at IS NULL
+    ), ledger AS (
+      SELECT * FROM coaching_lessons WHERE link_id IN (${pairedLinks})
     ), change AS (
       SELECT COALESCE(?, -original.delta) AS delta FROM active l
-      LEFT JOIN coaching_lessons original ON original.link_id = l.id AND original.id = ? AND original.reverses IS NULL
+      LEFT JOIN ledger original ON original.id = ? AND original.reverses IS NULL
+        AND NOT EXISTS (SELECT 1 FROM ledger r WHERE r.reverses = original.id)
     )
     INSERT INTO coaching_lessons (id, link_id, delta, note, reverses, created_at)
     SELECT ?, l.id, c.delta, ?, ?, ? FROM active l CROSS JOIN change c
     WHERE c.delta IS NOT NULL
-      AND (SELECT COALESCE(SUM(delta), 0) FROM coaching_lessons WHERE link_id = l.id) + c.delta >= 0
+      AND (SELECT COALESCE(SUM(delta), 0) FROM ledger) + c.delta >= 0
     ON CONFLICT DO NOTHING
   `).bind(linkId, coach, delta, reverses, requestId, note, reverses, new Date().toISOString()).run();
   if (saved.meta.changes) return { ok: true as const };

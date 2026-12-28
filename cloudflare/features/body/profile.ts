@@ -18,15 +18,18 @@ export function anatomyVariant(value: unknown): AnatomyVariant | undefined {
   return value === "male" || value === "female" ? value : undefined;
 }
 
-type WeightRow = { date: string; updated: string; kg: number };
+/** When a reading was taken. Apple Health readings that arrive together share one `updated`. */
+export const takenAt = (row: Extract<LibraryRow, { kind: "nutrition" }>) => row.appleHealth?.measuredAt ?? row.updated;
+
+type WeightRow = { date: string; taken: string; kg: number };
 
 export function readBodyInputs(rows: readonly LibraryRow[], through?: string) {
   const profile = rows.find((row) => row.kind === "body-profile")?.values;
   let latest: WeightRow | undefined;
   for (const row of rows) {
     if (row.kind !== "nutrition" || row.entry.type !== "weight" || (through !== undefined && row.date > through)) continue;
-    if (!latest || row.date > latest.date || (row.date === latest.date && row.updated > latest.updated)) {
-      latest = { date: row.date, updated: row.updated, kg: row.entry.kg };
+    if (!latest || row.date > latest.date || (row.date === latest.date && takenAt(row) > latest.taken)) {
+      latest = { date: row.date, taken: takenAt(row), kg: row.entry.kg };
     }
   }
   return { profile, weightKg: latest?.kg, weightDate: latest?.date };
@@ -40,13 +43,13 @@ export const bodyFatRange = { min: 3, max: 60 } as const;
 
 /** The newest usable body-fat percentage recorded up to `through`. */
 export function readBodyFat(rows: readonly LibraryRow[], through: string) {
-  let latest: { date: string; updated: string; percent: number } | undefined;
+  let latest: { date: string; taken: string; percent: number } | undefined;
   for (const row of rows) {
     if (row.kind !== "nutrition" || row.entry.type !== "measurement" || row.entry.metric !== "fat" || row.date > through) continue;
     const percent = row.entry.value;
     if (!Number.isFinite(percent) || percent < bodyFatRange.min || percent > bodyFatRange.max) continue;
-    if (!latest || row.date > latest.date || (row.date === latest.date && row.updated > latest.updated)) {
-      latest = { date: row.date, updated: row.updated, percent };
+    if (!latest || row.date > latest.date || (row.date === latest.date && takenAt(row) > latest.taken)) {
+      latest = { date: row.date, taken: takenAt(row), percent };
     }
   }
   return latest && latest.date >= offsetDate(through, -bodyFatMaxAgeDays) ? { percent: latest.percent, date: latest.date } : undefined;

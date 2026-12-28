@@ -19,6 +19,12 @@ export function resumeClock(session: Session, now = Date.now()): Session {
   return { ...session, clock: { elapsed: workoutElapsed(session), runningSince: now } };
 }
 
+/** Moves the time so far into `elapsed`, for a copy that may be opened after this tab is gone. The clock keeps running. */
+export function checkpointClock(session: Session, now = Date.now()): Session {
+  if (session.clock?.runningSince == null) return session;
+  return { ...session, clock: { elapsed: workoutElapsed(session, now), runningSince: now } };
+}
+
 type RunningClock = { started: number; clock: { elapsed: number; runningSince: number } };
 
 function readRunningClock(raw: string | null): RunningClock | undefined {

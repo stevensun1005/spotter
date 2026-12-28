@@ -2,6 +2,7 @@
 
 import { Check } from "lucide-react";
 import type { Move } from "@/features/plans/model";
+import { effortText } from "@/features/plans/prescription";
 import type { SetLine } from "./model";
 import { fieldValue, type NumberField } from "./set-editor";
 
@@ -17,7 +18,8 @@ export function SetRow({ move, line, index, selected, edit, toggle, showEffort =
   const rowLabel = move.name + " 第 " + (index + 1) + " 组";
   const timed = move.seconds > 0;
   const field = (key: NumberField, label: string, accessible: string = fieldLabels[key]) =>
-    <button type="button" className="set-number" aria-label={rowLabel + accessible}
+    <button type="button" className="set-number"
+      aria-label={rowLabel + accessible + "，" + (fieldValue(line, key) ?? "未填写") + (key === "weight" || key === "rightWeight" ? " " + move.unit : "")}
       aria-expanded={selected === key} aria-haspopup="true" onClick={() => edit(key)}>
       <span>{label}</span><strong>{fieldValue(line, key) ?? "—"}</strong>
     </button>;
@@ -30,8 +32,8 @@ export function SetRow({ move, line, index, selected, edit, toggle, showEffort =
         {field(timed ? "seconds" : "reps", timed ? "秒" : line.right ? "左 次" : "次", timed ? "秒数" : line.right ? "左侧次数" : "次数")}
       </div>
       {line.right && <div className="set-field-line">{field("rightWeight", "右 " + move.unit)}{field("rightReps", "右 次")}</div>}
-      {showEffort && line.rpe !== undefined && <button type="button" className="set-rpe" aria-label={rowLabel + effortScale.toUpperCase()} onClick={() => edit("rpe")}>
-        {effortScale.toUpperCase()} {effortScale === "rir" ? 10 - line.rpe : line.rpe}
+      {showEffort && line.rpe !== undefined && <button type="button" className="set-rpe" aria-label={rowLabel + effortScale.toUpperCase() + "，" + (effortScale === "rir" ? 10 - line.rpe : line.rpe)} onClick={() => edit("rpe")}>
+        {effortText(line.rpe, effortScale)}
       </button>}
     </div>
     <button className="check-button" type="button" aria-pressed={line.done} aria-label={rowLabel + "完成"} onClick={toggle}><Check size={20} /></button>

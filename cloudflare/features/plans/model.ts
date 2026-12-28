@@ -96,11 +96,20 @@ export const examples = (date: string): Plan => ({
   ],
 });
 
+/** A set is counted or timed. Typing one clears the other, so a hold is never credited with repetitions nobody did. */
+export function countOrTime<T extends Pick<Move, "reps" | "repsMax" | "seconds">>(move: T, next: Partial<Pick<Move, "reps" | "seconds">>): T {
+  const changed = { ...move, ...next };
+  if (next.seconds) return { ...changed, reps: 0, repsMax: undefined };
+  if (next.reps) return { ...changed, seconds: 0, repsMax: move.repsMax && move.repsMax >= next.reps ? move.repsMax : undefined };
+  if (next.seconds === 0 && move.seconds > 0 && !move.reps) return { ...changed, reps: moveBlank().reps };
+  return next.reps === undefined ? changed : { ...changed, repsMax: undefined };
+}
+
 export function cleanPlan(value: Plan, { preserveQualifiers = false } = {}) {
   const exercises = value.exercises.filter((item) => item.name.trim()).map((item) => {
     const parsed = parsePlanMove(item.name, { preserveQualifiers });
     return {
-      ...item, name: parsed.name, station: item.station?.trim() || undefined,
+      ...item, ...(item.seconds > 0 && { reps: 0, repsMax: undefined }), name: parsed.name, station: item.station?.trim() || undefined,
       cue: item.cue?.trim() || parsed.cue, block: item.block ?? parsed.sourceSlot?.[0],
       sourceSlot: item.sourceSlot ?? parsed.sourceSlot,
     };

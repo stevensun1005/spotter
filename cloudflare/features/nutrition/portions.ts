@@ -1,5 +1,5 @@
 import type { FoodPortions } from "@/features/library/model";
-import { maxFoodGrams } from "./foods";
+import { maxFoodGrams } from "./limits";
 
 export type Portion = FoodPortions["portions"][number];
 export const portionKey = (name: string) => name.trim().normalize("NFKC").toLowerCase();

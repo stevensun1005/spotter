@@ -3,8 +3,8 @@
   gap: 12px;
   min-width: 0;
   padding: 16px;
-  border-color: #dce8d6;
-  background: linear-gradient(130deg, #f4f9ef, #fff 70%);
+  border-color: var(--line, #dce8d6);
+  background: linear-gradient(130deg, var(--soft, #f4f9ef), var(--card) 70%);
 }
 
 .pair-today-heading {
@@ -27,7 +27,7 @@
 }
 
 .pair-today-progress {
-  color: #436345;
+  color: var(--ink, #436345);
   font-size: .77rem;
   font-weight: 720;
   white-space: nowrap;
@@ -45,17 +45,17 @@
   align-items: flex-start;
   gap: 7px;
   min-width: 0;
-  border: 1px solid #ebe6f4;
+  border: 1px solid var(--line, #ebe6f4);
   border-radius: 13px;
   padding: 10px;
-  background: #f8f6fc;
+  background: var(--soft, #f8f6fc);
   color: var(--text);
   text-align: left;
 }
 
 .pair-today-self {
-  border-color: #e0ead7;
-  background: #f4f8f1;
+  border-color: var(--line, #e0ead7);
+  background: var(--soft, #f4f8f1);
 }
 
 button.pair-today-member:hover {
@@ -117,7 +117,7 @@ button.pair-today-member:hover {
   display: flex;
   align-items: center;
   gap: 6px;
-  color: #6e4e26;
+  color: var(--ink, #6e4e26);
   font-size: .87rem;
 }
 

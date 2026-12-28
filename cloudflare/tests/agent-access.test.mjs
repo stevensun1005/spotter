@@ -83,6 +83,9 @@ test("plan drafting is a private preview; editing is revision-checked and commit
   assert.equal(preview.blocked, 0);
   const edited = await store.reviseDraft(db, owner, { draftId: first.id, revision: first.revision, plans: [{ ...plan, minutes: 40 }] });
   await assert.rejects(store.commitDraft(db, owner, first.id, first.revision), { status: 409 });
+  // The same revision sent again after a lost reply is accepted. Another one made from the old copy is not.
+  assert.equal((await store.reviseDraft(db, owner, { draftId: first.id, revision: first.revision, plans: [{ ...plan, minutes: 40 }] })).revision, edited.revision);
+  await assert.rejects(store.reviseDraft(db, owner, { draftId: first.id, revision: first.revision, plans: [{ ...plan, minutes: 45 }] }), { status: 409 });
   const committed = await store.commitDraft(db, owner, first.id, edited.revision);
   assert.equal(committed.added, 1);
   assert.equal(committed.skipped, 0);
@@ -197,4 +200,60 @@ test("token rate windows cap requests and recover in a later minute", async (t) 
   for (let index = 0; index < 60; index++) await store.authenticateAgent(db, tokenRequest(issued.token), at);
   await assert.rejects(store.authenticateAgent(db, tokenRequest(issued.token), at), { status: 429 });
   assert.equal((await store.authenticateAgent(db, tokenRequest(issued.token), at + 60_000)).owner, owner);
+});
+
+test("a plan deleted earlier can be drafted again, an edited one stays protected, and every plan is added once", async (t) => {
+  const db = fixture(t);
+  const plans = Array.from({ length: 20 }, (_, index) => ({ ...plan, title: "Synthetic " + index }));
+  const stage = () => store.stageDraft(db, owner, { requestId: crypto.randomUUID(), plans });
+  const first = await stage();
+  let queries = 0;
+  const counted = { ...db, prepare: (sql) => { queries++; return db.prepare(sql); } };
+  assert.equal((await store.commitDraft(counted, owner, first.id, first.revision)).added, 20);
+  assert.ok(queries < 20, "a full draft stays within the query limit of one request: " + queries);
+
+  const ids = (await store.previewDraft(db, owner, first.id)).preview.map(({ id }) => id);
+  db.sqlite.prepare("UPDATE entries SET kind = 'deleted-plan', payload = '{}' WHERE id = ?").run(ids[0]);
+  db.sqlite.prepare("UPDATE entries SET payload = json_set(payload, '$.minutes', 90) WHERE id = ?").run(ids[1]);
+  const again = await stage();
+  const preview = await store.previewDraft(db, owner, again.id);
+  assert.deepEqual(preview.preview.slice(0, 3).map(({ status, conflict }) => [status, conflict]), [["new", null], ["blocked", "protected-record"], ["existing", null]]);
+  assert.match(preview.preview[1].reason, /后来改过/);
+  await assert.rejects(store.commitDraft(db, owner, again.id, again.revision), { status: 409 });
+
+  const only = await store.stageDraft(db, owner, { requestId: crypto.randomUUID(), plans: [plans[0]] });
+  const committed = await store.commitDraft(db, owner, only.id, only.revision);
+  assert.deepEqual([committed.added, committed.skipped], [1, 0]);
+  assert.notEqual(committed.planIds[0], ids[0]);
+  assert.deepEqual(await store.commitDraft(db, owner, only.id, only.revision), committed);
+  assert.equal(db.sqlite.prepare("SELECT COUNT(*) AS n FROM entries WHERE kind = 'plan'").get().n, 20);
+  assert.equal(db.sqlite.prepare("SELECT kind FROM entries WHERE id = ?").get(ids[0]).kind, "deleted-plan", "old copies elsewhere stay deleted");
+});
+
+test("the owner can dismiss a draft, and expired drafts leave the list", async (t) => {
+  const db = fixture(t);
+  const stage = (title) => store.stageDraft(db, owner, { requestId: crypto.randomUUID(), plans: [{ ...plan, title }] });
+  const [unwanted, expired, saved] = [await stage("Unwanted"), await stage("Expired"), await stage("Saved")];
+  await store.commitDraft(db, owner, saved.id, saved.revision);
+  db.sqlite.prepare("UPDATE agent_plan_drafts SET expires_at = '2026-01-01T00:00:00.000Z' WHERE id IN (?, ?)").run(expired.id, saved.id);
+  assert.deepEqual([(await store.previewDraft(db, owner, expired.id)).expired, (await store.previewDraft(db, owner, saved.id)).expired], [true, false]);
+  await store.dismissDraft(db, other, unwanted.id);
+  assert.deepEqual((await store.listDrafts(db, owner)).map(({ title }) => title).sort(), ["Saved", "Unwanted"]);
+  await store.dismissDraft(db, owner, unwanted.id);
+  assert.deepEqual(await store.dismissDraft(db, owner, unwanted.id), { dismissed: true }, "a repeated request is not an error");
+  assert.deepEqual((await store.listDrafts(db, owner)).map(({ title }) => title), ["Saved"]);
+  await assert.rejects(store.dismissDraft(db, owner, saved.id), { status: 409 });
+});
+
+test("a refused draft names the fields of the plan that was sent", async () => {
+  const { agentInputProblem } = await import("../features/agent-access/validation.ts");
+  const { z } = await import("zod");
+  const draft = z.union([model.stagePlansInput, model.reviseDraftInput, model.dismissDraftInput]);
+  const problem = (input) => agentInputProblem(draft.safeParse(input).error);
+  const wrong = { requestId: crypto.randomUUID(), profileRef: await agentProfileRef(owner),
+    plans: [{ ...plan, minutes: "35", exercises: [{ ...plan.exercises[0], sets: "3", reps: "8", weight: "15" }] }] };
+  const told = problem(wrong);
+  for (const field of ["plans[0].minutes", "plans[0].exercises[0].sets", "plans[0].exercises[0].weight"]) assert.ok(told.includes(field + "：应为数字"), told);
+  assert.doesNotMatch(told, /dismiss|draftId/);
+  assert.match(problem({ action: "dismiss", profileRef: wrong.profileRef }), /^请修改后重试：draftId：缺少这一项。$/);
 });

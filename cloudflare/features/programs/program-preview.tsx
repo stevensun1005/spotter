@@ -31,7 +31,7 @@ export function ProgramPreviewDialog({ value, close, refresh, commit }: {
     finally { setBusy(false); }
   }
 
-  return <Dialog title="核对周期排期" onClose={close} className="program-preview-dialog">
+  return <Dialog title="核对周期排期" onClose={() => { if (!busy) close(); }} className="program-preview-dialog">
     <div className="dialog-body feature-stack">
       <p className="muted">共 {value.items.length} 节训练。只写入新增及可更新的计划；已开始、已完成和自行改过的训练保持原样。</p>
       <div className="program-preview-counts">
@@ -47,9 +47,9 @@ export function ProgramPreviewDialog({ value, close, refresh, commit }: {
       {!expanded && value.items.length > rows.length && <button className="button subtle small" type="button" onClick={() => setExpanded(true)}>查看全部 {value.items.length} 节训练</button>}
       <p className="program-notice">预览后若计划在另一处被修改，需要重新核对。重复确认同一份周期不会新增重复计划。</p>
       <p className="muted">移除周期草稿里的训练不会自动删除日历计划；需要删除日历训练时，请到原计划入口处理。</p>
-      {error && <p className="inline-error" role="alert">{error}</p>}
     </div>
     <div className="dialog-footer">
+      {error && <p className="dialog-notice inline-error" role="alert">{error}</p>}
       <button className="button outline" type="button" disabled={busy} onClick={() => void act(refresh)}><RefreshCw size={16} />重新核对</button>
       <button className="button primary" type="button" disabled={busy || writable === 0} onClick={() => void act(commit)}><CalendarCheck size={17} />{busy ? "正在处理" : writable ? "确认写入 " + writable + " 节" : "无需写入"}</button>
     </div>

@@ -27,9 +27,10 @@ export function CoachPhotoPickers({ cameraInput, disabled, onPick, onFile }: {
   </>;
 }
 
-export function CoachPhotoAttachment({ file, meal, active, disabled, onMeal, onRemove, onDictate, onFocus }: {
+export function CoachPhotoAttachment({ file, meal, day, active, disabled, onMeal, onRemove, onDictate, onFocus }: {
   file: File;
   meal: MealEntry["meal"];
+  day: string;
   active: boolean;
   disabled: boolean;
   onMeal: (meal: MealEntry["meal"]) => void;
@@ -52,7 +53,7 @@ export function CoachPhotoAttachment({ file, meal, active, disabled, onMeal, onR
     {/* eslint-disable-next-line @next/next/no-img-element */}
     <img ref={image} alt="所选照片预览" width={52} height={52} />
     <div className="coach-photo-actions">
-      <label>记入
+      <label>记入{day}
         <select value={meal} disabled={disabled} onChange={(event) => onMeal(event.target.value as MealEntry["meal"])}>
           {mealTypes.map((type) => <option key={type}>{type}</option>)}
         </select>

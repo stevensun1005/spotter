@@ -38,7 +38,8 @@ export function useContactRemarks(owner?: string): ContactRemarks {
         if (!current.signal.aborted && stamp === edits.current.get(owner)) setSnapshot({ owner, values: remarks });
       } catch {
         if (current.signal.aborted || stamp !== edits.current.get(owner)) return;
-        setSnapshot({ owner, values: noRemarks, error: "备注暂时无法读取。" });
+        // Remarks already read stay in place when a later reread fails.
+        setSnapshot((value) => value?.owner === owner && !value.error ? value : { owner, values: noRemarks, error: "备注暂时无法读取。" });
       }
     };
     const onVisible = () => { if (document.visibilityState === "visible") void refresh(); };

@@ -34,7 +34,9 @@ export function NutritionStats({ date, close }: { date: string; close: () => voi
   }) : undefined;
   const [label, unit] = metrics[metric];
   const max = Math.max(1, ...(readings?.map(({ value }) => value) ?? []));
-  const average = (readings?.reduce((sum, { value }) => sum + value, 0) ?? 0) / days;
+  // A day without a record is missing, not zero. The iPhone counts the same way.
+  const recorded = (readings ?? []).filter(({ value }) => value > 0);
+  const average = recorded.reduce((sum, { value }) => sum + value, 0) / recorded.length;
 
   return <Dialog title="饮食统计" className="food-dialog" onClose={close}><div className="dialog-body form-fields">
     <div className="field-grid">
@@ -46,7 +48,8 @@ export function NutritionStats({ date, close }: { date: string; close: () => voi
       </select></label>
     </div>
     {readings ? <>
-      <p className="nutrition-average">日均{label} <strong>{displayNumber(average)} {unit}</strong></p>
+      <p className="nutrition-average">{recorded.length
+        ? <>有记录的 {recorded.length} 天平均{label} <strong>{displayNumber(average)} {unit}</strong></> : <>这段时间还没有{label}记录</>}</p>
       <div className="nutrition-trend">{readings.map(({ day, value }) => <div key={day}>
         <span>{day.slice(5)}</span><span className="nutrition-trend-track" aria-hidden="true"><i style={{ width: `${value * 100 / max}%` }} /></span>
         <strong>{displayNumber(value)}</strong>

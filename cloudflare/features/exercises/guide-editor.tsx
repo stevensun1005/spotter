@@ -23,7 +23,10 @@ export function GuideEditor({ value, busy, save }: {
       return;
     }
     setError("");
-    save({ ...draft, description: draft.description.trim(), steps: lines });
+    // A part that is chosen but not yet added is meant to be saved too.
+    const muscles = muscle ? { ...draft.muscles, [muscle]: role } : draft.muscles;
+    setDraft({ ...draft, muscles }); setMuscle("");
+    save({ ...draft, muscles, description: draft.description.trim(), steps: lines });
   }
   return <details className="card padded custom-guide">
     <summary>{value ? "修改我的动作指南" : "填写动作指南"}</summary>

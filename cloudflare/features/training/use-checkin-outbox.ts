@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  hasWorkoutCheckinKey, isCheckinQueued, queueCheckin, readCheckins, replayCheckin,
+  checkinRejected, discardCheckin, hasWorkoutCheckinKey, isCheckinQueued, queueCheckin, readCheckins, replayCheckin, setCheckinRejected,
   type CheckinReceipt, type CheckinUpload, type QueuedCheckin,
 } from "./checkin-outbox";
 
@@ -26,17 +26,35 @@ export function useCheckinOutbox(
     if (!owner) return;
     for (const item of load()) {
       if (!navigator.onLine) break;
+      if (item.rejected) continue;
       const flightKey = owner + ":" + item.id;
       if (inFlight.current.has(flightKey)) continue;
       inFlight.current.add(flightKey);
       try {
         const received = await replayCheckin(localStorage, owner, item.id, send);
         if (received) receive(received);
-      } catch { /* Keep the local check-in available for the next successful sync. */ }
-      finally { inFlight.current.delete(flightKey); }
+      } catch (reason) {
+        // Keep the local check-in available for the next successful sync, or for the user when the server refused it.
+        if (checkinRejected(reason)) {
+          try { setCheckinRejected(localStorage, owner, item.id, (reason as Error).message); }
+          catch { /* Without storage the check-in stays queued as it is. */ }
+        }
+      } finally { inFlight.current.delete(flightKey); }
     }
     load();
   }, [load, owner, receive, send]);
+
+  const retry = useCallback((id: string) => {
+    if (!owner) return;
+    setCheckinRejected(localStorage, owner, id, undefined);
+    void flush();
+  }, [flush, owner]);
+
+  const discard = useCallback((id: string) => {
+    if (!owner) return;
+    discardCheckin(localStorage, owner, id);
+    load();
+  }, [load, owner]);
 
   const enqueue = useCallback((id: string, receipt: CheckinReceipt) => {
     if (!owner) throw new Error("请登录后保存。");
@@ -75,5 +93,5 @@ export function useCheckinOutbox(
     };
   }, [flush, owner, refresh]);
 
-  return { pending: pending.filter((entry) => entry.owner === owner), enqueue, has };
+  return { pending: pending.filter((entry) => entry.owner === owner), enqueue, has, retry, discard };
 }

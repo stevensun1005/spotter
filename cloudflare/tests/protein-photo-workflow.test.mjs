@@ -6,7 +6,7 @@ registerHooks({ resolve(specifier, context, next) {
   if (specifier.startsWith("@/")) {
     return next(new URL("../" + specifier.slice(2) + ".ts", import.meta.url).href, context);
   }
-  if (specifier === "./protein-photo-intent") return next(specifier + ".ts", context);
+  if (specifier === "./protein-photo-intent" || specifier === "./limits") return next(specifier + ".ts", context);
   return next(specifier, context);
 } });
 const { parseProteinPhotoIntent } = await import("../features/ai-coach/protein-photo-intent.ts");

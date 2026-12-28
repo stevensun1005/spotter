@@ -101,6 +101,12 @@ test("initialization fills only missing workout settings and independent patches
     result(post({ defaultRest: 0 })),
   ]);
   assert.deepEqual(await result(workout.GET(request)), { owner: account, preferences: { gyms, defaultUnit: "kg", defaultRest: 0 } });
+  // A page that was opened before another gym was added sends a list without it.
+  const hotel = { id: "hotel", name: "Hotel", gear: ["bench"] };
+  await result(post({ gyms: { active: "hotel", profiles: [...gyms.profiles, hotel] } }));
+  const home = { ...gyms.profiles[0], gear: ["band"] };
+  assert.deepEqual((await result(post({ gyms: { active: "home", profiles: [home] } }))).preferences.gyms, { active: "home", profiles: [home, hotel] });
+  runtime.env.DB.prepare("UPDATE personal_library SET payload = json_set(payload, '$.values.gyms', json(?))").bind(JSON.stringify(gyms)).execute();
   await result(post({ gyms: { ...gyms, active: "unknown" } }), 400);
   await result(post({ defaultRest: 90 }, { expectedOwner: second }), 403);
   assert.deepEqual((await result(workout.GET(request))).preferences, { gyms, defaultUnit: "kg", defaultRest: 0 });

@@ -8,9 +8,15 @@ import { exportBackup, importBackup } from "@/features/data/server";
 
 export const dynamic = "force-dynamic";
 
+const requireOwner = (query: URLSearchParams, owner: string) => {
+  const expected = query.get("expectedOwner");
+  if (expected !== null && expected !== owner) throw new HttpError(409, "登录账号已切换，请重新打开数据设置。");
+};
+
 export const GET = api(async (request) => {
   const account = await requireAccount();
   const query = new URL(request.url).searchParams;
+  requireOwner(query, account.id);
   const scope = scopeSchema.safeParse(query.get("scope") ?? "all");
   const dates = dateBounds.safeParse({ from: query.get("from") ?? undefined, to: query.get("to") ?? undefined });
   if (!scope.success || !dates.success) throw new HttpError(400, "数据类别或日期范围无效。");
@@ -31,8 +37,7 @@ export const GET = api(async (request) => {
 
 export const POST = api(async (request) => {
   const account = await requireAccount();
-  const expectedOwner = new URL(request.url).searchParams.get("expectedOwner");
-  if (expectedOwner !== null && expectedOwner !== account.id) throw new HttpError(409, "登录账号已切换，请重新打开数据设置。");
+  requireOwner(new URL(request.url).searchParams, account.id);
   const file = await readJson(request, backupSchema, backupLimit);
-  return json(await importBackup(account.id, file));
+  return json(await importBackup(account.id, file, { revivePlans: true }));
 });

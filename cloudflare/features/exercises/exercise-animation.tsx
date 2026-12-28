@@ -5,7 +5,8 @@ import { Pause, Play } from "lucide-react";
 import { catalogAsset } from "./open-gym";
 import { MotionCanvas } from "./motion-canvas";
 import { flowCover, poseFrame, videoPoster } from "./catalogue-demo";
-import { slowFrameMs, type Illustration } from "./motion-data";
+import type { Illustration } from "./motion-data";
+import { slowFrameMs } from "./motion-drawing";
 
 type Motion = { viewBox: string; frames: { paths: string[]; transform: string }[]; sequence: number[]; ms: number };
 

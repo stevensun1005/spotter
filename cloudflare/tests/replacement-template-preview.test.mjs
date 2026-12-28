@@ -59,6 +59,14 @@ test("the real flat barbell bench list prioritizes common variants and omits for
   assert.equal(sameReplacementStation(standard, reverseBand, "杠铃区 · 深蹲架 · 弹力带"), true);
 });
 
+test("replacing A2 keeps a superset that is only named in the move names", () => {
+  const exercises = [move("A1 上斜哑铃卧推"), move("A2 坐姿划船"), move("深蹲")];
+  const next = defaultCatalogMove({ name: "绳索下拉", catalogueId: "0198" }, byId.get("0198"), exercises[1]);
+  assert.equal(next.sourceSlot, "A2");
+  const { block } = replacementPlan({ plan: plan(exercises), index: 1 }, next);
+  assert.deepEqual([block.moves, block.slots, block.rounds], [[0, 1], ["A1", "A2"], 3]);
+});
+
 test("cable fixtures distinguish reviewed rope and straight-bar options on the same machine", () => {
   const rope = byId.get("0176");
   const straight = byId.get("0201");

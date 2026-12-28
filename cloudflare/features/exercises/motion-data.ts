@@ -154,8 +154,6 @@ export type Illustration = {
   duration?: number;
 };
 
-export const slowFrameMs = (ms: number) => Math.round(ms * 2);
-
 const key = (name: string) => parsePlanMove(name).name.normalize("NFKC").toLowerCase().replace(/\s+/g, "");
 const byName = new Map(Object.entries(illustrations).map(([name, item]) => [key(name), item as Illustration]));
 export function motionFor(...names: (string | undefined)[]) {

@@ -67,6 +67,7 @@ test("automatic heart attachment matches the owner's workout window and never ov
 
 test("documented custom exercises use the same cover as their demo and participate in filters", async () => {
   const { customCatalogueEntry, customCover, matchesCustomArea } = await import("../features/exercises/custom-catalogue.ts");
+  const motions = await import("../features/exercises/motion-data.ts");
   const { exerciseAreaOptions } = await import("../features/exercises/catalogue-areas.ts");
   const { guideClassifications } = await import("../features/exercises/custom-catalogue-classifications.ts");
   const { catalogueCover } = await import("../features/exercises/catalogue-demo.ts");
@@ -75,7 +76,7 @@ test("documented custom exercises use the same cover as their demo and participa
   const read = (path) => JSON.parse(readFileSync(new URL(path, root), "utf8"));
   const data = read("public/open-gym/index.json");
   const guides = read("features/exercises/training-guides.json");
-  const entries = Object.keys(guides).map((name) => customCatalogueEntry(name, undefined, data));
+  const entries = Object.keys(guides).map((name) => customCatalogueEntry(name, undefined, data, motions));
   for (const entry of entries) {
     assert.ok(Object.hasOwn(guideClassifications, entry.name), entry.name);
     assert.ok(exerciseAreaOptions.some(({ id }) => id === entry.area), entry.name);
@@ -92,14 +93,16 @@ test("documented custom exercises use the same cover as their demo and participa
   const cable = filterRows(entries, { query: "单臂绳索开胸转体", part: "back", type: "mobility",
     equipment: "cable", terms: [], any: false, gear: [] }).rows;
   assert.deepEqual(cable.map(({ name }) => name), ["单臂绳索开胸转体"]);
+  const search = { query: "单臂绳索开胸转体", part: "", type: "", equipment: "", terms: [], any: false };
+  assert.equal(filterRows(entries, { ...search, gear: ["dumbbell"] }).rows.length, 1, "the gear filter keeps the person's own moves");
 
   const name = "合成动作甲";
-  const original = customCatalogueEntry(name, blankProfile(name), data);
+  const original = customCatalogueEntry(name, blankProfile(name), data, motions);
   assert.ok(matchesCustomArea(original, "custom:unclassified"));
   assert.equal(customCover(original), undefined);
   const personal = exerciseProfile.parse({ ...blankProfile(name), versionOf: "杠铃卧推",
     classification: { area: "shoulders:rotator cuff", equipment: "dumbbell", type: "strength" } });
-  const classified = customCatalogueEntry(name, personal, data);
+  const classified = customCatalogueEntry(name, personal, data, motions);
   assert.ok(matchesCustomArea(classified, "shoulders:rotator cuff"));
   assert.equal(matchesCustomArea(classified, "custom:unclassified"), false);
   assert.equal(classified.equipment, "dumbbell");
@@ -109,11 +112,13 @@ test("documented custom exercises use the same cover as their demo and participa
 test("the custom hamstring sweep stays upright with a straight front leg on both sides", async () => {
   const { customCatalogueEntry, customCover } = await import("../features/exercises/custom-catalogue.ts");
   const { exerciseDemo } = await import("../features/exercises/catalogue-demo.ts");
+  const motions = await import("../features/exercises/motion-data.ts");
   const { researchedGuide } = await import("../features/exercises/guidance.ts");
   const name = "腘绳肌扫地式活动";
-  const entry = customCatalogueEntry(name, undefined, undefined);
+  const entry = customCatalogueEntry(name, undefined, undefined, motions);
   const motion = entry.demo.illustration;
-  assert.equal(exerciseDemo(name, name, undefined, true).illustration, motion);
+  assert.equal(exerciseDemo(name, name, undefined, true, motions).illustration, motion);
+  assert.equal(exerciseDemo(name, name, undefined, true, undefined), undefined, "no borrowed demo while the motions still load");
   assert.match(customCover(entry), /^data:image\/svg\+xml,/);
   for (const frame of motion.frames) {
     const [head, shoulder, hip] = frame;
@@ -221,6 +226,64 @@ test("wearable adapters import heart rate within the selected workout", async ()
   await assert.rejects(importHeartFile(new File([tcx], "ride.tcx"), { from: to, to: to + 1000 }), /时间吻合/);
 });
 
+test("heart files: one device per Apple export, spreadsheet times, and errors that say what was compared", async () => {
+  const from = Date.parse("2026-11-23T20:00:00Z");
+  const window = { from, to: from + 60 * 60_000 };
+  const record = (source, device, minute, bpm) => `<Record type="HKQuantityTypeIdentifierHeartRate" sourceName="${source}" ` +
+    `device="&lt;&lt;HKDevice: 0x28${minute}aa&gt;, ${device}&gt;" startDate="2026-11-23 15:${String(minute).padStart(2, "0")}:00 -0500" value="${bpm}"/>`;
+  const strap = [1, 2, 3, 4].map((minute) => record("Strap", "name:H10, model:H10", minute, 150));
+  const watch = [1, 5].map((minute) => record("Li &amp; Co’s Apple Watch", "name:Apple Watch, model:Watch, hardware:Watch6,1", minute, 120));
+  const xml = "<HealthData>" + [strap[0], watch[0], ...strap.slice(1), watch[1]].join("") + "</HealthData>";
+
+  // The archive of a Chinese phone holds 导出.xml. The clinical copy and the Mac's hidden files are not the export.
+  const archive = zipSync({ "apple_health_export/导出.xml": strToU8(xml), "apple_health_export/导出_cda.xml": strToU8("ignored"),
+    "__MACOSX/apple_health_export/._导出.xml": strToU8("ignored") });
+  const percents = [];
+  const data = await importHeartFile(new File([archive], "导出.zip"), window, (percent) => percents.push(percent));
+  assert.deepEqual(data.samples.map((item) => item.bpm), [120, 120], "readings of the strap are not mixed in");
+  assert.equal(data.sourceName, "Li & Co’s Apple Watch");
+  assert.equal(percents.at(-1), 100);
+  assert.ok(heartSchema.safeParse(data).success);
+  const chest = await importHeartFile(new File([strap.join("") + record("Phone", "name:iPhone", 9, 90)], "导出.xml"), window);
+  assert.deepEqual([chest.samples.length, chest.sourceName], [4, "Strap"], "without a watch, the device with most readings");
+
+  const csv = async (...lines) => (await importHeartFile(new File([lines.join("\n")], "watch.csv"), window)).samples.map((item) => item.at - from);
+  assert.deepEqual(await csv("time,timezone,bpm", "2026/11/23 15:05,UTC-05:00,121"), [5 * 60_000]);
+  assert.deepEqual(await csv("time,bpm", "2026-11-23 20:05:01.123456 UTC,121"), [5 * 60_000 + 1123]);
+  assert.deepEqual(await csv("Date,Time,Timezone,Heart rate", "2026/11/23,15:06:00,-0500,122"), [6 * 60_000]);
+  assert.deepEqual(await csv("date,time,timezone,bpm", "2026-11-23 15:06:00,15:06:00,-0500,122"), [6 * 60_000], "a full time in the date column is not doubled");
+  await assert.rejects(csv("time,bpm", "Nov 23 3pm,121"), /读不懂文件里的时间「Nov 23 3pm」/);
+  await assert.rejects(csv("time,bpm", "2026-11-24T20:05:00Z,121", "2026-11-24T20:15:00Z,121"),
+    /时间吻合的心率。这次训练记录的时间是 11\/2[34] \d\d:00–(?:11\/24 )?\d\d:00，文件里的心率是 11\/2[45] \d\d:05–\d\d:15/);
+  await assert.rejects(importHeartFile(new File([xml], "export.xml"), { from: from - 1000, to: from - 1 }), /时间吻合/);
+});
+
+test("cardio typed in after it ended looks for heart rate over its whole length", async () => {
+  const { workoutWindow } = await import("../features/heart/model.ts");
+  const ended = Date.parse("2026-11-23T20:00:00Z");
+  const typed = { started: ended - 60_000, ended, minutes: 30, cardio: { activity: "running", durationSeconds: 1800 } };
+  assert.deepEqual(workoutWindow(typed), { from: ended - 1_800_000, to: ended });
+  assert.deepEqual(workoutWindow({ ...typed, started: ended - 2_000_000 }), { from: ended - 2_000_000, to: ended });
+  assert.deepEqual(workoutWindow({ ...typed, cardio: undefined }), { from: ended - 60_000, to: ended });
+});
+
+test("a cardio share card shows time and distance instead of zero sets", async () => {
+  const { shareSummary } = await import("../features/share/model.ts");
+  const plan = { title: "晨跑", date: "2026-11-23", category: "有氧", minutes: 30, shared: false, video: "", exercises: [] };
+  const base = { ...training.startSession({ ...plan, exercises: [{ name: "x", sets: 1, reps: 1, weight: 0, unit: "kg", seconds: 0 }] }, "p", plan.date),
+    plan, rows: [], minutes: 32 };
+  const cardio = { activity: "running", durationSeconds: 1930, distanceKm: 5.02, speedKmh: 9.4, incline: { kind: "percent", value: 1 } };
+  const log = { id: "run", kind: "log", owner: "me", data: { ...base, cardio } };
+  const run = shareSummary({ log, logs: [log], owner: "me", merge: false });
+  assert.equal(run.cardio, true);
+  assert.deepEqual(run.tiles, [{ amount: "32", label: "分钟 · 时长" }, { amount: "5.02", label: "km · 距离" }, { amount: "9.4", label: "km/h · 速度" }]);
+  assert.deepEqual(run.workouts[0].moves.map(({ name, sets }) => [name, sets]), [["跑步", ["32 分钟 10 秒", "距离 5.02 km", "速度 9.4 km/h", "坡度 1%"]]]);
+  const lifting = { ...log, id: "lift", data: { ...base, minutes: 10 } };
+  const both = shareSummary({ log, logs: [log, lifting], owner: "me", merge: true });
+  assert.equal(both.cardio, false);
+  assert.equal(both.tiles[1].label, "组 · 已完成");
+});
+
 test("workout clock excludes time away and refreshed plans preserve actual sets", async () => {
   const { pauseClock, resumeClock, workoutElapsed } = await import("../features/training/clock.ts");
   const { refreshDraftPlan } = await import("../features/training/refresh-plan.ts");
@@ -283,6 +346,10 @@ test("complete openGym snapshot keeps IDs, translations, filtering and artwork s
   assert.ok(slider);
   assert.ok(filterRows(rows, { query: "", part: "", type: "", equipment: "exercise sliders", terms: [], any: true, gear: [] })
     .rows.some((entry) => entry.id === slider.id));
+  // Other everyday names of the same movement find it too.
+  for (const [query, found] of [["弓箭步蹲", "弓步蹲"], ["史密斯机深蹲", "史密斯深蹲"], ["哑铃保加利亚蹲", "哑铃保加利亚分腿蹲"], ["绳索臀后踢", "绳索跪姿臀部后踢"]]) {
+    assert.ok(filterRows(rows, { query, part: "", type: "", equipment: "", terms: [], any: true, gear: [] }).rows.some(({ name }) => name === found), query);
+  }
   for (const [name, id] of [["后脚抬高分腿蹲", "2290"], ["哑铃胸前屈肘伸臂", "0436"], ["站姿哑铃推肩", "0426"]]) {
     assert.equal(plannedCatalogueExercise(data, { name })?.id, id);
     assert.ok(spotterCatalogueVideo(id), id);
@@ -349,6 +416,26 @@ test("workout circuits alternate by round, skip missing sets, and finish before 
   assert.deepEqual(training.sessionSchema.parse(adjusted), adjusted);
 });
 
+test("numbered names alternate as a superset, and a warm-up is finished first", async () => {
+  const { groupLabel, nextSet, restFor } = await import("../features/training/sequence.ts");
+  const move = (name, more = {}) => ({ name, sets: 2, weight: 20, unit: "kg", reps: 10, seconds: 0, ...more });
+  const order = (exercises) => {
+    const plan = { exercises };
+    const rows = exercises.map(({ sets }) => Array.from({ length: sets }, () => ({ done: false })));
+    const names = [];
+    for (let at = nextSet(plan, rows); at; at = nextSet(plan, rows, at)) { rows[at.move][at.row].done = true; names.push(exercises[at.move].name.split(" ")[0] + "-" + (at.row + 1)); }
+    return names.join(" ");
+  };
+  assert.equal(order([move("A1 哑铃卧推"), move("A2 坐姿划船"), move("B1 弯举")]), "A1-1 A2-1 A1-2 A2-2 B1-1 B1-2");
+  assert.equal(order([move("W1 开合跳"), move("W2 弹力带拉开")]), "W1-1 W1-2 W2-1 W2-2");
+  assert.equal(order([move("空杆", { block: "A", sourceSlot: "A-warmup" }), move("卧推", { block: "A", sourceSlot: "A1" }), move("划船", { block: "A", sourceSlot: "A2" })]),
+    "空杆-1 空杆-2 卧推-1 划船-1 卧推-2 划船-2");
+  assert.deepEqual([move("卧推"), move("A1 卧推"), move("卧推", { block: "B-2" }), move("W1 开合跳")].map(groupLabel), [undefined, "A", "B-2", undefined]);
+  // Between the movements of a round the default is the longest rest, and a movement may ask for less.
+  const between = (restSeconds) => restFor({ defaultRestSeconds: 60, exercises: [move("A1 卧推", { restSeconds }), move("A2 划船", { restSeconds: 90 })] }, { move: 0, row: 0 }, { move: 1, row: 0 }).seconds;
+  assert.deepEqual([0, 10, 90, undefined].map(between), [0, 10, 60, 60]);
+});
+
 test("clean exercise labels and regrouped plans preserve previously completed sets", async () => {
   const { refreshDraftPlan } = await import("../features/training/refresh-plan.ts");
   const { parsePlanMove } = await import("../features/exercises/move-name.ts");
@@ -373,6 +460,18 @@ test("clean exercise labels and regrouped plans preserve previously completed se
   assert.equal(refreshed.rows[1][0].done, false);
   assert.deepEqual(refreshed.rows[2][0], session.rows[1][0]);
   assert.equal(refreshDraftPlan(refreshed, latest), refreshed);
+});
+
+test("a long file keeps its highest and lowest reading when the others are thinned out", async () => {
+  const { sampleCollection } = await import("../features/heart/model.ts");
+  const from = Date.parse("2026-12-24T10:00:00Z");
+  const readings = sampleCollection({ from, to: from + 5_400_000 });
+  for (let second = 0; second <= 5400; second++) readings.add(from + second * 1000, second === 1234 ? 61 : second === 4321 ? 183 : 120);
+  const heart = readings.collect("csv");
+  assert.ok(heartSchema.safeParse(heart).success);
+  assert.ok(heart.samples.length <= 720);
+  assert.deepEqual([heart.minimum, heart.maximum, heart.average], [61, 183, 120]);
+  assert.deepEqual([Math.min, Math.max].map((pick) => pick(...heart.samples.map(({ bpm }) => bpm))), [61, 183]);
 });
 
 test("period statistics keep unit conversions, hot spots, and previous periods consistent", async () => {
@@ -494,12 +593,14 @@ test("catalogue demos follow the selected exercise and apply only reviewed corre
 
 test("catalogue cards use the same reviewed media as the selected exercise", async () => {
   const { catalogueDemo, catalogueCover } = await import("../features/exercises/catalogue-demo.ts");
+  const { spotterCatalogueVideo } = await import("../features/exercises/catalogue-video.ts");
   const { catalogueMotion } = await import("../features/exercises/motion-data.ts");
   const { rows } = JSON.parse(readFileSync(new URL("../public/open-gym/index.json", import.meta.url), "utf8"));
   for (const row of rows) {
     const demo = catalogueDemo(row);
     const base = "/open-gym/spotter-3d/" + row.id;
     assert.equal(demo.video, base + ".mp4", row.id);
+    assert.equal(spotterCatalogueVideo(row.id), demo.video, "the server's list of films has " + row.id);
     assert.equal(catalogueCover(demo), base + ".jpg", row.id);
   }
   const { illustration } = catalogueMotion(rows.find(({ id }) => id === "2204"));
@@ -523,7 +624,8 @@ test("reviewed catalogue names keep existing workouts linked", async () => {
 });
 
 test("exercise animations slow existing loops and keep plan variants distinct", async () => {
-  const { exerciseMotion, slowFrameMs } = await import("../features/exercises/motion-data.ts");
+  const { exerciseMotion } = await import("../features/exercises/motion-data.ts");
+  const { slowFrameMs } = await import("../features/exercises/motion-drawing.ts");
   assert.equal(slowFrameMs(180), 360);
   assert.equal(exerciseMotion("上斜俯卧哑铃展臂", "上斜俯卧哑铃展臂").id, "0326");
   const single = exerciseMotion("哑铃单臂站姿锤式弯举", "哑铃单臂站姿锤式弯举", undefined, "1671", true);
@@ -557,9 +659,7 @@ test("today's merged poster uses only the owner's completed sets and selected he
   const summary = shareSummary(scope);
   assert.deepEqual(summary.workouts.map((workout) => workout.id), ["a", "b"]);
   assert.deepEqual(summary.workouts[0].moves[0].sets, ["38.75 lb × 10 次"]);
-  assert.equal(summary.sets, 2);
-  assert.equal(summary.minutes, 24);
-  assert.ok(Math.abs(summary.volume - 775 * 0.45359237) < 0.01);
+  assert.deepEqual(summary.tiles, [{ amount: "24", label: "分钟 · 时长" }, { amount: "2", label: "组 · 已完成" }, { amount: "352", label: "kg · 容量" }]);
   assert.equal(researchedGuide(plan.exercises[0].name).muscles.triceps, 100);
   assert.equal(summary.primary.triceps, 2);
   const heart = { source: "apple", from: data.started, to: data.started + 1000, samples: [{ at: data.started, bpm: 125 }] };
@@ -597,7 +697,7 @@ test("share headings use workout slots and all volume views count logged sides o
   const expected = 160 + 152 + 160 + 80 + 160 + 80;
   assert.equal(training.sessionTotals(data).volume, expected);
   assert.equal(summarize([log], [], "all").total.volume, expected);
-  assert.equal(share.volume, expected);
+  assert.equal(share.tiles[2].amount, String(expected));
   assert.equal(exerciseHistory("绳索单臂划船", [log], "me")[0].volume, 152);
   assert.equal(exerciseHistory("绳索单臂划船", [log], "me")[0].weight, 12);
   const moves = share.workouts[0].moves;
@@ -652,7 +752,7 @@ test("share anatomy uses completed working volume, including load on both sides 
   const bodyLog = { ...log, data: { ...data, rows: data.rows.map((lines, i) =>
     lines.map((line) => ({ ...line, done: i === 4 }))) } };
   const body = shareSummary({ ...input, log: bodyLog });
-  assert.equal(body.volume, 0);
+  assert.equal(body.tiles[2].amount, "0");
   assert.equal(body.muscles.abs, 100);
   assert.ok(body.muscles.obliques < 35);
 });
@@ -705,4 +805,17 @@ test("optional protein preferences and check-ins survive private backups", async
   assert.equal(scopeBackup(backup, "training").training[0].data.proteinShake, true);
   assert.deepEqual(scopeBackup(backup, "training").library, [enabled]);
   assert.deepEqual(scopeBackup(backup, "nutrition").library, []);
+});
+
+test("sets added by hand stay after the plan is read again", async () => {
+  const { refreshDraftPlan } = await import("../features/training/refresh-plan.ts");
+  const plan = {
+    title: "卧推训练", date: "2026-11-23", category: "力量训练", minutes: 45, shared: false, video: "",
+    exercises: [{ name: "杠铃卧推", sets: 2, reps: 6, seconds: 0, weight: 25, unit: "kg" }],
+  };
+  const started = training.startSession(plan, "test", plan.date);
+  started.rows[0].push({ ...started.rows[0][1] }, { ...started.rows[0][1] });
+  started.rows[0][0].done = true;
+  assert.equal(refreshDraftPlan(started, { ...plan, exercises: [{ ...plan.exercises[0], sets: 3 }] }).rows[0].length, 4);
+  assert.equal(refreshDraftPlan(started, { ...plan, exercises: [{ ...plan.exercises[0], sets: 6 }] }).rows[0].length, 6);
 });

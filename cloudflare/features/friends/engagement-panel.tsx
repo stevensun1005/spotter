@@ -5,7 +5,7 @@ import { CalendarPlus, ChevronRight, Heart } from "lucide-react";
 import { errorText } from "@/shared/client";
 import { Dialog } from "@/shared/ui";
 import type { WorkoutAppointment } from "./appointments";
-import type { Friend } from "./model";
+import { rememberCalledOff } from "./seen-appointments";
 
 const endpoint = "/api/friends/engagement";
 const status = { pending: "待确认", accepted: "已约好", declined: "已婉拒", cancelled: "已取消" };
@@ -27,8 +27,11 @@ async function request<T>(options?: RequestInit): Promise<T> {
   return result as T;
 }
 
-export function EngagementButton({ kind, owner, buddy, openOwnLog }: {
-  kind: "cheers" | "appointments"; owner: string; buddy?: Friend; openOwnLog?: (id: string) => void;
+type Buddy = { id: string; name: string };
+
+export function EngagementButton({ kind, owner, buddy, waiting = false, openOwnLog, onChanged }: {
+  kind: "cheers" | "appointments"; owner: string; buddy?: Buddy; waiting?: boolean;
+  openOwnLog?: (id: string) => void; onChanged?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const title = kind === "cheers" ? "收到的加油" : "约下次训练";
@@ -38,17 +41,17 @@ export function EngagementButton({ kind, owner, buddy, openOwnLog }: {
     <section className="card padded friend-new">
       <button className="list-line friend-row" type="button" onClick={() => setOpen(true)}>
         <span className="tile mint"><Icon size={19} aria-hidden="true" /></span>
-        <span><strong>{title}</strong></span><ChevronRight size={18} aria-hidden="true" />
+        <span><strong>{title}{waiting && <span className="state-tag checked">有邀约待回复</span>}</strong></span><ChevronRight size={18} aria-hidden="true" />
       </button>
     </section>
-    {open && <EngagementDialog kind={kind} title={title} owner={owner} buddy={buddy} onClose={() => setOpen(false)}
+    {open && <EngagementDialog kind={kind} title={title} owner={owner} buddy={buddy} onClose={() => setOpen(false)} onChanged={onChanged}
       openOwnLog={openOwnLog && ((id) => { setOpen(false); openOwnLog(id); })} />}
   </>;
 }
 
-function EngagementDialog({ kind, title, owner, buddy, onClose, openOwnLog }: {
-  kind: "cheers" | "appointments"; title: string; owner: string; buddy?: Friend;
-  onClose: () => void; openOwnLog?: (id: string) => void;
+export function EngagementDialog({ kind, title, owner, buddy, onClose, openOwnLog, onChanged }: {
+  kind: "cheers" | "appointments"; title: string; owner: string; buddy?: Buddy;
+  onClose: () => void; openOwnLog?: (id: string) => void; onChanged?: () => void;
 }) {
   const [data, setData] = useState<Engagement>();
   const [attempt, setAttempt] = useState(0);
@@ -68,6 +71,10 @@ function EngagementDialog({ kind, title, owner, buddy, onClose, openOwnLog }: {
     return () => controller.abort();
   }, [owner, attempt]);
 
+  useEffect(() => {
+    if (kind === "appointments" && data) rememberCalledOff(owner, data.appointments);
+  }, [kind, owner, data]);
+
   async function mutate(body: object, message: string) {
     if (busy) return false;
     setBusy(true);
@@ -75,14 +82,18 @@ function EngagementDialog({ kind, title, owner, buddy, onClose, openOwnLog }: {
     setNotice("");
     try {
       const result = await request<Pick<Engagement, "appointments">>({
-        method: "POST", headers: { "Content-Type": "application/json" },
+        method: "POST", headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(12000),
         body: JSON.stringify({ ...body, expectedOwner: owner }),
       });
       setData((current) => ({ cheers: current?.cheers ?? [], appointments: result.appointments }));
       setNotice(message);
+      onChanged?.();
       return true;
     } catch (reason) {
       setError(errorText(reason));
+      // The invitation was answered or cancelled elsewhere, or the answer was lost.
+      setAttempt((value) => value + 1);
+      onChanged?.();
       return false;
     } finally { setBusy(false); }
   }
@@ -149,7 +160,7 @@ function EngagementDialog({ kind, title, owner, buddy, onClose, openOwnLog }: {
                 {workout.title}<ChevronRight size={14} aria-hidden="true" />
               </button>
             : <span key={workout.id}>{workout.title}</span>)}
-        </article>) : <p className="empty-copy">这段时间还没有收到加油。</p>}
+        </article>) : <p className="empty-copy">还没有好友给你的打卡加油。搭子在首页给你的加油不列在这里。</p>}
       </>}
     </div>
   </Dialog>;

@@ -38,7 +38,13 @@ export const planningTools = [
 ] as const;
 export type PlanningToolName = typeof planningTools[number]["name"];
 export function isPlanningTool(name: unknown): name is PlanningToolName { return planningTools.some((tool) => tool.name === name); }
-const programInput = z.object({ profileRef: profileRefSchema, program: programSchema, revision: z.string().uuid().nullable() }).strict();
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+/** The published schema gives these plan fields a default, as for single plans. */
+const programWithDefaults = z.preprocess((program) => isRecord(program) && Array.isArray(program.sessions)
+  ? { ...program, sessions: program.sessions.map((session) => isRecord(session) && isRecord(session.plan)
+    ? { ...session, plan: { minutes: 0, shared: false, video: "", exercises: [], ...session.plan } } : session) }
+  : program, programSchema);
+const programInput = z.object({ profileRef: profileRefSchema, program: programWithDefaults, revision: z.string().uuid().nullable() }).strict();
 const programPreview = z.object({ profileRef: profileRefSchema, programId: z.string().uuid(), revision: z.string().uuid() }).strict();
 const programCommit = programPreview.extend({ previewToken: z.string().regex(/^[a-f0-9]{64}$/), confirmed: z.literal(true) }).strict();
 const previewInput = z.object({ profileRef: profileRefSchema, draftId: z.string().uuid() }).strict();

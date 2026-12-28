@@ -1,5 +1,5 @@
 import { Decoder, Stream } from "@garmin/fitsdk";
-import { matchingSummary, sampleCollection, sourceSummary, type TimeWindow } from "./model";
+import { matchingSummary, sampleCollection, sourceSummary, timeMismatch, type TimeWindow } from "./model";
 
 function timestamp(value: unknown) {
   return value instanceof Date ? value.getTime() : NaN;
@@ -14,6 +14,8 @@ export function readFit(bytes: ArrayBuffer, window: TimeWindow) {
   for (const record of messages.recordMesgs ?? []) {
     if (typeof record.heartRate === "number") samples.add(timestamp(record.timestamp), record.heartRate);
   }
-  return samples.collect("fit") ?? matchingSummary(window, (messages.sessionMesgs ?? []).map((record) =>
+  const data = samples.collect("fit") ?? matchingSummary(window, (messages.sessionMesgs ?? []).map((record) =>
     sourceSummary("fit", timestamp(record.startTime), timestamp(record.timestamp), record.avgHeartRate, record.maxHeartRate)));
+  if (!data) throw timeMismatch(window, samples.outside());
+  return data;
 }

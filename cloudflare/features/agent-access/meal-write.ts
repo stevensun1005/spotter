@@ -1,7 +1,8 @@
 import { z } from "zod";
 import { profileRefSchema } from "@/features/agent/profile";
 import { mealTypes, nutritionEntry } from "@/features/library/model";
-import { dateSchema } from "@/shared/dates";
+import { HttpError } from "@/server/http";
+import { asDate, dateSchema } from "@/shared/dates";
 import { importAgentRecords } from "./records";
 import type { AgentPrincipal } from "./model";
 
@@ -26,7 +27,7 @@ export const mealWriteInput = z.object({
 export const mealWriteTool = {
   name: "add_spotter_meals",
   title: "添加餐食",
-  description: "用户明确要求记餐后，向当前账号的指定日期和餐次追加 1–20 项。每项用 UUID，重试重复使用原 ID。热量为千卡，宏量营养和份量为克。",
+  description: "用户明确要求记餐后，向当前账号的指定日期和餐次追加 1–20 项，日期最晚为一周后。每项用 UUID，重试重复使用原 ID。热量为千卡，宏量营养和份量为克。",
   inputSchema: {
     type: "object", additionalProperties: false, required: ["profileRef", "confirmed", "meals"],
     properties: {
@@ -48,6 +49,10 @@ export const mealWriteTool = {
 } as const;
 
 export async function addAgentMeals(principal: AgentPrincipal, { profileRef, confirmed, meals }: z.infer<typeof mealWriteInput>) {
+  // An AI that gets the year wrong would store a meal where nobody finds it.
+  const last = asDate(Date.now() + (7 * 24 + 14) * 3_600_000, "UTC");
+  const later = meals.find(({ date }) => date > last);
+  if (later) throw new HttpError(400, "「" + later.name + "」的日期 " + later.date + " 在一周以后，请核对日期。");
   const library = meals.map(({ id, date, ...fields }) => ({
     kind: "nutrition" as const, id, date, entry: nutritionEntry.parse({ type: "meal", ...fields }),
   }));

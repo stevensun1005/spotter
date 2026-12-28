@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 import { z } from "zod";
-import { accountWorkoutPreferences } from "@/features/settings/account-workout-model";
+import { accountWorkoutPreferences, keepOtherGyms, type AccountWorkoutPreferences } from "@/features/settings/account-workout-model";
 import { requireAccount } from "@/server/account";
 import { api, HttpError, json, readJson } from "@/server/http";
 
@@ -13,13 +13,16 @@ const update = z.object({
   initialize: z.boolean().optional(),
 }).strict();
 
+async function storedPreferences(db: D1Database, owner: string): Promise<AccountWorkoutPreferences> {
+  const row = await db.prepare("SELECT payload FROM personal_library WHERE owner=? AND kind=? AND id=?")
+    .bind(owner, kind, kind).first<{ payload: string }>();
+  return row ? accountWorkoutPreferences.parse(JSON.parse(row.payload).values) : {};
+}
+
 export const GET = api(async () => {
   const { id } = await requireAccount();
   if (!env.DB) throw new HttpError(503, "训练偏好暂时无法同步。");
-  const row = await env.DB.prepare("SELECT payload FROM personal_library WHERE owner=? AND kind=? AND id=?")
-    .bind(id, kind, kind).first<{ payload: string }>();
-  const preferences = row ? accountWorkoutPreferences.parse(JSON.parse(row.payload).values) : {};
-  return json({ owner: id, preferences });
+  return json({ owner: id, preferences: await storedPreferences(env.DB, id) });
 });
 
 export const POST = api(async (request) => {
@@ -27,7 +30,10 @@ export const POST = api(async (request) => {
   if (!env.DB) throw new HttpError(503, "训练偏好暂时无法同步。");
   const input = await readJson(request, update, 24_000);
   if (input.expectedOwner !== id) throw new HttpError(403, "登录账号已切换，请重新打开设置。");
-  const payload = JSON.stringify({ kind, values: input.preferences });
+  const { gyms } = input.preferences;
+  const values = gyms && !input.initialize
+    ? { ...input.preferences, gyms: keepOtherGyms(gyms, (await storedPreferences(env.DB, id)).gyms) } : input.preferences;
+  const payload = JSON.stringify({ kind, values });
   const existing = "json_extract(personal_library.payload,'$.values')";
   const incoming = "json_extract(excluded.payload,'$.values')";
   const merge = input.initialize ? `json_patch(${incoming},${existing})` : `json_patch(${existing},${incoming})`;

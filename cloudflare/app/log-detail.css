@@ -7,7 +7,7 @@
 .log-detail-dialog .log-move:last-child { padding-block-end: 0; }
 .log-detail-dialog .log-move > div { display: grid; grid-template-columns: minmax(51px, auto) minmax(0, 1fr) 16px; align-items: start; gap: 8px; }
 .log-detail-dialog .log-move > div > span { overflow-wrap: anywhere; }
-.log-detail-dialog .log-move > div > svg { color: #40734a; }
+.log-detail-dialog .log-move > div > svg { color: var(--ink, #40734a); }
 .dialog-footer.log-detail-actions { flex-wrap: wrap; justify-content: start; gap: 6px; padding-bottom: max(10px, env(safe-area-inset-bottom)); }
 .log-detail-actions.dialog-footer > .button { min-width: 0; min-height: 42px; white-space: nowrap; }
 @media (max-width: 390px) {

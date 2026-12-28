@@ -122,11 +122,11 @@ function get(user) {
   runtime.user = user;
   return route.GET(new Request(origin + "/api/ai-coach"));
 }
-function post(user, body, suppliedOrigin = origin) {
+function post(user, body, suppliedOrigin = origin, extraHeaders = {}) {
   runtime.user = user;
   return route.POST(new Request(origin + "/api/ai-coach", {
     method: "POST",
-    headers: { "Content-Type": "application/json", ...(suppliedOrigin ? { Origin: suppliedOrigin } : {}) },
+    headers: { "Content-Type": "application/json", ...(suppliedOrigin ? { Origin: suppliedOrigin } : {}), ...extraHeaders },
     body: JSON.stringify({ expectedOwner: user?.userId, ...body }),
   }));
 }
@@ -149,6 +149,15 @@ function photoPost(user, body, suppliedOrigin = origin) {
 }
 const photoTool = (name, input) => () => providerMessage({ stop_reason: "tool_use", content: [{ type: "tool_use", name, input }] });
 
+test("replies are asked for and returned as plain text, without touching sums and ranges", async (t) => {
+  const { calls, respond } = setup(t);
+  const answer = "## 今天的安排\n**先练下肢**，再做核心：\n- 深蹲 4*8*60 公斤\n* 硬拉 3 组 8~12 次\n-5 公斤也可以\n2**3 不是加粗，1. 休息 60 秒";
+  respond(() => providerMessage({ stop_reason: "end_turn", content: [{ type: "text", text: answer }] }));
+  const { reply } = await checked(post(owner, chat));
+  assert.match(calls[0].system, /不用 Markdown/u);
+  assert.equal(reply, "今天的安排\n先练下肢，再做核心：\n深蹲 4*8*60 公斤\n硬拉 3 组 8~12 次\n-5 公斤也可以\n2**3 不是加粗，1. 休息 60 秒");
+});
+
 test("text meal logging estimates the confirmed meal in the same conversation", async (t) => {
   const { calls, respond, sqlite } = setup(t);
   const localDate = "2026-11-26";
@@ -166,6 +175,9 @@ test("text meal logging estimates the confirmed meal in the same conversation", 
   assert.equal(calls[0].tools[0].name, "prepare_meal_log");
   assert.match(calls[0].system, /不要声称已写入饮食/u);
   assert.ok(calls[0].messages[0].content.endsWith(JSON.stringify(messages)));
+
+  respond(photoTool("prepare_meal_log", { meal: "午餐", ...draft, estimate: "估".repeat(300) }));
+  assert.equal((await checked(post(owner, { ...chat, messages, mealLogging: { date: localDate } }))).mealAction.estimate, "估".repeat(240));
 
   respond(photoTool("ask_meal_log_details", { question: ask }));
   assert.deepEqual((await checked(post(owner, { ...chat, messages, mealLogging: { date: localDate } }))).mealAction,
@@ -510,7 +522,11 @@ test("AI coach enables every signed-in account when configured and validates ide
 
 test("product help uses verified web or iPhone navigation without spending message quota", async (t) => {
   const { calls, charged, seedMessages, sqlite } = setup(t);
-  const ask = (content) => post(owner, { ...chat, messages: [{ role: "user", content }], mealLogging: {} });
+  const askFrom = (headers) => (content) =>
+    post(owner, { ...chat, messages: [{ role: "user", content }], mealLogging: {} }, origin, headers);
+  // Browsers send Sec-Fetch-Mode with every request. The iPhone app does not.
+  const ask = askFrom({ "Sec-Fetch-Mode": "cors" });
+  const askOnPhone = askFrom({});
   seedMessages(owner, date, 200);
   const lunch = await checked(ask("怎么记录午餐？"));
   assert.match(lunch.reply, /网页版.*\n1\. 打开首页的饮食记录/u);
@@ -541,13 +557,21 @@ test("product help uses verified web or iPhone navigation without spending messa
     ["怎么拉黑好友？", /权限设置.*黑名单/su],
     ["在哪里举报用户？", /举报.*拉黑/su],
     ["训练中怎么开始动作倒计时？", /iPhone App.*开始计时/su],
-    ["怎么切换专注训练界面？", /iPhone App.*训练偏好 → 训练界面/su],
+    ["怎么切换专注训练界面？", /网页版.*训练布局/su],
     ["怎么删除账号？", /权限与隐私 → 删除账号/u],
     ["怎么退出登录？", /退出当前账号/u],
     ["怎么设置碳循环？", /跟随营养目标/u],
     ["营养目标在哪？", /手动填写/u],
   ]) {
     assert.match((await checked(ask(question))).reply, answer);
+  }
+  for (const [question, answer] of [
+    ["怎么切换专注训练界面？", /iPhone App.*训练偏好 → 训练界面/su],
+    ["怎么开通知？", /iPhone App.*允许 iPhone 通知/su],
+    ["怎么开通知", /iPhone App.*允许 iPhone 通知/su],
+    ["我在网页上怎么添加训练计划？", /网页版.*全部计划/su],
+  ]) {
+    assert.match((await checked(askOnPhone(question))).reply, answer);
   }
   const unknown = await checked(ask("训练搭子里在哪里看睡眠评分？"));
   assert.match(unknown.reply, /还没找到这个功能/u);
@@ -622,6 +646,19 @@ test("only opted-in, in-range and non-coaching plans from the signed-in account 
   await checked(post(second, { ...chat, includePlans: true }));
   assert.match(calls[3].messages[0].content[0].text, /PRIVATE_OTHER_ACCOUNT/);
   assert.doesNotMatch(calls[3].messages[0].content[0].text, /OWN_CALENDAR_PLAN|OWN_THIS_WEEK|PRIVATE_COACHING_ASSIGNMENT/);
+});
+
+test("a label outside its limits is left out instead of failing the whole draft", async (t) => {
+  const { respond } = setup(t);
+  const move = { ...exercise, block: "A".repeat(40), restSeconds: 900, repsMax: 1, targetRpe: 12, cue: "慢".repeat(300) };
+  respond(() => providerDraft({ ...plan, exercises: [move, { ...exercise, targetRpe: 8 }] }));
+  const { draft } = await checked(post(owner, { ...draftRequest, draftDays: 1 }));
+  const [first, second] = draft.plans[0].exercises;
+  for (const label of ["block", "restSeconds", "repsMax", "targetRpe"]) assert.equal(first[label], undefined, label);
+  assert.equal(first.cue, "慢".repeat(220));
+  assert.equal(second.targetRpe, 8);
+  respond(() => providerDraft({ ...plan, exercises: [{ ...exercise, sets: 99 }] }));
+  await checked(post(owner, { ...draftRequest, draftDays: 1 }), 502);
 });
 
 test("drafts are date-bounded, private, and repeatable without writing plans", async (t) => {
@@ -815,6 +852,30 @@ test("guided drafts validate selected conditions and authorization before the Cl
   }
   assert.equal(calls.length, 0);
   assert.equal(sqlite.prepare("SELECT COUNT(*) AS count FROM ai_coach_budget").get().count, 0);
+});
+
+test("drafts are told about rest days, and weeks without enough open days are refused before the Claude call", async (t) => {
+  const { sqlite, calls, respond } = setup(t);
+  const schedule = (values, account = owner) => sqlite.prepare("INSERT OR REPLACE INTO personal_library(owner,kind,id,day,payload,updated) VALUES(?,'schedule','schedule','',?,?)")
+    .run(account.userId, JSON.stringify({ kind: "schedule", values }), timestamp);
+  schedule({ weekdays: [5], dates: ["2026-11-27", "2026-12-20"] });
+  schedule({ weekdays: [0, 1, 2, 3, 4, 5, 6], dates: [] }, second);
+  await checked(post(owner, draftRequest));
+  const context = () => JSON.stringify(calls.at(-1).messages);
+  assert.match(context(), /不安排训练.*2026-11-27.*2026-11-28/);
+  assert.doesNotMatch(context(), /2026-12-20|2026-11-26/);
+  await checked(post(owner, chat));
+  assert.doesNotMatch(context(), /不安排训练/);
+
+  const dates = ["2026-11-25", "2026-11-29", "2026-12-02", "2026-12-06"];
+  respond(() => providerDrafts(dates.map((day) => ({ ...plan, date: day, minutes: 35 }))));
+  assert.equal((await checked(post(owner, guidedRequest))).draft.plans.length, 4);
+  assert.match(context(), /2026-11-27.*2026-11-28.*2026-12-05/);
+  const sent = calls.length;
+  schedule({ weekdays: [0, 1, 2, 3, 4], dates: ["2026-12-05"] });
+  const refused = await checked(post(owner, guidedRequest), 400);
+  assert.match(refused.error, /2026-12-02 至 2026-12-08 除去你设置的休息日只剩 1 天，排不下每周 2 次/);
+  assert.equal(calls.length, sent);
 });
 
 test("guided drafts use questionnaire data only, retain catalogue IDs and review on distinct scheduled dates", async (t) => {

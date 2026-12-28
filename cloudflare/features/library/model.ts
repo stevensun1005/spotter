@@ -8,7 +8,7 @@ import { exerciseAreaOptions } from "@/features/exercises/catalogue-areas";
 import { proteinPreference, proteinWarehouse } from "@/features/training/protein";
 import { measurements, recordedMetrics } from "@/features/body/measurements";
 import { bodyProfileItem } from "@/features/body/profile";
-import { maxFoodGrams } from "@/features/nutrition/foods";
+import { maxFoodGrams } from "@/features/nutrition/limits";
 import { nutritionActivity, nutritionGoal, nutritionPace, nutritionTrainingDays } from "@/features/nutrition/goal-estimate";
 import { carbDayItem, nutritionEnergyItem, nutritionPlanningItem } from "@/features/nutrition/nutrition-planning-schema";
 
@@ -94,6 +94,6 @@ export type LibraryItem = z.infer<typeof libraryItem>;
 export type LibraryRow = LibraryItem & { updated: string };
 export const libraryMutation = z.discriminatedUnion("action", [
   z.object({ action: z.literal("save"), data: libraryItem, revision: planRevisionSchema.nullable().optional(), expectedOwner: z.string().min(1).max(120).optional() }),
-  z.object({ action: z.literal("remove"), kind: z.enum(["template", "nutrition"]), id: uuid, revision: planRevisionSchema.optional(),
+  z.object({ action: z.literal("remove"), kind: z.enum(["template", "nutrition", "food"]), id: uuid, revision: planRevisionSchema.optional(),
     expectedOwner: z.string().min(1).max(120).optional() }),
 ]);

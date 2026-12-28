@@ -36,7 +36,13 @@ export async function writeAgentData(owner: string, tool: AgentWriteTool, args: 
     await checkPlanDates(db, owner, items);
     backup.training = items.map((item) => ({ ...item, kind: "plan" }));
     const dates = plans.map(({ date }) => date).sort();
-    return { ...await importBackup(owner, backup), from: dates[0], to: dates[dates.length - 1] };
+    const result = await importBackup(owner, backup);
+    // A deleted plan is not added again. Report it, or the caller would tell the user that the plan is on the calendar.
+    const deleted = result.skipped ? (await db.prepare(
+      "SELECT COUNT(*) AS count FROM entries WHERE owner = ? AND kind = 'deleted-plan' AND id IN (SELECT value FROM json_each(?))"
+    ).bind(owner, JSON.stringify(items.map(({ id }) => id))).first<{ count: number }>())?.count ?? 0 : 0;
+    return { ...result, from: dates[0], to: dates[dates.length - 1],
+      ...(deleted && { notAdded: deleted, note: deleted + " 堂与以前删除过的训练相同，没有加入日历。用户仍想要时，请用 stage_spotter_plans 重新起草。" }) };
   }
 
   const { foods } = agentFoodWrite.parse(args);

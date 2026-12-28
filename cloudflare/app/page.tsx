@@ -6,6 +6,7 @@ import { whoopStatuses, type WhoopStatus } from "@/features/heart/whoop";
 import { agentProfileRef } from "@/features/agent/profile";
 import { isSpotterApp, oauthNotice } from "@/features/auth/oauth-ui";
 import { signInPath } from "@/features/auth/paths";
+import { themeScript } from "@/features/settings/theme-script";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 
@@ -19,7 +20,10 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ h
   const { heart, whoop, auth } = await searchParams;
   const result = whoopStatuses.find((value): value is WhoopStatus => value === whoop);
   const heartReturn = identity && heart && workoutId.safeParse(heart).success && result ? { id: heart, result } : undefined;
-  return <Dashboard key={identity?.id} viewer={identity} requiresSignIn={requiresSignIn} initialDate={asDate()} heartReturn={heartReturn}
-    authNotice={identity && (auth === "linked" || auth?.startsWith("link-")) ? oauthNotice(auth) : undefined}
-    profileRef={identity ? await agentProfileRef(identity.id) : undefined} />;
+  return <>
+    <script dangerouslySetInnerHTML={{ __html: themeScript }} />
+    <Dashboard key={identity?.id} viewer={identity} requiresSignIn={requiresSignIn} initialDate={asDate()} heartReturn={heartReturn}
+      authNotice={identity && (auth === "linked" || auth?.startsWith("link-")) ? oauthNotice(auth) : undefined}
+      profileRef={identity ? await agentProfileRef(identity.id) : undefined} />
+  </>;
 }

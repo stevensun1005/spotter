@@ -3,9 +3,10 @@
 import { useEffect, useState } from "react";
 import { BellRing } from "lucide-react";
 import { asDate } from "@/shared/dates";
-import { claimWorkoutReminder, defaultWorkoutReminder, isReminderTime, readWorkoutReminder, reminderKey, type WorkoutReminder } from "./reminder-model";
+import { claimWorkoutReminder, defaultWorkoutReminder, isReminderTime, readWorkoutReminder, reminderKey, saveWorkoutReminder, type WorkoutReminder } from "./reminder-model";
 
 const settingsChanged = "spotter:workout-reminder-changed";
+const clockTime = (now: Date) => String(now.getHours()).padStart(2, "0") + ":" + String(now.getMinutes()).padStart(2, "0");
 const workoutReminderText = "到训练时间了，今天还有计划未完成。";
 
 export function ReminderSettings({ owner }: { owner: string }) {
@@ -28,7 +29,8 @@ export function ReminderSettings({ owner }: { owner: string }) {
 
   function save(next: WorkoutReminder) {
     try {
-      localStorage.setItem(reminderKey(owner), JSON.stringify(next));
+      const now = new Date();
+      saveWorkoutReminder(localStorage, owner, next, asDate(now), clockTime(now));
       setPreference(next);
       setError(false);
       window.dispatchEvent(new Event(settingsChanged));
@@ -42,7 +44,7 @@ export function ReminderSettings({ owner }: { owner: string }) {
       <input type="time" step={60} value={preference.time} disabled={!preference.enabled}
         onChange={(event) => { if (isReminderTime(event.target.value)) save({ ...preference, time: event.target.value }); }} />
     </label></div>
-    <p className="muted">当天还有待完成计划时，到了设定时间会在当前网页提醒一次。时间按本机时区计算，设置保存在这台设备。</p>
+    <p className="muted">当天还有待完成计划时，到了设定时间会在当前网页提醒一次。今天的时间已过就从明天开始。时间按本机时区计算，设置保存在这台设备。</p>
     <div><button type="button" className="button outline small" onClick={() => setPreview((current) => !current)} aria-expanded={preview}><BellRing size={17} aria-hidden="true" /> {preview ? "收起提醒预览" : "试试提醒"}</button></div>
     {preview && <p role="status">{workoutReminderText}</p>}
     {error && <p className="inline-error" role="alert">这台设备无法保存提醒设置。</p>}
@@ -58,9 +60,8 @@ export function useWorkoutReminder({ owner, today, scheduled, notify }: {
       if (document.visibilityState !== "visible") return;
       const now = new Date();
       if (asDate(now) !== today) return;
-      const time = String(now.getHours()).padStart(2, "0") + ":" + String(now.getMinutes()).padStart(2, "0");
       try {
-        if (claimWorkoutReminder(window.localStorage, owner, today, time)) notify(workoutReminderText);
+        if (claimWorkoutReminder(window.localStorage, owner, today, clockTime(now))) notify(workoutReminderText);
       } catch { /* Unavailable browser storage prevents reliable once-per-day delivery. */ }
     };
     check();

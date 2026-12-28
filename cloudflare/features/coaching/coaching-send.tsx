@@ -2,14 +2,15 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, ChevronLeft, RefreshCw, Send } from "lucide-react";
-import { dateSchema, offsetDate } from "@/shared/dates";
+import { dateSchema, offsetDate, shortDate } from "@/shared/dates";
 import { Dialog } from "@/shared/ui";
+import { useUnsaved } from "@/shared/unsaved";
 import { CoachProgramContent } from "./coaching-content";
 import { coachingError, coachingRequest } from "./coaching-client";
 import type { CoachingAssignment, CoachingLink, CoachingSource, CoachingSourceDetail } from "./model";
 
 const sourceKey = (source: CoachingSource) => source.kind + ":" + source.id;
-const sourceLabel = (source: CoachingSource) => (source.kind === "program" ? "周期" : source.kind === "template" ? "模板" : "单次计划") + " · " + source.title;
+const sourceLabel = (source: CoachingSource) => (source.kind === "program" ? "周期" : source.kind === "template" ? "模板" : "单次计划") + " · " + source.title + (source.kind === "plan" ? " · " + shortDate(source.startDate) : "");
 
 export function CoachingSendDialog({ link, sources, today, close, sent }: {
   link: CoachingLink; sources: CoachingSource[]; today: string; close: () => void; sent: (assignment: CoachingAssignment) => void;
@@ -23,7 +24,6 @@ export function CoachingSendDialog({ link, sources, today, close, sent }: {
   const [error, setError] = useState("");
   const [review, setReview] = useState(false);
   const [dirty, setDirty] = useState(false);
-  const [discard, setDiscard] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const retry = useRef({ key: "", requestId: "" });
   const source = sources.find((item) => sourceKey(item) === selected);
@@ -46,8 +46,8 @@ export function CoachingSendDialog({ link, sources, today, close, sent }: {
     })) };
   }, [detail, startDate]);
 
-  function changed() { setDirty(true); setReview(false); setDiscard(false); }
-  function leave() { if (!busy) { if (dirty) setDiscard(true); else close(); } }
+  const { leave, question } = useUnsaved({ busy, close, changed: () => dirty, text: "这份下发安排还没有发送，关闭会放弃当前选择和说明。" });
+  function changed() { setDirty(true); setReview(false); }
 
   async function send() {
     if (!detail || !displayProgram) return;
@@ -63,7 +63,7 @@ export function CoachingSendDialog({ link, sources, today, close, sent }: {
   }
 
   return <Dialog title={review ? "核对要下发的训练" : "给学员发送训练"} onClose={leave} className="coach-send-dialog">
-    <form onSubmit={(event) => { event.preventDefault(); if (!review) { setReview(true); setDiscard(false); } else void send(); }}>
+    <form onSubmit={(event) => { event.preventDefault(); if (review) void send(); else setReview(true); }}>
       <fieldset className="dialog-body feature-stack coach-fieldset" disabled={busy}>
         <div className="coach-recipient"><span className="coach-role">学员</span><strong>{link.studentName}</strong></div>
         {!review ? <>
@@ -81,10 +81,8 @@ export function CoachingSendDialog({ link, sources, today, close, sent }: {
         {displayProgram && <section className="coach-source-preview feature-stack"><h3>{detail?.source.title}</h3><CoachProgramContent program={displayProgram} /></section>}
         {!loading && sources.length > 0 && <button type="button" className="button subtle small coach-self-start" onClick={() => { setRefresh((value) => value + 1); setReview(false); }}><RefreshCw size={15} />重新读取来源并核对</button>}
         <p className="muted">以后修改你的原模板或周期，不会自动改动已经发送的副本。学员原有训练和历史按现有规则保留。</p>
-        {error && <p className="inline-error" role="alert">{error}</p>}
-        {discard && <div className="coach-notice feature-stack" role="alert"><p>这份下发安排还未发送，关闭会放弃当前选择和说明。</p><div className="coach-toolbar"><button type="button" className="button outline small" onClick={close}>放弃并关闭</button><button type="button" className="button subtle small" onClick={() => setDiscard(false)}>继续核对</button></div></div>}
       </fieldset>
-      <div className="dialog-footer"><button type="button" className="button outline" disabled={busy} onClick={() => { if (review) setReview(false); else leave(); }}>{review ? <><ChevronLeft size={16} />返回调整</> : "取消"}</button><button className="button primary" disabled={busy || loading || !displayProgram}>{review ? <Send size={17} /> : <Check size={17} />}{busy ? "正在发送…" : review ? "确认发送给学员" : "核对下发内容"}</button></div>
+      <div className="dialog-footer">{error && <p className="dialog-notice inline-error" role="alert">{error}</p>}{question || <><button type="button" className="button outline" disabled={busy} onClick={() => { if (review) setReview(false); else leave(); }}>{review ? <><ChevronLeft size={16} />返回调整</> : "取消"}</button><button className="button primary" disabled={busy || loading || !displayProgram}>{review ? <Send size={17} /> : <Check size={17} />}{busy ? "正在发送…" : review ? "确认发送给学员" : "核对下发内容"}</button></>}</div>
     </form>
   </Dialog>;
 }

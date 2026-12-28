@@ -81,6 +81,16 @@ export async function endSession(db: D1Database, token?: string) {
   }
 }
 
+/** Ends every login of the account except the one making the request. Push registrations end with their login. */
+export async function endOtherSessions(db: D1Database, accountId: string, token?: string) {
+  const current = await sessionTokenHash(token);
+  if (!current) return 0;
+  const { meta } = await db.prepare("DELETE FROM spotter_access_sessions WHERE account_id = ? AND token_hash <> ? " +
+    "AND EXISTS (SELECT 1 FROM spotter_access_sessions WHERE account_id = ? AND token_hash = ?)")
+    .bind(accountId, current, accountId, current).run();
+  return meta.changes;
+}
+
 export function sessionCookie(token = "") {
   return `${sessionCookieName}=${token}; Max-Age=${token ? cookieSeconds : 0}; Path=/; HttpOnly; Secure; SameSite=Lax`;
 }

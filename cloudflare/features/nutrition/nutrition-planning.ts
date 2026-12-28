@@ -76,11 +76,17 @@ export function recordedExerciseEnergy(rows: readonly LibraryRow[], date: string
   return entry.workouts.reduce((total, item) => total + (!ids || ids.has(item.id) ? item.calories : 0), 0);
 }
 
+/** The cut stage in effect on a day. It replaces the calories of the saved targets until a later stage or until the plan is stopped. */
+export function cutStageForDate(rows: readonly LibraryRow[], date: string) {
+  const plan = rows.find((row) => row.kind === "nutrition-plan");
+  return plan?.cut?.filter((stage) => stage.date <= date).slice().sort((a, b) => b.date.localeCompare(a.date))[0];
+}
+
 export function plannedTargetForDate(rows: readonly LibraryRow[], date: string, override?: CarbCycle | null,
   training?: CarbTrainingWeek): NutritionValues {
   const base = rows.find((row) => row.kind === "targets")?.values ?? emptyNutrition;
   const plan = rows.find((row) => row.kind === "nutrition-plan");
-  const stage = plan?.cut?.filter((stage) => stage.date <= date).slice().sort((a, b) => b.date.localeCompare(a.date))[0];
+  const stage = cutStageForDate(rows, date);
   const target = stage ? splitCalories(stage.calories, macroRatios(base), base.water) : { ...base };
   const cycle = override === undefined ? plan?.carbCycle : override;
   if (cycle && target.calories > 0) {
@@ -88,7 +94,9 @@ export function plannedTargetForDate(rows: readonly LibraryRow[], date: string, 
     const grams = cycle.basis === "target"
       ? cycle.auto ? automaticCarbGrams(target) : carbGramsFromTarget(target.carbs) : cycle.grams;
     const carbs = grams[kind];
-    return { ...target, calories: Math.max(0, target.calories + 4 * (carbs - target.carbs)), carbs };
+    // With only a calorie goal there is no carb goal to compare with, so the medium day stands for it.
+    const reference = target.carbs || grams["中碳"];
+    return { ...target, calories: Math.max(0, target.calories + 4 * (carbs - reference)), carbs };
   }
   return target;
 }

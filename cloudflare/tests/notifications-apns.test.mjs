@@ -33,7 +33,8 @@ test("APNs signs an ES256 provider JWT, caches it, and sends only a generic aler
   ]), ["sent", "sent"]);
   const { url, init } = sent[0];
   assert.equal(url, "https://api.push.apple.com/3/device/" + deviceToken);
-  assert.equal(init.redirect, "error");
+  // The Workers runtime throws on redirect: "error", so no push would ever leave the server.
+  assert.equal(init.redirect, "manual");
   assert.equal(init.method, "POST");
   assert(init.signal instanceof AbortSignal);
   assert.equal(init.headers["apns-topic"], "app.spotter.health");

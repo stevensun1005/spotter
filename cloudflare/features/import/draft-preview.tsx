@@ -1,5 +1,7 @@
 import { dateSchema, shortDate } from "@/shared/dates";
+import { parsePlanMove } from "@/features/exercises/move-name";
 import type { Plan } from "@/features/plans/model";
+import { useWorkoutPreferences } from "@/features/settings/workout-prefs";
 import { blockTitle, defaultRest, isWarmupMove, restFor, trainingBlocks } from "@/features/training/sequence";
 
 export function DraftProgress({ steps, current }: { steps: readonly string[]; current: number }) {
@@ -10,12 +12,14 @@ export function DraftProgress({ steps, current }: { steps: readonly string[]; cu
   </ol>;
 }
 
-function PlannedSession({ plan, edit }: { plan: Plan; edit?: () => void }) {
+function PlannedSession({ plan: draft, edit }: { plan: Plan; edit?: () => void }) {
+  const rest = defaultRest(draft, useWorkoutPreferences().defaultRest);
+  const plan = { ...draft, defaultRestSeconds: rest };
   const blocks = trainingBlocks(plan.exercises);
   return <details className="plan-draft-session">
     <summary>{plan.title || "未命名训练"} <small>{plan.category}{plan.minutes > 0 ? " · " + plan.minutes + " 分钟" : ""}</small></summary>
     <div className="feature-stack">
-      <p className="muted">默认休息 {defaultRest(plan)} 秒</p>
+      <p className="muted">默认休息 {rest} 秒</p>
       {blocks.map((block, index) => {
         const next = blocks[index + 1];
         const last = [...block.moves].reverse().find((i) => plan.exercises[i].sets === block.rounds)!;
@@ -30,7 +34,7 @@ function PlannedSession({ plan, edit }: { plan: Plan; edit?: () => void }) {
           <ul>{block.moves.map((i, n) => {
             const move = plan.exercises[i];
             const repetitions = move.seconds ? move.seconds + " 秒" : move.reps + (move.repsMax ? "–" + move.repsMax : "") + " 次";
-            return <li key={i}>{block.label && block.slots[n] + " · "}{move.name || "待填写动作"} · {move.sets} 组 × {repetitions}</li>;
+            return <li key={i}>{block.label && block.slots[n] + " · "}{parsePlanMove(move.name, { preserveQualifiers: true }).name || "待填写动作"} · {move.sets} 组 × {repetitions}</li>;
           })}</ul>
           {[betweenMoves, betweenRounds, transition && { ...transition, kind: "到下一组动作 · " + transition.kind }]
             .map((rest, i) => rest && <div className="muted" key={i}><small>{rest.kind} {rest.seconds} 秒</small></div>)}

@@ -207,3 +207,87 @@ test("coaching feedback projects consented assigned training only and disconnect
   assert.equal(db.sqlite.prepare("SELECT COUNT(*) AS n FROM entries WHERE owner=? AND kind='plan'").get(student.userId).n, 1, "disconnect retains the student's accepted calendar plan");
   assert.equal(db.sqlite.prepare("SELECT COUNT(*) AS n FROM entries WHERE owner=? AND kind='log'").get(student.userId).n, 2, "disconnect retains completed history");
 });
+
+test("the roster counts untouched, started and finished sessions", async (t) => {
+  const db = fixture(t);
+  const connection = await connected(db);
+  const accepted = [];
+  for (let index = 0; index < 3; index++) {
+    const assignment = await sent(db, connection);
+    await success(await post(student, acceptBody(assignment, await acceptancePreview(assignment))));
+    const { program: { sessions: [session] } } = await success(await get(student, assignment.id));
+    accepted.push({ id: assignment.id, session });
+  }
+  const [untouched, started, finished] = accepted;
+  const save = (session, kind) => saveEntry(db, student.userId, crypto.randomUUID(), kind, startSession(session.plan, session.id, session.plan.date));
+  save(started.session, "draft");
+  save(finished.session, "log");
+  save(finished.session, "log");
+  save(finished.session, "draft");
+  saveEntry(db, outsider.userId, crypto.randomUUID(), "log", startSession(untouched.session.plan, untouched.session.id, untouched.session.plan.date));
+  for (const user of [coach, student]) {
+    const { assignments } = await success(await get(user));
+    const progress = (id) => assignments.find((item) => item.id === id).progress;
+    assert.deepEqual(progress(untouched.id), { total: 1, completed: 0, inProgress: 0 });
+    assert.deepEqual(progress(started.id), { total: 1, completed: 0, inProgress: 1 });
+    assert.deepEqual(progress(finished.id), { total: 1, completed: 1, inProgress: 0 });
+  }
+});
+
+test("a session on the learner's rest day is not counted against them, and stays reachable as a cycle", async (t) => {
+  const db = fixture(t);
+  const { readPrograms } = await import("../features/programs/server.ts");
+  const connection = await connected(db);
+  const accept = async (assignment) => success(await post(student, acceptBody(assignment, await acceptancePreview(assignment))));
+  const scheduled = await sent(db, connection);
+  await accept(scheduled);
+  db.sqlite.prepare("INSERT INTO personal_library(owner,kind,id,day,payload,updated) VALUES(?,'schedule','schedule','',?,?)")
+    .run(student.userId, JSON.stringify({ kind: "schedule", values: { weekdays: [], dates: ["2026-12-03"] } }), "2026-12-01T00:00:00.000Z");
+  const skipped = await sent(db, connection);
+  assert.equal((await accept(skipped)).result.skipped, 1);
+  for (const user of [coach, student]) {
+    const detail = await success(await get(user, skipped.id));
+    assert.deepEqual(detail.sessions.map(({ status }) => status), ["unscheduled"]);
+    assert.deepEqual(detail.assignment.progress, { total: 0, completed: 0, inProgress: 0 });
+    const progress = Object.fromEntries((await success(await get(user))).assignments.map((item) => [item.id, item.progress.total]));
+    assert.deepEqual(progress, { [scheduled.id]: 1, [skipped.id]: 0 });
+  }
+  // A workout on the calendar is an ordinary plan. Only the one without a place there is listed as a cycle.
+  assert.deepEqual((await readPrograms(student.userId, db)).map(({ id }) => id), [skipped.programId]);
+  assert.deepEqual((await success(await get(student))).sources.filter(({ kind }) => kind === "program").map(({ id }) => id), [skipped.programId]);
+
+  // A plan the learner deleted still counts, so removing the hard sessions does not look like finishing.
+  db.sqlite.prepare("UPDATE entries SET kind='deleted-plan' WHERE owner=? AND kind='plan'").run(student.userId);
+  assert.equal((await success(await get(coach, scheduled.id))).sessions[0].status, "removed");
+  assert.equal((await success(await get(coach))).assignments.find((item) => item.id === scheduled.id).progress.total, 1);
+});
+
+test("more than 100 sends keep the totals and a received plan that waits for an answer", async (t) => {
+  const db = fixture(t);
+  const connection = await connected(db);
+  const first = await sent(db, connection);
+  // The learner coaches someone too, and sends more than the list holds.
+  db.sqlite.prepare("INSERT INTO coaching_links(id,coach_id,coach_name,student_id,student_name,share_details,created_at) VALUES('other',?,'学员',?,'好友',0,'2027-01-01')")
+    .run(student.userId, outsider.userId);
+  for (let index = 0; index < 105; index++) {
+    db.sqlite.prepare("INSERT INTO coaching_assignments(id,link_id,coach_id,student_id,request_hash,kind,payload,revision,program_id,note,created_at) " +
+      "SELECT ?,'other',?,?,?,kind,payload,revision,?,'','2027-01-01' FROM coaching_assignments WHERE id=?")
+      .run(crypto.randomUUID(), student.userId, outsider.userId, "hash" + index, crypto.randomUUID(), first.id);
+  }
+  const home = await success(await get(student));
+  assert.equal(home.assignments.length, 100);
+  assert.equal(home.assignments[0].id, first.id);
+  assert.equal(home.links.find(({ id }) => id === "other").sentCount, 105);
+  assert.equal((await success(await get(coach))).links[0].sentCount, 1);
+});
+
+test("assignments of an ended relationship say so", async (t) => {
+  const db = fixture(t);
+  const connection = await connected(db);
+  const assignment = await sent(db, connection);
+  assert.equal(assignment.relationshipActive, true);
+  await success(await post(student, acceptBody(assignment, await acceptancePreview(assignment))));
+  await success(await post(student, { action: "disconnect", linkId: connection.link.id }));
+  for (const user of [coach, student]) assert.equal((await success(await get(user))).assignments[0].relationshipActive, false);
+  await denied(await get(coach, assignment.id));
+});

@@ -1,11 +1,11 @@
 import type { Move, Plan } from "@/features/plans/model";
 import type { Catalog } from "@/features/exercises/open-gym";
-import { applyLoadSuggestion, recommendLoads, type LoadHistory } from "./load-progression";
+import { applyLoadSuggestion, isDeload, lastWorkingSets, recommendLoads, type LoadHistory } from "./load-progression";
 import { recommendInitialLoad, type InitialLoadSuggestion } from "./initial-load";
 import type { Session, SetLine } from "./model";
 
 export function adaptsWorkoutLoads(plan: Plan) {
-  return plan.category === "力量训练" && !/减量|减载|deload/i.test(plan.title);
+  return plan.category === "力量训练" && !isDeload(plan.title);
 }
 
 export function seedMoveLoads(move: Move, rows: SetLine[], history: LoadHistory) {
@@ -14,6 +14,24 @@ export function seedMoveLoads(move: Move, rows: SetLine[], history: LoadHistory)
     const suggestion = suggestions[index];
     return suggestion?.reason === "history" ? applyLoadSuggestion(row, suggestion) : row;
   });
+}
+
+export const emptySets = (move: Move): SetLine[] =>
+  Array.from({ length: move.sets }, () => ({ reps: move.reps, weight: move.weight, seconds: move.seconds, done: false }));
+
+/** A move from the library starts at a general count. When nothing was lifted at that count, it starts at the counts and weights of last time. */
+export function seedAddedMove(move: Move, history: LoadHistory) {
+  const usual = { move, rows: seedMoveLoads(move, emptySets(move), history) };
+  if (move.weight || move.seconds || usual.rows.some((line) => line.weight)) return usual;
+  const last = lastWorkingSets(move, history);
+  if (!last.length) return usual;
+  return {
+    move: { ...move, reps: Math.min(...last.map(({ reps }) => reps)), repsMax: undefined },
+    rows: usual.rows.map((line, index) => {
+      const { reps, ...load } = last[index] ?? last[last.length - 1];
+      return applyLoadSuggestion({ ...line, reps }, load);
+    }),
+  };
 }
 
 export function seedSessionLoads(session: Session, history: LoadHistory): Session {

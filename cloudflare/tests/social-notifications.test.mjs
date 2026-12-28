@@ -241,6 +241,8 @@ test("only new, recent check-ins notify eligible connected friends or buddies on
   assert.equal(buddy.items.length, 1);
   assert.equal(buddy.items[0].kind, "friend-workout");
   assert.equal(buddy.items[0].actorName, "Alex");
+  // The notice carries the day the workout counts for, so opening it the next morning shows that day.
+  assert.deepEqual([buddy.items[0].workoutId, buddy.items[0].date], [id, data.date]);
   assert.doesNotMatch(JSON.stringify(buddy), /private workout name|private note/i);
   for (const owner of ["alex", "lee", "stranger", "muted", "closed"]) assert.deepEqual((await inbox(owner)).items, []);
 
@@ -255,6 +257,29 @@ test("only new, recent check-ins notify eligible connected friends or buddies on
 
   sql.exec("DELETE FROM friend_links WHERE first_id = 'alex' AND second_id = 'lee'");
   assert.deepEqual((await inbox("lee")).items, []);
+});
+
+test("the training partner is pushed to first when there are more devices than one request may reach", async (t) => {
+  const sql = await fixture(t);
+  const register = async (owner, updated) => {
+    const { token_hash: hash } = sql.prepare("SELECT token_hash FROM spotter_access_sessions WHERE account_id = ?").get(owner);
+    sql.prepare("INSERT INTO notification_devices (owner, installation_id, token, environment, session_hash, updated_at) VALUES (?, ?, ?, 'production', ?, ?)")
+      .run(owner, crypto.randomUUID(), "device-of-" + owner, hash, updated);
+  };
+  await register("sam", Date.now() - 5 * 86_400_000);
+  for (let index = 0; index < 25; index++) {
+    const friend = "friend-" + index;
+    sql.prepare("INSERT INTO spotter_access_accounts (id, email, display_name, access_hash) VALUES (?, ?, ?, ?)")
+      .run(friend, friend + "@example.invalid", friend, "a".repeat(64));
+    sql.prepare("INSERT INTO spotter_access_sessions (token_hash, account_id, expires_at) VALUES (?, ?, ?)")
+      .run("hash-" + friend, friend, Math.floor(Date.now() / 1000) + 600);
+    sql.prepare("INSERT INTO friend_links (first_id,second_id,first_name,second_name,linked) VALUES ('alex',?,'Alex',?,1)").run(friend, friend);
+    await register(friend, Date.now());
+  }
+  const log = { action: "log", id: crypto.randomUUID(), data: workout(Date.now() - 1_000) };
+  assert.equal((await checkin(bodyRequest("/api/workout", "alex", log))).status, 200);
+  assert.equal(runtime.deliveries.length, 20);
+  assert.equal(runtime.deliveries[0].token, "device-of-sam");
 });
 
 test("internal allowlist limits inbox, two-way reminders and fanout while ordinary accounts can still check in", async (t) => {

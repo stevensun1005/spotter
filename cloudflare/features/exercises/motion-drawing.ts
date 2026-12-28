@@ -4,6 +4,8 @@ import type { Illustration, Point } from "./motion-data";
 const far = [[1, 5, 6], [2, 9, 10]];
 const near = [[1, 3, 4], [2, 7, 8]];
 
+export const slowFrameMs = (ms: number) => Math.round(ms * 2);
+
 export function paintMotionFrame(motion: Illustration, elapsed: number,
   stroke: (color: string, width: number, path: Point[]) => void,
   circle: (color: string, radius: number, center: Point) => void) {

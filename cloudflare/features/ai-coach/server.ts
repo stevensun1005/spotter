@@ -1,14 +1,18 @@
 import { env } from "cloudflare:workers";
 import { estimateCoachMeal, mealLoggingTurn, readSavedCoachMeal } from "@/features/nutrition/coach-meal-inference";
 import { planSchema, type Plan } from "@/features/plans/model";
+import { blocked } from "@/features/plans/schedule";
+import { readPlanSchedule } from "@/features/plans/schedule-server";
 import { resolvePlanTemplate } from "@/features/plans/template-link";
 import { ownTemplateJoin } from "@/features/plans/template-server";
 import { accountWorkoutPreferences } from "@/features/settings/account-workout-model";
 import { HttpError } from "@/server/http";
+import { offsetDate } from "@/shared/dates";
 import { anthropicRequester, askAnthropic } from "./anthropic";
-import { guidedContext } from "./guided";
-import { coachCalendarRange, coachModel, type CoachConfig, type CoachQuota, type CoachRequest, type CoachResponse } from "./model";
+import { guidedContext, guidedDateRanges } from "./guided";
+import { coachCalendarRange, coachDraftEnd, coachModel, type CoachConfig, type CoachQuota, type CoachRequest, type CoachResponse } from "./model";
 import { readCoachQuota } from "./quota";
+import { plainReply } from "./plain-text";
 import { productHelpReply } from "./product-help";
 
 const maxCalendarPlans = 8;
@@ -76,7 +80,24 @@ async function trainingPreferenceContext(db: D1Database, owner: string) {
     JSON.stringify({ equipment: equipment?.length ? equipment : undefined, defaultUnit, defaultRest });
 }
 
-export async function coachReply(owner: string, request: CoachRequest, signal: AbortSignal): Promise<CoachResponse> {
+/** Rest days inside the draft's dates. Saving a draft that uses one of them is refused, so the AI has to know them. */
+async function restDayContext(db: D1Database, owner: string, request: CoachRequest) {
+  const { settings } = await readPlanSchedule(db, owner);
+  const closed: string[] = [];
+  for (let day = request.date; day <= coachDraftEnd(request); day = offsetDate(day, 1)) if (blocked(settings, day)) closed.push(day);
+  if (!closed.length) return;
+  if (request.guided) {
+    for (const { from, to } of guidedDateRanges(request.date, request.draftDays ?? 7)) {
+      const open = 7 - closed.filter((day) => day >= from && day <= to).length;
+      if (open < request.guided.daysPerWeek) {
+        throw new HttpError(400, `${from} 至 ${to} 除去你设置的休息日只剩 ${open} 天，排不下每周 ${request.guided.daysPerWeek} 次。请减少每周次数，或调整不安排训练的日子。`);
+      }
+    }
+  }
+  return "用户设置了这些日期不安排训练，排在这些日期的草稿无法保存，请避开。用户要求在这些日期训练时，请对方先在计划设置里开放日期。\n" + JSON.stringify(closed);
+}
+
+export async function coachReply(owner: string, request: CoachRequest, signal: AbortSignal, surface: "web" | "ios"): Promise<CoachResponse> {
   if (request.expectedOwner !== owner) throw new HttpError(403, "登录账号已切换，请刷新后重开对话。");
   const mealTurn = mealLoggingTurn(request);
   const alreadyRecorded = { reply: "刚才这餐已经记入饮食。", model: coachModel };
@@ -86,7 +107,7 @@ export async function coachReply(owner: string, request: CoachRequest, signal: A
   if (mealTurn?.kind === "missing-context") return clarifyMeal("你想补记的是哪一餐？请告诉我这餐吃了什么，或正在补充哪一条。");
   const question = request.messages.at(-1)?.content;
   if (request.intent === "chat" && question && !mealTurn) {
-    const reply = productHelpReply(question);
+    const reply = productHelpReply(question, surface);
     if (reply) return { reply, model: coachModel };
   }
   const available = credentials();
@@ -117,8 +138,7 @@ export async function coachReply(owner: string, request: CoachRequest, signal: A
   }
   if (request.includePlans) context.push(await calendarContext(db, owner, request));
   if (request.intent === "draft") {
-    const preferences = await trainingPreferenceContext(db, owner);
-    if (preferences) context.push(preferences);
+    for (const part of await Promise.all([trainingPreferenceContext(db, owner), restDayContext(db, owner, request)])) if (part) context.push(part);
   }
   if (request.priorDraft) {
     context.push("用户提交用于修改的未保存草稿\n" +
@@ -126,5 +146,5 @@ export async function coachReply(owner: string, request: CoachRequest, signal: A
         ({ date, title, category, minutes, durationNote, defaultRestSeconds, video, exercises }))));
   }
   const reply = await askAnthropic(send, request, context.join("\n\n"));
-  return { ...reply, quota };
+  return { ...reply, reply: plainReply(reply.reply), quota };
 }

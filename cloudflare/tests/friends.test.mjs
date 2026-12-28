@@ -198,8 +198,31 @@ test("a completed workout can be renamed without changing its logged data", asyn
   assert.deepEqual(await updateLog(db, alex.id, id, date, next, updated), { data: expected, updated });
   const saved = db.sqlite.prepare("SELECT payload FROM entries WHERE owner = ? AND id = ?").get(alex.id, id);
   assert.deepEqual(JSON.parse(saved.payload), expected);
-  await assert.rejects(updateLog(db, alex.id, id, date, next, updated), { status: 409 });
+  await assert.rejects(updateLog(db, alex.id, id, date, { ...next, note: "另一处的修改" }, updated), { status: 409 });
   await assert.rejects(updateLog(db, sam.id, id, updated, next, updated), { status: 409 });
+});
+
+test("correcting an exercise name leaves the volume of the record as it was", async (t) => {
+  const db = fixture(t);
+  const { updateLog } = await import("../features/history/update-log.ts");
+  const { sessionSchema, startSession } = await import("../features/training/model.ts");
+  const { setVolumeKg } = await import("../features/training/volume.ts");
+  const renamed = async (move, name) => {
+    const plan = { title: "推", date, minutes: 45, category: "力量训练", shared: false, video: "",
+      exercises: [{ sets: 1, reps: 10, weight: 32, unit: "kg", seconds: 0, ...move }] };
+    const original = startSession(plan, "example", date);
+    original.rows[0][0].done = true;
+    original.minutes = 28;
+    const id = crypto.randomUUID();
+    db.sqlite.prepare("INSERT INTO entries (owner, id, kind, payload, updated) VALUES (?, ?, 'log', ?, ?)").run(alex.id, id, JSON.stringify(original), date);
+    const next = sessionSchema.parse({ ...original, plan: { ...plan, exercises: [{ ...plan.exercises[0], name }] } });
+    const { data } = await updateLog(db, alex.id, id, date, next, date + "T12:00:00Z");
+    return [data.plan.exercises[0].cue, setVolumeKg(data.rows[0][0], data.plan.exercises[0])];
+  };
+  assert.deepEqual(await renamed({ name: "哑铃卧推", cue: "每手重量" }, "上斜哑铃卧推"), ["每手重量", 640]);
+  assert.deepEqual(await renamed({ name: "单臂哑铃划船", cue: "总重" }, "单臂划船"), ["总重", 320]);
+  // A cue about form belongs to the old exercise.
+  assert.deepEqual(await renamed({ name: "杠铃卧推", cue: "肩胛收紧" }, "杠铃划船"), [undefined, 320]);
 });
 
 test("a one-use friend invite shares work and diet status, with food details opt-in", async (t) => {
@@ -250,6 +273,18 @@ test("a one-use friend invite shares work and diet status, with food details opt
   assert.equal(detailed.nutrition.length, 1);
   assert.equal(detailed.nutrition[0].grams, 40);
   assert.doesNotMatch(JSON.stringify(detailed.nutrition), /custom-food-id|private-weight/);
+
+  // One switch leaves the others as they are stored.
+  const shared = async () => (await friendDay(db, alex.id, sam.id, date)).friend.shared;
+  await changeFriends(db, sam, { action: "share", id: alex.id, sharing: { training: true } });
+  assert.deepEqual(await shared(), { training: true, nutrition: true, nutritionDetails: true });
+  await changeFriends(db, sam, { action: "share", id: alex.id, sharing: { nutritionDetails: false } });
+  assert.deepEqual(await shared(), { training: true, nutrition: true, nutritionDetails: false });
+  await changeFriends(db, sam, { action: "share", id: alex.id, sharing: { training: false } });
+  await changeFriends(db, sam, { action: "share", id: alex.id, sharing: { nutrition: false } });
+  assert.deepEqual(await shared(), { training: false, nutrition: false, nutritionDetails: false });
+  await changeFriends(db, sam, { action: "share", id: alex.id, sharing: { nutritionDetails: true } });
+  assert.deepEqual(await shared(), { training: false, nutrition: false, nutritionDetails: false }, "details need the status");
 
   await changeFriends(db, sam, { action: "share", id: alex.id, sharing: { ...disabled, nutritionDetails: true } });
   const privateDiet = await friendDay(db, alex.id, sam.id, date);
@@ -387,7 +422,7 @@ test("friends feed limits dates and omits unshared workout metadata", async (t) 
     .run(alex.id, lee.id, alex.name, lee.name);
   await changeFriends(db, lee, { action: "share", id: alex.id, sharing: disabled });
   for (const person of [alex, sam, lee, outsider]) seedRecords(db, person.id);
-  copyLog(db, sam.id, "future", "2026-11-26");
+  copyLog(db, sam.id, "future", "2026-11-27");
   copyLog(db, sam.id, "old", "2026-11-22");
   copyLog(db, sam.id, "latest", "2026-11-25");
   copyLog(db, outsider.id, "latest", "2026-11-25");
@@ -510,7 +545,7 @@ test("three-day privacy remains reciprocal when a buddy closes their friends cir
     seedRecords(db, person.id);
     copyLog(db, person.id, "old", old);
   }
-  copyLog(db, sam.id, "future", "2026-11-26");
+  copyLog(db, sam.id, "future", "2026-11-27");
   seedBodyProfile(db, sam.id, "female");
   db.sqlite.prepare("INSERT INTO entries (owner, id, kind, payload, updated) VALUES (?, 'next-plan', 'plan', ?, ?)")
     .run(sam.id, JSON.stringify({ date: "2026-11-26", shared: true, title: "Private future" }), today);
@@ -554,6 +589,45 @@ test("three-day privacy remains reciprocal when a buddy closes their friends cir
   assert.equal(shared.room.partnerCheckinsFrom, date);
   assert.deepEqual(shared.room.partner, { id: sam.id, name: sam.name, anatomyVariant: "female" });
   assert.equal(shared.room.partnerTrainingShared, true);
+});
+
+test("a check-in dated tomorrow where the reader is shows up, but a plan for tomorrow stays private", async (t) => {
+  const db = fixture(t);
+  runtime.owner = alex.id;
+  runtime.env.DB = db;
+  t.after(() => { runtime.env.DB = undefined; });
+  // Sam is in Shanghai, where it is already the 26th. Alex reads from Toronto.
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-26T01:30:00Z") });
+  const request = new Request("https://example.invalid/api/workout");
+  Object.defineProperty(request, "cf", { value: { timezone: "America/Toronto" } });
+  const [today, tomorrow] = ["2026-11-25", "2026-11-26"];
+  const connection = pair(db);
+  seedRecords(db, sam.id);
+  assert.deepEqual((await friendFeed(db, alex.id, today)).days.map(({ date }) => date), [today, "2026-11-24", "2026-11-23"]);
+
+  copyLog(db, sam.id, "ahead", tomorrow);
+  copyLog(db, sam.id, "later", "2026-11-27");
+  db.sqlite.prepare("INSERT INTO entries (owner, id, kind, payload, updated) VALUES (?, 'next-plan', 'plan', ?, ?)")
+    .run(sam.id, JSON.stringify({ date: tomorrow, shared: true, title: "明天的计划", category: "力量训练", minutes: 30, exercises: [] }), today);
+  await setPrivacy(db, sam, { recentOnly: true });
+
+  const [first, ...rest] = (await friendFeed(db, alex.id, today)).days;
+  assert.equal(first.date, tomorrow);
+  assert.deepEqual(first.items.map(({ friend, workouts }) => [friend.id, workouts.map(({ id }) => id)]), [[sam.id, ["ahead"]]]);
+  assert.equal(rest.length, 3);
+  await changeFriendFeedCheer(db, alex.id, sam.id, tomorrow, true, today);
+  assert.equal((await friendFeed(db, alex.id, today)).days[0].items[0].cheer.given, true);
+  assert.deepEqual((await receivedCheers(db, sam.id, today)).map(({ date }) => date), [tomorrow]);
+  await assert.rejects(changeFriendFeedCheer(db, alex.id, sam.id, "2026-11-27", true, today), /已不在朋友圈/);
+
+  const day = await friendDay(db, alex.id, sam.id, tomorrow, today);
+  assert.equal(day.restricted, undefined);
+  assert.deepEqual(day.training.map(({ id }) => id), ["ahead"]);
+  assert.deepEqual(day.plannedTraining, []);
+  assert.equal((await friendDay(db, alex.id, sam.id, "2026-11-27", today)).restricted, true);
+  assert.deepEqual((await buddyCheckins(db, alex.id, sam.id, connection, today)).map(({ date: day }) => day), [tomorrow, date]);
+  const { entries } = await (await loadWorkout(request)).json();
+  assert.deepEqual(entries.filter(({ owner }) => owner === sam.id).map(({ id }) => id).sort(), ["ahead", "log"]);
 });
 
 test("closing friends circle hides ordinary friend records while buddy nutrition follows its own switch", async (t) => {

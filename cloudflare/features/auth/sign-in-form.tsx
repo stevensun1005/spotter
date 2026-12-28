@@ -1,9 +1,9 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import { signInEndpoint } from "./paths";
+import { keepReturnPath, signInEndpoint, takeReturnPath } from "./paths";
 
-export function SignInForm({ returnTo }: { returnTo: string }) {
+export function SignInForm({ returnTo }: { returnTo?: string }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
@@ -16,7 +16,11 @@ export function SignInForm({ returnTo }: { returnTo: string }) {
     try {
       const response = await fetch(signInEndpoint, { method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email: form.get("email"), accessCode: form.get("accessCode") }) });
-      if (response.ok) { window.location.assign(returnTo); return; }
+      if (response.ok) {
+        if (returnTo !== undefined) keepReturnPath(returnTo);
+        window.location.assign(takeReturnPath());
+        return;
+      }
       setError(response.status === 401 ? "邮箱或访问码不正确。" :
         response.status === 400 ? "请填写有效的邮箱和完整访问码。" : "登录暂时不可用，请稍后再试。");
     } catch {

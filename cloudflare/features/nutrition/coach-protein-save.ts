@@ -42,7 +42,8 @@ export const savedProteinRequest = z.object({
 export type SavedProteinRequest = z.infer<typeof savedProteinRequest>;
 export type SavedProteinReceipt =
   | { status: "choose"; products: { id: string; name: string }[] }
-  | { status: "clarify"; message: string }
+  /** `final` means that no answer in the chat can complete this record. */
+  | { status: "clarify"; message: string; final?: boolean }
   | { status: "complete"; productId: string; powderGrams: number; liquidMl: number; liquidName: string;
       records: { id: string; date: string; entry: MealEntry; updated: string; alreadyRecorded: boolean; linkedWorkout?: string }[] };
 

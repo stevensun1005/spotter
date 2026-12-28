@@ -1,11 +1,11 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type MouseEvent } from "react";
 import {
   Apple, ArrowLeft, BarChart3, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CupSoda, Flame,
   Mic, Pencil, Plus, Scale, Settings2, Share2, Trash2, Utensils, WandSparkles,
 } from "lucide-react";
-import { Dialog, displayNumber } from "@/shared/ui";
+import { Dialog, displayNumber, kilograms } from "@/shared/ui";
 import { errorText } from "@/shared/client";
 import { dateSchema, offsetDate, shortDate } from "@/shared/dates";
 import { useLibrary } from "@/features/library/use-library";
@@ -16,30 +16,26 @@ import { MealEditor } from "./meal-editor";
 import type { Food } from "./foods";
 import { nutritionShortcuts, useNutritionPreferences, type NutritionShortcut } from "./nutrition-preferences";
 import { weeklyTrainingDays } from "./goal-estimate";
-import { targetForDate } from "./nutrition-planning";
+import { cutStageForDate, targetForDate } from "./nutrition-planning";
 import { NutritionSettings } from "./nutrition-settings";
 import { NutritionShortcuts, NutritionSummary, nutritionTotals } from "./nutrition-summary";
 import { NutritionStats } from "./nutrition-stats";
 import { NutritionTools, type NutritionTool } from "./nutrition-tools";
 import { NutritionVoice } from "./nutrition-voice";
 import { ProteinDrink } from "./protein-drink";
+import { mealForNow } from "./meal-now";
 import type { ProteinProduct } from "@/features/training/protein";
 
-type RecordOptions = { initial?: MealEntry; food?: Food; grams?: number; query?: string; proteinProductId?: string };
-type RecordSheet = { kind: "record"; shortcut: NutritionShortcut; id: string } & RecordOptions;
+type RecordOptions = { initial?: MealEntry; food?: Food; grams?: number; query?: string; proteinProductId?: string; revision?: string };
+type RecordSheet = { kind: "record"; shortcut: NutritionShortcut; id: string; date?: string } & RecordOptions;
 type Sheet = RecordSheet | { kind: "settings"; page: "menu" | "goals" } | { kind: "tool"; tool: NutritionTool }
   | { kind: "stats" } | { kind: "voice" } | { kind: "protein" };
 const isMeal = (shortcut: NutritionShortcut): shortcut is MealEntry["meal"] => shortcut !== "饮水" && shortcut !== "体重";
 const minDate = "1900-01-01";
 const maxDate = "2100-12-31";
 
-export function mealForNow(): MealEntry["meal"] {
-  const hour = new Date().getHours();
-  return hour < 10 ? "早餐" : hour < 14 ? "午餐" : hour < 17 ? "加餐" : "晚餐";
-}
-
-function MeasureEditor({ shortcut, save, close }: {
-  shortcut: "饮水" | "体重"; save: (value: number) => Promise<void>; close: () => void;
+function MeasureEditor({ shortcut, day, save, close }: {
+  shortcut: "饮水" | "体重"; day?: string; save: (value: number) => Promise<void>; close: () => void;
 }) {
   const water = shortcut === "饮水";
   const [amount, setAmount] = useState("");
@@ -53,7 +49,7 @@ function MeasureEditor({ shortcut, save, close }: {
     catch (reason) { setError(errorText(reason)); }
     finally { setBusy(false); }
   }
-  return <Dialog title={water ? "记录饮水" : "记体重"} onClose={() => { if (!busy) close(); }}>
+  return <Dialog title={(water ? "记录饮水" : "记体重") + (day ? " · " + shortDate(day) : "")} onClose={() => { if (!busy) close(); }}>
     <form onSubmit={submit}>
       <div className="dialog-body form-fields">
         {water && <div className="nutrition-links">{[150, 250, 500, 750].map((ml) => <button key={ml} type="button"
@@ -68,21 +64,42 @@ function MeasureEditor({ shortcut, save, close }: {
   </Dialog>;
 }
 
-export function NutritionView({ enabled, today, owner = "", records = [], initialDate = today, initialShortcut, onBack, onBody, onDevices, onSaved, onMealPhoto,
+export function NutritionView({ enabled, today, owner = "", records = [], initialDate = today, initialShortcut, initialGoals = false, revision = 0, onBack, onBody, onDevices, onSaved, onMealPhoto,
   proteinProducts = [], onProteinWarehouse }: {
   enabled: boolean; today: string; owner?: string; records?: TrainingEntry[]; initialDate?: string; initialShortcut?: NutritionShortcut;
+  /** Opens 营养目标 at once, after its form sent the person to 身体数据. */
+  initialGoals?: boolean;
+  /** Changes when the day may have been edited elsewhere, for example after coming back to this tab. */
+  revision?: number;
   onBack: () => void; onBody: () => void; onDevices?: () => void; onSaved?: () => void;
   onMealPhoto: (date: string, meal: MealEntry["meal"]) => void;
   proteinProducts?: readonly ProteinProduct[]; onProteinWarehouse?: () => void;
 }) {
   const [date, setDate] = useState(initialDate);
-  const [sheet, setSheet] = useState<Sheet | undefined>(() => initialShortcut ? { kind: "record", shortcut: initialShortcut, id: crypto.randomUUID() } : undefined);
+  const [sheet, setSheet] = useState<Sheet | undefined>(() => initialGoals ? { kind: "settings", page: "goals" }
+    : initialShortcut ? { kind: "record", shortcut: initialShortcut, id: crypto.randomUUID() } : undefined);
   const [toolsExpanded, setToolsExpanded] = useState(true);
-  const [chooseDate, setChooseDate] = useState(false);
+  // What the date field shows while it is open. A date that is still being typed is not a day yet.
+  const [chosenDate, setChosenDate] = useState<string>();
+  const returnToDate = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [confirm, setConfirm] = useState("");
   const store = useLibrary(enabled, date, false, true);
+  // A page left open past midnight moves on with the day. An open form keeps its own day, which its title then names.
+  const [shownToday, setShownToday] = useState(today);
+  if (shownToday !== today && !sheet) {
+    setShownToday(today);
+    if (date === shownToday) setDate(today);
+  }
+  const { load } = store;
+  const readRevision = useRef(revision);
+  useEffect(() => {
+    // Rows under an open form stay as they are until it closes.
+    if (readRevision.current === revision || sheet) return;
+    readRevision.current = revision;
+    void load(undefined, true);
+  }, [revision, sheet, load]);
   const canEditPlanning = enabled && !store.loading && !store.error;
   const { preferences } = useNutritionPreferences(owner);
   const { rows: displayedRows, cached } = useNutritionCache(owner, date, enabled && preferences.cacheEnabled, store);
@@ -91,7 +108,7 @@ export function NutritionView({ enabled, today, owner = "", records = [], initia
   const personal = store.rows.filter((row) => row.kind === "food");
   const portions = store.rows.filter((row) => row.kind === "food-portions");
   const rows = displayedRows.flatMap((row) => row.kind === "nutrition" && row.date === date && row.entry.type !== "measurement"
-    ? [{ id: row.id, entry: row.entry, sourceWorkoutId: row.sourceWorkoutId, proteinProductId: row.proteinProductId }] : []);
+    ? [{ id: row.id, updated: row.updated, entry: row.entry, sourceWorkoutId: row.sourceWorkoutId, proteinProductId: row.proteinProductId }] : []);
   const totals = nutritionTotals(displayedRows, date);
   const shortcuts = [...preferences.mealOrder, ...nutritionShortcuts.filter((shortcut) => !isMeal(shortcut))];
 
@@ -102,16 +119,28 @@ export function NutritionView({ enabled, today, owner = "", records = [], initia
   const openTool = (tool: NutritionTool) => setSheet({ kind: "tool", tool });
   const refresh = async () => { await store.load(); onSaved?.(); };
   async function persist(item: LibraryItem, revision?: string | null) {
-    await store.save(item, revision, owner);
+    const updated = await store.commit(item, revision, owner);
     onSaved?.();
+    return updated;
+  }
+  const keep = async (item: LibraryItem) => { await persist(item); };
+  // Closing the date field on mouse down would move this button away from under the pointer before the click.
+  function keepDateOpen(event: MouseEvent) {
+    if (chosenDate !== undefined) event.preventDefault();
+  }
+  function focusDate(button: HTMLButtonElement | null) {
+    if (!button || !returnToDate.current) return;
+    returnToDate.current = false;
+    button.focus();
   }
   function changeDate(next: string) {
     if (!dateSchema.safeParse(next).success || next < minDate || next > maxDate) return;
-    setDate(next); setChooseDate(false); setConfirm(""); setError(""); close();
+    setDate(next); setConfirm(""); setError(""); close();
   }
-  async function remove(id: string) {
+  async function remove(id: string, updated: string) {
     setBusy(true); setError("");
-    try { await store.remove("nutrition", id); setConfirm(""); onSaved?.(); }
+    // The revision keeps a meal that was corrected on the phone in the meantime.
+    try { await store.remove("nutrition", id, updated); setConfirm(""); onSaved?.(); }
     catch (reason) { setError(errorText(reason)); }
     finally { setBusy(false); }
   }
@@ -139,23 +168,23 @@ export function NutritionView({ enabled, today, owner = "", records = [], initia
     link.href = href; link.download = date + "-饮食记录.txt"; link.click();
     window.setTimeout(() => URL.revokeObjectURL(href), 1_000);
   }
-  function renderRecord({ id, entry, sourceWorkoutId, proteinProductId }: typeof rows[number]) {
+  function renderRecord({ id, updated, entry, sourceWorkoutId, proteinProductId }: typeof rows[number]) {
     const name = entry.type === "meal" ? entry.name : entry.type === "water" ? "饮水" : "体重";
     const Icon = entry.type === "meal" ? Apple : entry.type === "water" ? CupSoda : Scale;
     const detail = entry.type === "meal" ? [
       entry.grams === undefined ? "" : displayNumber(entry.grams) + " g",
       displayNumber(entry.calories) + " 千卡", "蛋白质 " + displayNumber(entry.protein) + " g",
       "碳水 " + displayNumber(entry.carbs) + " g", "脂肪 " + displayNumber(entry.fat) + " g",
-    ].filter(Boolean).join(" · ") : entry.type === "water" ? displayNumber(entry.ml) + " ml" : displayNumber(entry.kg) + " kg";
+    ].filter(Boolean).join(" · ") : entry.type === "water" ? displayNumber(entry.ml) + " ml" : kilograms(entry.kg) + " kg";
     return <div className="list-line nutrition-row" key={id}>
       <span className="tile mint"><Icon size={18} aria-hidden="true" /></span>
       <div><strong>{name}</strong><small>{detail}</small>{sourceWorkoutId && <small>训练打卡同步</small>}</div>
       {!cached && !sourceWorkoutId && <div className="nutrition-row-actions">{confirm === id ? <>
-        <button className="button outline small" type="button" disabled={busy} onClick={() => void remove(id)}>确认删除</button>
+        <button className="button outline small" type="button" disabled={busy} onClick={() => void remove(id, updated)}>确认删除</button>
         <button className="button subtle small" type="button" disabled={busy} onClick={() => setConfirm("")}>取消</button>
       </> : <>
         {entry.type === "meal" && <button className="icon-button" aria-label={"编辑 " + name} disabled={busy} type="button"
-          onClick={() => open(entry.meal, { initial: entry, proteinProductId }, id)}><Pencil size={16} aria-hidden="true" /></button>}
+          onClick={() => open(entry.meal, { initial: entry, proteinProductId, revision: updated }, id)}><Pencil size={16} aria-hidden="true" /></button>}
         <button className="icon-button" aria-label={"删除 " + name} disabled={busy} type="button" onClick={() => setConfirm(id)}>
           <Trash2 size={16} aria-hidden="true" />
         </button>
@@ -167,21 +196,24 @@ export function NutritionView({ enabled, today, owner = "", records = [], initia
     <header className="nutrition-detail-header" aria-label="饮食记录">
       <button className="icon-button" type="button" onClick={onBack} aria-label="返回首页"><ArrowLeft size={20} aria-hidden="true" /></button>
       <div className="nutrition-date-nav">
-        <button className="icon-button" type="button" disabled={date <= minDate} onClick={() => changeDate(offsetDate(date, -1))} aria-label="上一天">
+        <button className="icon-button" type="button" disabled={date <= minDate} onMouseDown={keepDateOpen}
+          onClick={() => { setChosenDate(undefined); changeDate(offsetDate(date, -1)); }} aria-label="上一天">
           <ChevronLeft size={19} aria-hidden="true" /></button>
-        {chooseDate ? <input type="date" aria-label="饮食日期" min={minDate} max={maxDate} value={date}
-          onChange={(event) => changeDate(event.target.value)} onKeyDown={(event) => { if (event.key === "Escape") setChooseDate(false); }} /> :
-          <button className="button outline nutrition-current-date" type="button" onClick={() => setChooseDate(true)} aria-label="选择饮食日期">
+        {chosenDate !== undefined ? <input type="date" aria-label="饮食日期" min={minDate} max={maxDate} value={chosenDate} autoFocus
+          onChange={(event) => { setChosenDate(event.target.value); changeDate(event.target.value); }} onBlur={() => setChosenDate(undefined)}
+          onKeyDown={(event) => { if (event.key === "Escape" || event.key === "Enter") { returnToDate.current = true; setChosenDate(undefined); } }} /> :
+          <button ref={focusDate} className="button outline nutrition-current-date" type="button" onClick={() => setChosenDate(date)} aria-label="选择饮食日期">
             {date === today ? "今天" : shortDate(date)}</button>}
-        <button className="icon-button" type="button" disabled={date >= maxDate} onClick={() => changeDate(offsetDate(date, 1))} aria-label="下一天">
+        <button className="icon-button" type="button" disabled={date >= maxDate} onMouseDown={keepDateOpen}
+          onClick={() => { setChosenDate(undefined); changeDate(offsetDate(date, 1)); }} aria-label="下一天">
           <ChevronRight size={19} aria-hidden="true" /></button>
-        {date !== today && !chooseDate && <button className="text-button" type="button" onClick={() => changeDate(today)}>回今天</button>}
+        {date !== today && chosenDate === undefined && <button className="text-button" type="button" onClick={() => changeDate(today)}>回今天</button>}
       </div>
       <button className="icon-button" type="button" onClick={() => openSettings("menu")} aria-label="饮食设置">
         <Settings2 size={20} aria-hidden="true" /></button>
     </header>
     <section className="card nutrition-detail-summary" aria-label="每日饮食概览">
-      <NutritionSummary totals={totals} targets={targets} topActions={<>
+      <NutritionSummary totals={totals} targets={targets} unread={enabled && !store.loaded && !cached} topActions={<>
         <button className="button subtle small" type="button" disabled={!enabled || store.loading || Boolean(store.error)} onClick={() => openSettings("goals")}>营养目标</button>
         <button className="button outline small" type="button" onClick={() => void share()} disabled={store.loading || !rows.length}>
           <Share2 size={16} aria-hidden="true" />分享
@@ -210,13 +242,13 @@ export function NutritionView({ enabled, today, owner = "", records = [], initia
         </section>;
       })}
       {rows.filter(({ entry }) => entry.type !== "meal").map(renderRecord)}
-    </section> : !store.loading && <div className="nutrition-blank">
+    </section> : (store.loaded || !enabled) && <div className="nutrition-blank">
       <Utensils size={35} aria-hidden="true" /><p>这一天还没有记录</p>
     </div>}
     {preferences.showExerciseCard && <section className="card nutrition-exercise-card">
       <span className="tile mint"><Flame size={20} aria-hidden="true" /></span>
       <div><h3>计入运动消耗</h3><p className="muted">选中的运动消耗会加到当天目标</p></div>
-      <button className="button outline small" type="button" disabled={!enabled} onClick={() => openTool("exercise")}>选择训练</button>
+      <button className="button outline small" type="button" disabled={!canEditPlanning} onClick={() => openTool("exercise")}>选择训练</button>
     </section>}
     <div className="nutrition-bottom">
       {preferences.showToolbar && <div className="nutrition-toolstrip" aria-label="快捷工具栏">
@@ -235,18 +267,20 @@ export function NutritionView({ enabled, today, owner = "", records = [], initia
     {sheet?.kind === "record" && (isMeal(sheet.shortcut) ? <MealEditor key={sheet.id} owner={owner} meal={sheet.shortcut}
       initial={sheet.initial} initialFood={sheet.food} initialGrams={sheet.grams} initialQuery={sheet.query}
       onMealPhoto={sheet.initial ? undefined : () => { if (isMeal(sheet.shortcut)) onMealPhoto(date, sheet.shortcut); }}
+      day={date === today ? undefined : date} ready={store.loaded}
       preferAll={preferences.foodSearch === "all"} personal={personal} recent={store.recentMeals} savedPortions={portions}
-      close={close} onSaveFood={persist} onSavePortions={persist} onLog={async (entry) => {
-        await persist({ kind: "nutrition", date, id: sheet.id, entry, proteinProductId: sheet.proteinProductId }); close();
-      }} /> : <MeasureEditor key={sheet.id} shortcut={sheet.shortcut} close={close} save={async (value) => {
-        await persist({ kind: "nutrition", date, id: sheet.id, entry: sheet.shortcut === "饮水" ? { type: "water", ml: value } : { type: "weight", kg: value } });
-        close();
+      close={close} onSaveFood={keep} onSavePortions={keep} onRemoveFood={(id) => store.remove("food", id)} onLog={async (entry) => {
+        await persist({ kind: "nutrition", date, id: sheet.id, entry, proteinProductId: sheet.proteinProductId }, sheet.revision); close();
+      }} /> : <MeasureEditor key={sheet.id} shortcut={sheet.shortcut} day={(sheet.date ?? date) === today ? undefined : sheet.date ?? date}
+      close={sheet.date ? () => openSettings("goals") : close} save={async (value) => {
+        await persist({ kind: "nutrition", date: sheet.date ?? date, id: sheet.id, entry: sheet.shortcut === "饮水" ? { type: "water", ml: value } : { type: "weight", kg: value } });
+        if (sheet.date) openSettings("goals"); else close();
       }} />)}
     {sheet?.kind === "settings" && <NutritionSettings owner={owner} enabled={enabled} today={today} date={date}
-      initialPage={sheet.page} targets={targetRecord} readyToEditTargets={!store.loading && !store.error}
+      initialPage={sheet.page} targets={targetRecord} cutStage={cutStageForDate(store.rows, today)} readyToEditTargets={!store.loading && !store.error}
       trainingDays={weeklyTrainingDays(records.flatMap((record) => record.kind === "log" && record.owner === owner ? [record.data.date] : []), today)}
       onSaveTargets={persist} onReload={refresh} onClose={close} onBody={onBody}
-      onWeight={() => open("体重")} onDevices={onDevices}
+      onWeight={() => setSheet({ kind: "record", shortcut: "体重", id: crypto.randomUUID(), date: today })} onDevices={onDevices}
       onPlanning={canEditPlanning ? openTool : undefined} />}
     {sheet?.kind === "tool" && <NutritionTools tool={sheet.tool} date={date} owner={owner} rows={store.rows} logs={records} carbTraining={store.carbTraining}
       save={persist} openGoals={() => openSettings("goals")} close={close} />}
